@@ -90,13 +90,6 @@ export class CodexAutoBridge {
     if (!source) return;
     const meta = source.meta!;
     let changed = path !== b.rolloutPath;
-    // Legacy output-only overrides can split replies from the topic receiving input.
-    const previousOutput = b.outputRootMessageId;
-    const movesStatusCards = !!previousOutput && previousOutput !== b.rootMessageId;
-    if (movesStatusCards) {
-      delete b.outputRootMessageId;
-      changed = true;
-    }
     if (isCodexSubagent(meta)) {
       this.subagentThreads.add(b.threadId);
       changed ||= !b.suppressed;
@@ -116,12 +109,9 @@ export class CodexAutoBridge {
       b.sourceThreadId = meta.forked_from_id;
       changed = true;
     }
-    try { if (!this.isManaged(b)) this.observe(key, b, undefined, movesStatusCards); }
-    catch (error) {
-      if (movesStatusCards) b.outputRootMessageId = previousOutput;
-      this.deps.error(error);
-    }
     if (changed) this.save();
+    try { if (!this.isManaged(b)) this.observe(key, b); }
+    catch (error) { this.deps.error(error); }
   }
 
   private isManaged(b: AutoCodexBinding): boolean {
@@ -134,19 +124,25 @@ export class CodexAutoBridge {
       && !Object.values(this.registry.bindings).some(other => other !== b && other.larkAppId === b.larkAppId
         && (other.rootMessageId === b.rootMessageId || other.threadId === b.threadId) && !this.isManaged(other));
   }
-  private observe(key: string, b: AutoCodexBinding, offset?: number, recreateStatusCards = false): ExternalCodexBridge {
-    const observer = new ExternalCodexBridge([{ ...b, replySenderOpenIds: this.cfg.replySenderOpenIds,
+  private observe(key: string, b: AutoCodexBinding, offset?: number): ExternalCodexBridge {
+    const movedOutput = !!b.outputRootMessageId && b.outputRootMessageId !== b.rootMessageId;
+    const observer = new ExternalCodexBridge([{ ...b, outputRootMessageId: b.rootMessageId, replySenderOpenIds: this.cfg.replySenderOpenIds,
       allowGroupMembers: this.cfg.allowGroupMembers }], join(dirname(this.stateFile), `${key}.json`), {
       reply: async (source, text, uuid, kind) => { if (!this.isManaged(b)) await this.deps.reply({ ...b, currentUserMessage: source.currentUserMessage }, text, uuid, kind); },
       canProxy: () => !this.isManaged(b) && this.deps.canProxy?.(b) === true,
       proxyEnqueue: async (_, text, clientId) => { if (!this.isManaged(b)) await this.deps.proxyEnqueue?.(b, text, clientId); },
       isProtected: () => this.protectedThreadIds.has(b.threadId),
       status: this.deps.status && (async (_, card) => !this.isManaged(b) ? this.deps.status!(b, card) : undefined),
-      recreateStatusCards,
+      recreateStatusCards: movedOutput,
       statusQuota: this.deps.statusQuota && (() => !this.isManaged(b) ? this.deps.statusQuota!(b) : undefined),
       received: async (_, messageId, text) => { if (!this.isManaged(b)) await this.deps.received?.(b, messageId, text); },
       turn: async (_, text, checkpoint, clientUserMessageId) => { if (!this.isManaged(b)) await this.deps.turn(b, text, checkpoint, clientUserMessageId); }, error: this.deps.error,
     }, offset === undefined ? undefined : { [b.threadId]: offset }, this.registry.startedAt);
+    // Persist the normalized route after resetting any legacy status card IDs.
+    if (movedOutput) {
+      delete b.outputRootMessageId;
+      this.save();
+    }
     this.observers.set(key, observer);
     return observer;
   }
