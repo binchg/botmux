@@ -4,6 +4,7 @@ import { join, dirname, basename, relative, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
 import { ExternalCodexBridge, type ExternalCodexBinding, type ExternalCodexOutputKind, type FollowupCard, type FollowupCheckpoint, type FollowupQuota } from './external-codex-bridge.js';
+import { codexRolloutPaths } from './codex-thread-proxy-routes.js';
 
 export interface AutoCodexBinding extends ExternalCodexBinding {
   codexHome: string;
@@ -80,22 +81,25 @@ export class CodexAutoBridge {
 
   private restoreObserver(key: string, b: AutoCodexBinding): void {
     if (this.isManaged(b) || !this.canRoute(b)) return;
-    const archived = join(b.codexHome, 'archived_sessions', basename(b.rolloutPath));
-    const stored = this.verifiedSource(b, b.rolloutPath);
-    const source = stored ?? this.verifiedSource(b, archived);
+    let path = b.rolloutPath;
+    let source = this.verifiedSource(b, path);
+    if (!source) for (const candidate of codexRolloutPaths(b).slice(1)) {
+      source = this.verifiedSource(b, candidate);
+      if (source) { path = candidate; break; }
+    }
     if (!source) return;
     const meta = source.meta!;
-    let changed = !stored;
+    let changed = path !== b.rolloutPath;
     if (isCodexSubagent(meta)) {
       this.subagentThreads.add(b.threadId);
       changed ||= !b.suppressed;
       b.suppressed = true;
     }
     if (typeof meta.originator === 'string' && /^botmux(?:-|$)/.test(meta.originator)) this.botmuxThreads.add(b.threadId);
-    if (!stored) {
-      this.registry.baselines[archived] ??= this.registry.baselines[b.rolloutPath]
-        ?? { offset: this.completeOffset(archived, statSync(archived).size), protected: true };
-      b.rolloutPath = archived;
+    if (path !== b.rolloutPath) {
+      this.registry.baselines[path] ??= this.registry.baselines[b.rolloutPath]
+        ?? { offset: this.completeOffset(path, statSync(path).size), protected: true };
+      b.rolloutPath = path;
     }
     if (source.firstUserMessage && source.firstUserMessage !== b.firstUserMessage) {
       b.firstUserMessage = source.firstUserMessage;

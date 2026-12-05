@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
@@ -176,4 +176,25 @@ it('steers an IDE follow-up while another topic starts independently', async () 
   await proxy.tick();
   expect(proxy.receipt('original', 'vscode-followup')).toMatchObject({ phase: 'running', turnId: 'turn-original' });
   expect(proxy.receipt('another', 'feishu-other')).toMatchObject({ phase: 'running', turnId: 'turn-another' });
+});
+
+it('continues reading the same rollout after unarchive, before the topic registry is updated', () => {
+  const { dir, thread } = fixture();
+  const name = 'rollout-2026-12-05T20-00-00-original.jsonl';
+  const archive = join(dir, 'archived_sessions', name);
+  const sessionDir = join(dir, 'sessions', '2026', '12', '05');
+  mkdirSync(join(dir, 'archived_sessions'));
+  mkdirSync(sessionDir, { recursive: true });
+  writeFileSync(archive, JSON.stringify({ type: 'session_meta', payload: { id: thread.threadId } }) + '\n');
+  const registry = join(dir, 'registry.json');
+  const binding = { ...thread, rolloutPath: archive, rootMessageId: 'topic', larkAppId: 'app', chatId: 'chat' };
+  writeFileSync(registry, JSON.stringify({ bindings: { original: binding } }));
+  const routes = new CodexProxyRoutes({ enabled: true, mode: 'auto', larkAppId: 'app', chatId: 'chat',
+    codexHomes: [dir], proxyCodexHomes: [dir] }, registry, [], () => new Set());
+  expect(routes.list()[0].rolloutPath).toBe(archive);
+  const active = join(sessionDir, name);
+  renameSync(archive, active);
+  expect(routes.list()[0].rolloutPath).toBe(active);
+  writeFileSync(archive, JSON.stringify({ type: 'session_meta', payload: { id: 'unrelated' } }) + '\n');
+  expect(routes.list()[0].rolloutPath).toBe(active);
 });

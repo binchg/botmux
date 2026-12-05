@@ -1,5 +1,5 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs';
-import { relative, sep } from 'node:path';
+import { basename, join, relative, sep } from 'node:path';
 import { isCodexSubagent, readCodexTopicSource } from './codex-topic-source.js';
 import type { AutoCodexBinding } from './codex-auto-bridge.js';
 import type { ProxyThread } from './codex-thread-proxy.js';
@@ -20,6 +20,14 @@ export function usesCodexThreadProxy(cfg: CodexProxyRouteConfig, thread: { threa
   if (cfg.protectedThreadIds?.includes(thread.threadId)) return false;
   return cfg.proxiedThreadIds?.includes(thread.threadId) === true ||
     (cfg.proxyCodexHomes?.includes(thread.codexHome) === true && !Object.hasOwn(cfg.vscodeSshThreads ?? {}, thread.threadId));
+}
+
+export function codexRolloutPaths(binding: { codexHome: string; rolloutPath: string }): string[] {
+  const name = basename(binding.rolloutPath);
+  const paths = new Set([binding.rolloutPath, join(binding.codexHome, 'archived_sessions', name)]);
+  const date = /^rollout-(\d{4})-(\d{2})-(\d{2})T/.exec(name);
+  if (date) paths.add(join(binding.codexHome, 'sessions', ...date.slice(1), name));
+  return [...paths];
 }
 
 /** Existing topic bindings are the source of truth. Discovery never creates or rebinds a topic. */
@@ -58,11 +66,16 @@ export class CodexProxyRoutes {
         bindings.some(other => other !== b && (other.threadId === b.threadId || other.rootMessageId === b.rootMessageId))) continue;
       try {
         const library = realpathSync(b.codexHome);
-        const path = realpathSync(b.rolloutPath);
-        if (!['sessions', 'archived_sessions'].includes(relative(library, path).split(sep)[0])) continue;
-        const { meta } = readCodexTopicSource(path);
-        if (meta?.id !== b.threadId || isCodexSubagent(meta) || /^botmux(?:-|$)/.test(meta.originator ?? '')) continue;
-        routes.set(b.threadId, { threadId: b.threadId, codexHome: b.codexHome, rolloutPath: b.rolloutPath,
+        const rolloutPath = codexRolloutPaths(b).find(candidate => {
+          try {
+            const path = realpathSync(candidate);
+            if (!['sessions', 'archived_sessions'].includes(relative(library, path).split(sep)[0])) return false;
+            const { meta } = readCodexTopicSource(path);
+            return meta?.id === b.threadId && !isCodexSubagent(meta) && !/^botmux(?:-|$)/.test(meta.originator ?? '');
+          } catch { return false; }
+        });
+        if (!rolloutPath) continue;
+        routes.set(b.threadId, { threadId: b.threadId, codexHome: b.codexHome, rolloutPath,
           cwd: b.cwd, title: routes.get(b.threadId)?.title ?? b.firstUserMessage?.slice(0, 100) ?? b.threadId,
           bot: routes.get(b.threadId)?.bot ?? 'Nene' });
       } catch { /* A stale path cannot authorize a different conversation. */ }

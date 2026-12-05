@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import WebSocket from 'ws';
 import type { FollowupCheckpoint } from './external-codex-bridge.js';
 import { parseCodexQuota } from './codex-quota.js';
+import { CodexAppServerProbe } from './codex-app-threads.js';
 
 interface OriginalThread {
   id?: string;
@@ -23,6 +24,26 @@ function matchesFile(value: OriginalThread | undefined, threadId: string, expect
   if (value?.id !== threadId || typeof value.path !== 'string') return false;
   const actual = statSync(value.path, { bigint: true });
   return actual.isFile() && actual.dev === expected.dev && actual.ino === expected.ino;
+}
+
+async function reopenCodexArchive(client: DurableCodexConnection, home: string, threadId: string, archivedPath: string): Promise<OriginalThread> {
+  try {
+    return (await client.request('thread/unarchive', { threadId })).thread;
+  } catch (error) {
+    if (!(error instanceof CodexRpcError) || !/must be in archived directory/i.test(error.message)) throw error;
+    // Codex compares archive directory names lexically. Reopen through the
+    // official metadata API under the alias in the verified thread record.
+    const archiveHome = dirname(dirname(archivedPath));
+    const canonical = statSync(home, { bigint: true });
+    const alias = statSync(archiveHome, { bigint: true });
+    if (canonical.dev !== alias.dev || canonical.ino !== alias.ino) throw error;
+    const binary = join(home, 'packages', 'app-server-daemon', 'current', 'bin', 'codex');
+    const metadata = new CodexAppServerProbe(binary, process.cwd(), { ...process.env, CODEX_HOME: archiveHome });
+    try {
+      await metadata.initialize(5000);
+      return (await metadata.withTimeout(metadata.request('thread/unarchive', { threadId }), 10000, 'unarchive')).thread;
+    } finally { metadata.close(); }
+  }
 }
 
 class DurableCodexConnection {
@@ -113,8 +134,7 @@ export async function submitNativeTurnToOriginalCodexDaemon(home: string, thread
     // An explicit new message can reopen a working copy without changing its
     // thread ID. Protected imports never reach this submitter.
     if (basename(dirname(rolloutPath)) === 'archived_sessions') {
-      const reopened = await client.request('thread/unarchive', { threadId });
-      thread = reopened?.thread;
+      thread = await reopenCodexArchive(client, home, threadId, thread.path!);
       if (!matchesFile(thread, threadId, file)) return false;
     }
     let status = thread.status?.type;
