@@ -18,6 +18,7 @@ import { collectBotmuxSessionIdentities } from './session-store.js';
 import { submitToCodexOwner } from './codex-owner-ipc.js';
 import { submitToOriginalCodexDaemon } from './codex-original-daemon.js';
 import { codexThreadProxySocket, requestCodexThreadProxy } from './codex-thread-proxy-client.js';
+import { usesCodexThreadProxy } from './codex-thread-proxy-routes.js';
 import { submitToVscodeSsh, type CodexVscodeSshTarget } from './codex-vscode-ssh.js';
 import { readCodexSessionStatistics, codexStatisticsText } from './codex-session-statistics.js';
 import { nativeSessionCardQuota } from './session-card-codex-quota.js';
@@ -39,7 +40,7 @@ export function startExternalCodexBridge(selfAppId: string): void {
   if (ownerApps.some((app: string) => app !== selfAppId)) throw new Error('External Codex bindings must belong to one bot');
   if (cfg.mode === 'auto') {
     if (!Array.isArray(cfg.codexHomes) || !cfg.codexHomes.length || !cfg.larkAppId || !cfg.chatId || !cfg.ownerOpenId || !cfg.codexBin) throw new Error('Invalid automatic Codex bridge config');
-    const proxiedThreadIds = new Set<string>(cfg.proxiedThreadIds ?? []);
+    const canProxy = (b: AutoCodexBinding) => usesCodexThreadProxy(cfg, b);
     const durableThreadIds = new Set<string>(cfg.durableThreadIds ?? []);
     const vscodeTargets: Record<string, CodexVscodeSshTarget> = cfg.vscodeSshThreads ?? {};
     const enqueue = (b: ExternalCodexBinding, text: string, requestId: string) =>
@@ -64,10 +65,10 @@ export function startExternalCodexBridge(selfAppId: string): void {
         return replyMessage(b.larkAppId, b.outputRootMessageId ?? b.rootMessageId, card, 'interactive', true, uuid);
       },
       statusQuota,
-      canProxy: b => proxiedThreadIds.has(b.threadId),
+      canProxy,
       proxyEnqueue: async (b, text, clientId) => { await enqueue(b, text, clientId); },
       turn: async (b, text, checkpoint, clientUserMessageId) => {
-        if (proxiedThreadIds.has(b.threadId)) {
+        if (canProxy(b)) {
           if (!clientUserMessageId) throw new Error('Missing stable request ID for Codex process proxy');
           const reply = await enqueue(b, text, clientUserMessageId);
           if (reply.turnId) {
@@ -145,7 +146,7 @@ export function buildFollowupStatusCard(binding: ExternalCodexBinding, status: R
   const labels = {
     queued: '已接收 · 追问已保存，等待 Codex 确认投递。',
     waiting_turn: '排队中 · 原生会话上轮尚未报告结束，这条追问未投递。',
-    protected: '原档受保护 · 追问已保存，等待绑定可续聊的分支。',
+    protected: '导入原档受保护 · 追问已保存，请在可续聊的副本话题继续。',
     waiting_owner: '原生会话不可达 · 追问尚未投递，恢复连接后将自动重试。',
     retrying: '排队中 · 投递暂未成功，将自动重试。',
     sending: '投递中 · 等待原生会话确认。',

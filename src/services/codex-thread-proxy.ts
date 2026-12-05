@@ -37,7 +37,7 @@ export class CodexThreadProxy {
   private readonly dispatching = new Set<string>();
   private readonly retryAt = new WeakMap<Receipt, number>();
 
-  constructor(readonly threads: ProxyThread[], private readonly statePath: string,
+  constructor(private readonly routes: ProxyThread[] | (() => ProxyThread[]), private readonly statePath: string,
     private readonly submit = submitToOriginalCodexDaemon,
     private readonly submitNative = submitNativeTurnToOriginalCodexDaemon) {
     this.records = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : [];
@@ -45,6 +45,10 @@ export class CodexThreadProxy {
     // The original is never given another copy of that request automatically.
     for (const entry of this.records) if (entry.phase === 'sending') entry.phase = 'uncertain';
     this.save();
+  }
+
+  get threads(): ProxyThread[] {
+    return typeof this.routes === 'function' ? this.routes() : this.routes;
   }
 
   thread(id: string): ProxyThread | undefined {
@@ -89,7 +93,7 @@ export class CodexThreadProxy {
 
   enqueueNative(threadId: string, requestId: string, params: Record<string, unknown>) {
     const native = { ...params, threadId, clientUserMessageId: requestId };
-    return this.enqueueRecord({ threadId, requestId, native,
+    return this.enqueueRecord({ threadId, requestId, native, steer: true,
       fingerprint: createHash('sha256').update('native:').update(JSON.stringify(native)).digest('hex') });
   }
 
@@ -151,7 +155,7 @@ export class CodexThreadProxy {
         this.update(queued, turnId ? 'running' : submitted === false ? 'waiting_owner' : 'sending', turnId);
       };
       const accepted = queued.native
-        ? await this.submitNative(thread.codexHome, id, thread.rolloutPath, queued.native, checkpoint)
+        ? await this.submitNative(thread.codexHome, id, thread.rolloutPath, queued.native, checkpoint, queued.steer)
         : await this.submit(thread.codexHome, id, thread.rolloutPath, queued.text!, checkpoint, queued.requestId, queued.steer);
       if (!accepted) {
         this.retryAt.set(queued, Date.now() + (queued.steer ? 1000 : 5000));

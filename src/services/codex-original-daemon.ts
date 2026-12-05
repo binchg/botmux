@@ -1,5 +1,5 @@
 import { realpathSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import WebSocket from 'ws';
 import type { FollowupCheckpoint } from './external-codex-bridge.js';
@@ -14,8 +14,15 @@ interface OriginalThread {
 class CodexRpcError extends Error {}
 
 export function sameOriginalThread(value: OriginalThread | undefined, threadId: string, rolloutPath: string): boolean {
-  return value?.id === threadId && typeof value.path === 'string' &&
-    realpathSync(value.path) === realpathSync(rolloutPath);
+  try {
+    return matchesFile(value, threadId, statSync(rolloutPath, { bigint: true }));
+  } catch { return false; }
+}
+
+function matchesFile(value: OriginalThread | undefined, threadId: string, expected: { dev: bigint; ino: bigint }): boolean {
+  if (value?.id !== threadId || typeof value.path !== 'string') return false;
+  const actual = statSync(value.path, { bigint: true });
+  return actual.isFile() && actual.dev === expected.dev && actual.ino === expected.ino;
 }
 
 class DurableCodexConnection {
@@ -99,12 +106,21 @@ export async function submitNativeTurnToOriginalCodexDaemon(home: string, thread
   params: Record<string, unknown>, checkpoint: (submitted?: boolean, turnId?: string, result?: unknown) => void, steer = false): Promise<boolean> {
   if (params.threadId !== threadId || !Array.isArray(params.input) || typeof params.clientUserMessageId !== 'string') return false;
   return (await withOriginalCodex(home, async client => {
+    const file = statSync(rolloutPath, { bigint: true });
     const read = await client.request('thread/read', { threadId, includeTurns: false });
-    if (!sameOriginalThread(read?.thread, threadId, rolloutPath)) return false;
-    let status = read.thread.status?.type;
+    let thread: OriginalThread = read?.thread;
+    if (!matchesFile(thread, threadId, file)) return false;
+    // An explicit new message can reopen a working copy without changing its
+    // thread ID. Protected imports never reach this submitter.
+    if (basename(dirname(rolloutPath)) === 'archived_sessions') {
+      const reopened = await client.request('thread/unarchive', { threadId });
+      thread = reopened?.thread;
+      if (!matchesFile(thread, threadId, file)) return false;
+    }
+    let status = thread.status?.type;
     if (status === 'notLoaded') {
       const resumed = await client.request('thread/resume', { threadId, excludeTurns: true, persistExtendedHistory: true }, 45_000);
-      if (!sameOriginalThread(resumed?.thread, threadId, rolloutPath)) return false;
+      if (!matchesFile(resumed?.thread, threadId, file)) return false;
       status = resumed.thread.status?.type;
     }
     if (steer && status === 'active') {
@@ -117,7 +133,8 @@ export async function submitNativeTurnToOriginalCodexDaemon(home: string, thread
           threadId, expectedTurnId: active.id, input: params.input, clientUserMessageId: params.clientUserMessageId,
         });
         if (result?.turnId !== active.id) throw new Error('Codex did not confirm the active turn');
-        checkpoint(true, active.id, result);
+        // The IDE called turn/start and expects the turn itself in its reply.
+        checkpoint(true, active.id, { turn: active });
         return true;
       } catch (error) {
         // A precondition rejection guarantees this input did not enter the turn.

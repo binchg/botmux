@@ -6,6 +6,8 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import WebSocket from 'ws';
 import { codexThreadProxySocket, requestCodexThreadProxy } from './services/codex-thread-proxy-client.js';
+import { CodexProxyRoutes } from './services/codex-thread-proxy-routes.js';
+import { collectBotmuxSessionIdentities } from './services/session-store.js';
 
 type Rpc = { id?: string | number; method?: string; params?: Record<string, unknown> };
 
@@ -16,9 +18,11 @@ if (!stat.isSocket() || stat.uid !== process.getuid?.() || (stat.mode & 0o077)) 
   throw new Error('The 5090 Codex control socket is not private');
 }
 const configFile = join(home, '.config/botmux/codex-thread-proxy.json');
-const routes = new Set<string>(existsSync(configFile)
-  ? JSON.parse(readFileSync(configFile, 'utf8')).threads.map((thread: {threadId:string}) => thread.threadId)
-  : []);
+const externalConfig = join(home, '.config/botmux/external-codex.json');
+const routes = new CodexProxyRoutes(existsSync(externalConfig) ? JSON.parse(readFileSync(externalConfig, 'utf8')) : {},
+  join(home, '.local/state/botmux/codex-auto/registry.json'),
+  existsSync(configFile) ? JSON.parse(readFileSync(configFile, 'utf8')).threads : [],
+  () => collectBotmuxSessionIdentities());
 const socket = new WebSocket(`ws+unix://${control}:/`, { handshakeTimeout: 5000 });
 socket.on('error', error => { process.stderr.write(`Codex 5090 connection: ${error.message}\n`); });
 await new Promise<void>((resolve, reject) => {
@@ -72,7 +76,11 @@ try {
     let rpc: Rpc;
     try { rpc = JSON.parse(line); } catch { continue; }
     const thread = rpc.params?.threadId;
-    if (rpc.id !== undefined && rpc.method === 'turn/start' && typeof thread === 'string' && routes.has(thread)) {
+    if (rpc.id !== undefined && (rpc.method === 'turn/start' || rpc.method === 'turn/steer') &&
+      typeof thread === 'string' && routes.isProtected(thread)) {
+      write({ id: rpc.id, error: { code: -32000, message: 'This imported conversation is read-only. Continue in its existing working copy.' } });
+    } else if (rpc.id !== undefined && rpc.method === 'turn/start' && typeof thread === 'string' &&
+      routes.list().some(route => route.threadId === thread && route.codexHome === join(home, '.codex'))) {
       void submit(rpc, thread);
     } else {
       await new Promise<void>((resolve, reject) => socket.send(line, error => error ? reject(error) : resolve()));

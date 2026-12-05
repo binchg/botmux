@@ -1,9 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { CodexThreadProxy } from '../src/services/codex-thread-proxy.js';
+import { CodexProxyRoutes } from '../src/services/codex-thread-proxy-routes.js';
 import type { FollowupCheckpoint } from '../src/services/external-codex-bridge.js';
 
 const dirs: string[] = [];
@@ -127,4 +128,52 @@ it('preserves the official IDE turn fields and returns the real Codex acknowledg
   expect(plain).not.toHaveBeenCalled();
   expect(native).toHaveBeenCalledTimes(1);
   expect(proxy.receipt('original','native-request-0001')).toMatchObject({phase:'running',nativeResult});
+});
+
+it('discovers existing topic bindings as they appear, excluding protected and Botmux-managed sessions', () => {
+  const { dir, thread } = fixture();
+  const registry = join(dir, 'registry.json');
+  const exclude = new Set<string>();
+  const cfg = { enabled: true, mode: 'auto', larkAppId: 'nene-app', chatId: 'group',
+    codexHomes: [dir], proxyCodexHomes: [dir], protectedThreadIds: ['imported'] };
+  const routes = new CodexProxyRoutes(cfg, registry, [], () => exclude);
+  mkdirSync(join(dir, 'sessions'));
+  const add = (id: string, extra: object = {}) => {
+    const rolloutPath = join(dir, 'sessions', `${id}.jsonl`);
+    writeFileSync(rolloutPath, JSON.stringify({ type: 'session_meta', payload: { id } }) + '\n');
+    return { ...thread, threadId: id, rolloutPath, rootMessageId: `topic-${id}`, larkAppId: 'nene-app', chatId: 'group', ...extra };
+  };
+  expect(routes.list()).toEqual([]);
+  const original = add('original');
+  const imported = add('imported');
+  const managed = add('managed');
+  const other = add('other', { larkAppId: 'chenchen-app' });
+  exclude.add('managed');
+  writeFileSync(registry, JSON.stringify({ bindings: { original, imported, managed, other } }));
+  expect(routes.list().map(route => route.threadId)).toEqual(['original']);
+  writeFileSync(registry, JSON.stringify({ bindings: { original, duplicate: add('duplicate', { rootMessageId: original.rootMessageId }) } }));
+  expect(routes.list()).toEqual([]);
+});
+
+it('steers an IDE follow-up while another topic starts independently', async () => {
+  const { thread, state } = fixture();
+  const next = { ...thread, threadId: 'another' };
+  const plain = vi.fn(async (_home: string, id: string, _path: string, _text: string, checkpoint: FollowupCheckpoint) => {
+    checkpoint(true, 'turn-' + id);
+    return true;
+  });
+  const native = vi.fn(async (_home: string, id: string, _path: string, _params: Record<string, unknown>,
+    checkpoint: (submitted?: boolean, turnId?: string, result?: unknown) => void, steer?: boolean) => {
+    expect(steer).toBe(true);
+    checkpoint(true, 'turn-' + id, { turn: { id: 'turn-' + id } });
+    return true;
+  });
+  const proxy = new CodexThreadProxy([thread, next], state, plain, native);
+  proxy.enqueue('original', 'feishu-start', 'start');
+  await proxy.tick();
+  proxy.enqueue('another', 'feishu-other', 'independent');
+  proxy.enqueueNative('original', 'vscode-followup', { input: [{ type: 'text', text: 'steer' }] });
+  await proxy.tick();
+  expect(proxy.receipt('original', 'vscode-followup')).toMatchObject({ phase: 'running', turnId: 'turn-original' });
+  expect(proxy.receipt('another', 'feishu-other')).toMatchObject({ phase: 'running', turnId: 'turn-another' });
 });

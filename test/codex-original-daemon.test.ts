@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
@@ -44,7 +44,9 @@ it('submits only the verified original and leaves it queued while the daemon rep
   try {
     expect(await submitToOriginalCodexDaemon(home, 'original', original, 'question', checkpoint, 'exact-receipt')).toBe(false);
     expect(checkpoint).not.toHaveBeenCalled();
-    actualPath = original;
+    const alias = join(home, 'mount-alias.jsonl');
+    linkSync(original, alias);
+    actualPath = alias;
     status = 'active';
     await expect(submitToOriginalCodexDaemon(home, 'original', original, 'question', checkpoint)).rejects.toThrow('not idle');
     expect(checkpoint).not.toHaveBeenCalled();

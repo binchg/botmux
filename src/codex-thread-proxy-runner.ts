@@ -6,6 +6,8 @@ import { CodexThreadProxy, validProxyRequestId, type ProxyThread } from './servi
 import { codexThreadProxySocket } from './services/codex-thread-proxy-client.js';
 import { readCodexSyncEvents } from './services/codex-sync-reader.js';
 import { readCodexSessionStatistics } from './services/codex-session-statistics.js';
+import { CodexProxyRoutes } from './services/codex-thread-proxy-routes.js';
+import { collectBotmuxSessionIdentities } from './services/session-store.js';
 
 const configPath = process.argv[2] ?? join(homedir(), '.config/botmux/codex-thread-proxy.json');
 const socket = process.argv[3] ?? codexThreadProxySocket();
@@ -15,7 +17,11 @@ if (!Array.isArray(spec) || spec.some(thread => !thread.threadId || !thread.roll
     new Set(spec.map(thread => thread.threadId)).size !== spec.length) throw new Error('Invalid process proxy thread configuration');
 mkdirSync(dirname(socket), { recursive: true, mode: 0o700 });
 mkdirSync(dirname(statePath), { recursive: true, mode: 0o700 });
-const proxy = new CodexThreadProxy(spec, statePath);
+const externalConfig = join(homedir(), '.config/botmux/external-codex.json');
+const registry = join(homedir(), '.local/state/botmux/codex-auto/registry.json');
+const routes = new CodexProxyRoutes(existsSync(externalConfig) ? JSON.parse(readFileSync(externalConfig, 'utf8')) : {},
+  registry, spec, () => collectBotmuxSessionIdentities());
+const proxy = new CodexThreadProxy(() => routes.list(), statePath);
 function json(res: ServerResponse, code: number, value: unknown) {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(value));
@@ -35,12 +41,15 @@ const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (req.method === 'GET' && url.pathname === '/api/codex-sync/threads') {
-      return json(res, 200, { threads: proxy.threads.map(thread => ({
+      const threads = [...proxy.threads, ...spec.filter(thread => routes.isProtected(thread.threadId))];
+      return json(res, 200, { threads: threads.map(thread => ({
         key: thread.threadId, title: thread.title, bot: thread.bot, threadId: thread.threadId, cwd: thread.cwd, kind: 'native',
       })) });
     }
     const match = /^\/api\/codex-sync\/([\w-]+)\/(events|receipt|input|native-start)$/.exec(url.pathname);
-    const thread = match && proxy.thread(match[1]);
+    const protectedThread = match && routes.isProtected(match[1]);
+    if (protectedThread && req.method === 'POST') return json(res, 403, { error: 'protected_original' });
+    const thread = match && (protectedThread ? spec.find(thread => thread.threadId === match[1]) : proxy.thread(match[1]));
     if (!thread) return json(res, 404, { error: 'thread_not_found' });
     const id = thread.threadId;
     if (req.method === 'GET' && match![2] === 'events') {
@@ -90,7 +99,7 @@ if (!activated && existsSync(socket)) {
 }
 server.listen(activated ? { fd: 3 } : socket, () => {
   if (!activated) chmodSync(socket, 0o600);
-  console.log(`Codex process proxy ready with ${spec.length} thread(s)`);
+  console.log(`Codex process proxy ready with ${proxy.threads.length} thread(s)`);
 });
 const timer = setInterval(() => void proxy.tick(), 1000);
 function close() {
