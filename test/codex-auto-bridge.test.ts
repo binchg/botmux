@@ -340,7 +340,49 @@ it('deduplicates the same thread copied across Codex libraries without starting 
     await bridge.scan(); file(f.homes[0], 'same-thread', done('turn', 'one result')); file(f.homes[1], 'same-thread', done('turn', 'one result'));
     await bridge.scan(); await vi.waitFor(() => expect(reply).toHaveBeenCalledTimes(1));
     expect(topic).toHaveBeenCalledTimes(1); expect(turn).not.toHaveBeenCalled();
+    const stableTopicId = createHash('sha256').update('app:chat:same-thread').digest('hex').slice(0, 32);
+    expect(topic).toHaveBeenCalledWith(expect.objectContaining({ threadId: 'same-thread' }), stableTopicId);
     await bridge.scan(); expect(topic).toHaveBeenCalledTimes(1); expect(Object.keys(JSON.parse(readFileSync(f.stateFile, 'utf8')).bindings)).toHaveLength(1);
+  } finally { bridge.stop(); rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+it('keeps follow-up status and replies in the same topic when restoring a legacy output override', async () => {
+  const f = fixture();
+  const transcript = file(f.homes[0], 'old-binding');
+  const key = createHash('sha256').update(`${f.homes[0]}:old-binding`).digest('hex');
+  mkdirSync(join(f.dir, 'state'), { recursive: true });
+  writeFileSync(f.stateFile, JSON.stringify({ initialized: true, startedAt: Date.now() - 1000, baselines: {}, bindings: {
+    [key]: { threadId: 'old-binding', rolloutPath: transcript, cwd: f.homes[0], codexHome: f.homes[0], larkAppId: 'app',
+      chatId: 'chat', ownerOpenId: 'owner', rootMessageId: 'canonical-root', outputRootMessageId: 'legacy-output' },
+  } }));
+  const cursorPath = join(f.dir, 'state', `${key}.json`);
+  writeFileSync(cursorPath, JSON.stringify({ 'old-binding': {
+    offset: readFileSync(transcript).length, carry: '', busy: false, received: [], outbox: [],
+    followupCards: { 'legacy-status': { messageId: 'legacy-status', text: 'old follow-up', phase: 'queued',
+      cardId: 'old-card', checkedAt: 1, publishedAt: 1 } },
+  } }));
+  const reply = vi.fn(async () => {});
+  const status = vi.fn(async () => 'card');
+  const topic = vi.fn(async () => 'unexpected');
+  const bridge = new CodexAutoBridge(f.cfg, f.stateFile, { topic, reply, status,
+    turn: async () => {}, excluded: () => new Set(), error: e => { throw e; } });
+  try {
+    const saved = JSON.parse(readFileSync(f.stateFile, 'utf8')).bindings[key];
+    expect(saved.rootMessageId).toBe('canonical-root');
+    expect(saved.outputRootMessageId).toBeUndefined();
+    await bridge.receive('canonical-root', 'app', 'owner', 'new-message', 'follow-up');
+    appendFileSync(transcript, done('latest', 'answer'));
+    await bridge.scan();
+    await vi.waitFor(() => {
+      expect(reply).toHaveBeenCalledWith(expect.objectContaining({ rootMessageId: 'canonical-root' }), 'answer', expect.any(String), 'final');
+      expect(status).toHaveBeenCalledWith(expect.objectContaining({ rootMessageId: 'canonical-root' }), expect.any(Object));
+      const cursor = JSON.parse(readFileSync(cursorPath, 'utf8'))['old-binding'];
+      expect(cursor.pending).toBeUndefined();
+      expect(cursor.followupCards['new-message'].publishedAt).toBeDefined();
+      expect(cursor.followupCards['legacy-status'].cardId).toBe('card');
+    });
+    expect(topic).not.toHaveBeenCalled();
+    expect(bridge.owns('legacy-output', 'app')).toBe(false);
   } finally { bridge.stop(); rmSync(f.dir, { recursive: true, force: true }); }
 });
 

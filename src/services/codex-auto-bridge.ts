@@ -90,6 +90,13 @@ export class CodexAutoBridge {
     if (!source) return;
     const meta = source.meta!;
     let changed = path !== b.rolloutPath;
+    // Legacy output-only overrides can split replies from the topic receiving input.
+    const previousOutput = b.outputRootMessageId;
+    const movesStatusCards = !!previousOutput && previousOutput !== b.rootMessageId;
+    if (movesStatusCards) {
+      delete b.outputRootMessageId;
+      changed = true;
+    }
     if (isCodexSubagent(meta)) {
       this.subagentThreads.add(b.threadId);
       changed ||= !b.suppressed;
@@ -109,9 +116,12 @@ export class CodexAutoBridge {
       b.sourceThreadId = meta.forked_from_id;
       changed = true;
     }
+    try { if (!this.isManaged(b)) this.observe(key, b, undefined, movesStatusCards); }
+    catch (error) {
+      if (movesStatusCards) b.outputRootMessageId = previousOutput;
+      this.deps.error(error);
+    }
     if (changed) this.save();
-    try { if (!this.isManaged(b)) this.observe(key, b); }
-    catch (error) { this.deps.error(error); }
   }
 
   private isManaged(b: AutoCodexBinding): boolean {
@@ -124,7 +134,7 @@ export class CodexAutoBridge {
       && !Object.values(this.registry.bindings).some(other => other !== b && other.larkAppId === b.larkAppId
         && (other.rootMessageId === b.rootMessageId || other.threadId === b.threadId) && !this.isManaged(other));
   }
-  private observe(key: string, b: AutoCodexBinding, offset?: number): ExternalCodexBridge {
+  private observe(key: string, b: AutoCodexBinding, offset?: number, recreateStatusCards = false): ExternalCodexBridge {
     const observer = new ExternalCodexBridge([{ ...b, replySenderOpenIds: this.cfg.replySenderOpenIds,
       allowGroupMembers: this.cfg.allowGroupMembers }], join(dirname(this.stateFile), `${key}.json`), {
       reply: async (source, text, uuid, kind) => { if (!this.isManaged(b)) await this.deps.reply({ ...b, currentUserMessage: source.currentUserMessage }, text, uuid, kind); },
@@ -132,6 +142,7 @@ export class CodexAutoBridge {
       proxyEnqueue: async (_, text, clientId) => { if (!this.isManaged(b)) await this.deps.proxyEnqueue?.(b, text, clientId); },
       isProtected: () => this.protectedThreadIds.has(b.threadId),
       status: this.deps.status && (async (_, card) => !this.isManaged(b) ? this.deps.status!(b, card) : undefined),
+      recreateStatusCards,
       statusQuota: this.deps.statusQuota && (() => !this.isManaged(b) ? this.deps.statusQuota!(b) : undefined),
       received: async (_, messageId, text) => { if (!this.isManaged(b)) await this.deps.received?.(b, messageId, text); },
       turn: async (_, text, checkpoint, clientUserMessageId) => { if (!this.isManaged(b)) await this.deps.turn(b, text, checkpoint, clientUserMessageId); }, error: this.deps.error,
@@ -315,9 +326,10 @@ export class CodexAutoBridge {
             try { recoveredRoot = await this.deps.findTopic(candidate); }
             catch (error) { this.deps.error(error); continue; }
           }
+          const topicUuid = createHash('sha256').update(`${candidate.larkAppId}:${candidate.chatId}:${id}`).digest('hex').slice(0, 32);
           const rootMessageId = priorBinding?.rootMessageId
             ?? recoveredRoot
-            ?? await this.deps.topic(candidate, key.slice(0, 32));
+            ?? await this.deps.topic(candidate, topicUuid);
           const binding = { ...candidate, ...priorBinding, rolloutPath: path, rootMessageId };
           if (!this.canRoute(priorBinding ?? binding)) {
             this.deps.error(new Error(`Conflicting topic or Codex ID for ${id}; binding deferred`));

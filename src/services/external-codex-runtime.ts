@@ -61,7 +61,7 @@ export function startExternalCodexBridge(selfAppId: string): void {
           await updateMessage(b.larkAppId, status.cardId, card);
           return status.cardId;
         }
-        const uuid = createHash('sha256').update(`native-followup-v2:${status.messageId}`).digest('hex').slice(0, 32);
+        const uuid = createHash('sha256').update(`native-followup-v2:${b.rootMessageId}:${status.messageId}`).digest('hex').slice(0, 32);
         return replyMessage(b.larkAppId, b.outputRootMessageId ?? b.rootMessageId, card, 'interactive', true, uuid);
       },
       statusQuota,
@@ -106,7 +106,8 @@ export function startExternalCodexBridge(selfAppId: string): void {
   }
   const statePath = join(homedir(), '.local/state/botmux/external-codex.json');
   mkdirSync(dirname(statePath), { recursive: true, mode: 0o700 });
-  externalCodexBridge = new ExternalCodexBridge(cfg.bindings, statePath, {
+  const bindings: ExternalCodexBinding[] = cfg.bindings.map(({ outputRootMessageId, ...b }: ExternalCodexBinding) => b);
+  externalCodexBridge = new ExternalCodexBridge(bindings, statePath, {
     reply: deliverExternalCodexOutput,
     received: (b, messageId, text) => replyMessage(b.larkAppId, b.outputRootMessageId ?? b.rootMessageId,
       buildExternalCodexStatusCard(b, text), 'interactive', true, `codex-status:${messageId}`),
@@ -173,7 +174,7 @@ export function buildFollowupStatusCard(binding: ExternalCodexBinding, status: R
     elements: [
       ...rows,
       { tag: 'div', text: { tag: 'plain_text', content: labels[status.phase] } },
-      { tag: 'note', elements: [{ tag: 'plain_text', content: `最近确认 ${checked}（北京时间）` }] },
+      { tag: 'note', elements: [{ tag: 'plain_text', content: `${binding.threadId.slice(0, 13)} · 最近确认 ${checked}（北京时间）` }] },
       ...(buttons.length ? [{ tag: 'action', actions: buttons }] : []),
     ],
   });

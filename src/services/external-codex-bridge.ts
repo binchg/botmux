@@ -168,10 +168,15 @@ export class ExternalCodexBridge {
     proxyEnqueue?: (binding: ExternalCodexBinding, text: string, clientId: string) => Promise<void>;
     isProtected?: (binding: ExternalCodexBinding) => boolean;
     status?: (binding: ExternalCodexBinding, card: Readonly<FollowupCard>) => Promise<string | undefined>;
+    recreateStatusCards?: boolean;
     statusQuota?: (binding: ExternalCodexBinding) => FollowupQuota | undefined;
     turn: (binding: ExternalCodexBinding, text: string, checkpoint: FollowupCheckpoint, clientUserMessageId?: string) => Promise<void>;
     error: (error: unknown) => void;
   }, initialOffsets?: Record<string, number>, notBefore?: number) {
+    if (new Set(bindings.map(b => b.threadId)).size !== bindings.length ||
+        new Set(bindings.map(b => `${b.larkAppId}:${b.rootMessageId}`)).size !== bindings.length) {
+      throw new Error('External Codex bridges require a unique topic per thread');
+    }
     const saved = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : {};
     for (const b of bindings) {
       const existing = readFileSync(b.rolloutPath, 'utf8');
@@ -226,6 +231,11 @@ export class ExternalCodexBridge {
             phase, checkedAt: Date.now(), clientId: current?.messageId === input.messageId ? current.clientUserMessageId : undefined };
         }
         for (const card of Object.values(state.followupCards ?? {})) {
+          if (this.deps.recreateStatusCards) {
+            delete card.cardId;
+            delete card.publishedAt;
+            delete card.retryAt;
+          }
           if (card.phase === 'sending') setPhase(card, 'uncertain');
           if (card.phase === 'uncertain' && card.turnId && state.busy && state.turnId === card.turnId) setPhase(card, 'running');
         }
