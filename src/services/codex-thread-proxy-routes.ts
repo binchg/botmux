@@ -1,6 +1,6 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
-import { isCodexSubagent, readCodexTopicSource } from './codex-topic-source.js';
+import { isCodexSubagent, readCodexTopicSource, type CodexTopicSource } from './codex-topic-source.js';
 import type { AutoCodexBinding } from './codex-auto-bridge.js';
 import type { ProxyThread } from './codex-thread-proxy.js';
 
@@ -66,16 +66,20 @@ export class CodexProxyRoutes {
         bindings.some(other => other !== b && (other.threadId === b.threadId || other.rootMessageId === b.rootMessageId))) continue;
       try {
         const library = realpathSync(b.codexHome);
+        let source: CodexTopicSource['meta'];
         const rolloutPath = codexRolloutPaths(b).find(candidate => {
           try {
             const path = realpathSync(candidate);
             if (!['sessions', 'archived_sessions'].includes(relative(library, path).split(sep)[0])) return false;
             const { meta } = readCodexTopicSource(path);
-            return meta?.id === b.threadId && !isCodexSubagent(meta) && !/^botmux(?:-|$)/.test(meta.originator ?? '');
+            if (meta?.id !== b.threadId || isCodexSubagent(meta) || /^botmux(?:-|$)/.test(meta.originator ?? '')) return false;
+            source = meta;
+            return true;
           } catch { return false; }
         });
         if (!rolloutPath) continue;
         routes.set(b.threadId, { threadId: b.threadId, codexHome: b.codexHome, rolloutPath,
+          sourceThreadId: typeof source?.forked_from_id === 'string' ? source.forked_from_id : undefined,
           cwd: b.cwd, title: routes.get(b.threadId)?.title ?? b.firstUserMessage?.slice(0, 100) ?? b.threadId,
           bot: routes.get(b.threadId)?.bot ?? 'Nene' });
       } catch { /* A stale path cannot authorize a different conversation. */ }

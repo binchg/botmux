@@ -13,6 +13,7 @@ export interface ProxyThread {
   title: string;
   cwd: string;
   bot: string;
+  sourceThreadId?: string;
 }
 
 type Phase = 'queued' | 'waiting_owner' | 'sending' | 'uncertain' | 'running' | 'finished' | 'aborted';
