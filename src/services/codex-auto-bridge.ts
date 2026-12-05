@@ -35,12 +35,14 @@ export interface AutoCodexConfig {
   replySenderOpenIds?: string[];
   allowGroupMembers?: boolean;
   protectedThreadIds?: string[];
+  retiredThreadIds?: string[];
 }
 export class CodexAutoBridge {
   private registry: Registry;
   private observers = new Map<string, ExternalCodexBridge>();
   private scanning = false;
   private protectedThreadIds: ReadonlySet<string>;
+  private retiredThreadIds: ReadonlySet<string>;
   private botmuxThreads = new Set<string>();
   private subagentThreads = new Set<string>();
   private routes = new Map<string, Promise<void>>();
@@ -60,6 +62,7 @@ export class CodexAutoBridge {
     error: (error: unknown) => void;
   }) {
     this.protectedThreadIds = new Set(cfg.protectedThreadIds);
+    this.retiredThreadIds = new Set(cfg.retiredThreadIds);
     mkdirSync(dirname(stateFile), { recursive: true, mode: 0o700 });
     this.registry = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : { initialized: false, startedAt: Date.now(), baselines: {}, bindings: {} };
     for (const [key, b] of Object.entries(this.registry.bindings)) {
@@ -115,7 +118,8 @@ export class CodexAutoBridge {
   }
 
   private isManaged(b: AutoCodexBinding): boolean {
-    return b.suppressed === true || this.subagentThreads.has(b.threadId) || this.botmuxThreads.has(b.threadId) || this.deps.excluded().has(b.threadId);
+    return b.suppressed === true || this.retiredThreadIds.has(b.threadId) || this.subagentThreads.has(b.threadId) ||
+      this.botmuxThreads.has(b.threadId) || this.deps.excluded().has(b.threadId);
   }
   private save(): void { atomicWriteFileSync(this.stateFile, JSON.stringify(this.registry, null, 2), { mode: 0o600 }); }
   private key(home: string, id: string): string { return createHash('sha256').update(`${home}:${id}`).digest('hex'); }
@@ -180,7 +184,7 @@ export class CodexAutoBridge {
     if (!found) return false;
     if (found[1].rootMessageId !== root) return true;
     // A recalled erroneous child topic must never fall through to a fresh bot session.
-    if (found[1].suppressed || this.subagentThreads.has(found[1].threadId)) return true;
+    if (found[1].suppressed || this.retiredThreadIds.has(found[1].threadId) || this.subagentThreads.has(found[1].threadId)) return true;
     if (this.isManaged(found[1])) return false;
     if ((chatId !== undefined && chatId !== found[1].chatId) || !this.canRoute(found[1])) return true;
     if (sender !== this.cfg.ownerOpenId && !this.cfg.replySenderOpenIds?.includes(sender)
@@ -285,7 +289,7 @@ export class CodexAutoBridge {
         if (typeof meta.originator === 'string' && /^botmux(?:-|$)/.test(meta.originator)) {
           this.botmuxThreads.add(id);
         }
-        if (excluded.has(id) || this.botmuxThreads.has(id)) {
+        if (excluded.has(id) || this.retiredThreadIds.has(id) || this.botmuxThreads.has(id)) {
           this.observers.delete(key);
           baseline.offset = size;
           changed = true;

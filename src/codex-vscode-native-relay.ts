@@ -41,13 +41,15 @@ function write(value: unknown) {
 let going = true;
 const threadTitles = new Map<string, string>();
 const metadataRequests = new Set<string | number>();
+const retiredWrites = new Set(['turn/start', 'turn/steer', 'thread/unarchive', 'thread/fork']);
 
 function showThread(thread: ThreadMetadata): void {
   if (!thread || typeof thread.id !== 'string') return;
   if (thread.name) threadTitles.set(thread.id, thread.name);
-  if (!routes.isProtected(thread.id)) return;
+  const label = routes.isRetired(thread.id) ? '已停用' : routes.isProtected(thread.id) ? '原档只读' : undefined;
+  if (!label) return;
   const name = thread.name || thread.preview?.slice(0, 48) || 'Codex 会话';
-  thread.name = `${name} · 原档只读`;
+  thread.name = `${name} · ${label}`;
 }
 
 socket.on('message', bytes => {
@@ -103,7 +105,9 @@ try {
     let rpc: Rpc;
     try { rpc = JSON.parse(line); } catch { continue; }
     const thread = rpc.params?.threadId;
-    if (rpc.id !== undefined && (rpc.method === 'turn/start' || rpc.method === 'turn/steer') &&
+    if (rpc.id !== undefined && typeof thread === 'string' && retiredWrites.has(rpc.method ?? '') && routes.isRetired(thread)) {
+      write({ id: rpc.id, error: { code: -32000, message: '此归档副本已停用，只保留历史。' } });
+    } else if (rpc.id !== undefined && (rpc.method === 'turn/start' || rpc.method === 'turn/steer') &&
       typeof thread === 'string' && routes.isProtected(thread)) {
       const copies = routes.list().filter(route => route.sourceThreadId === thread && route.codexHome === join(home, '.codex'));
       const title = copies.length === 1 ? threadTitles.get(copies[0].threadId) : undefined;

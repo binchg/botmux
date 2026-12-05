@@ -346,6 +346,34 @@ it('deduplicates the same thread copied across Codex libraries without starting 
   } finally { bridge.stop(); rmSync(f.dir, { recursive: true, force: true }); }
 });
 
+it('silently ignores a detached topic and never rediscovers a retired conversation', async () => {
+  const f = fixture();
+  const original = file(f.homes[0], 'kept-original');
+  const retired = file(f.homes[0], 'retired-copy');
+  const key = createHash('sha256').update(`${f.homes[0]}:kept-original`).digest('hex');
+  mkdirSync(join(f.dir, 'state'), { recursive: true });
+  writeFileSync(f.stateFile, JSON.stringify({ initialized: true, startedAt: Date.now() - 1000, baselines: {}, bindings: {
+    [key]: { threadId: 'kept-original', rolloutPath: original, cwd: f.homes[0], codexHome: f.homes[0], larkAppId: 'app',
+      chatId: 'chat', ownerOpenId: 'owner', rootMessageId: 'original-topic', supersededRootMessageIds: ['detached-topic'] },
+  } }));
+  const turn = vi.fn(async () => {});
+  const reply = vi.fn(async () => {});
+  const topic = vi.fn(async () => 'unexpected');
+  const bridge = new CodexAutoBridge({ ...f.cfg, retiredThreadIds: ['retired-copy'] }, f.stateFile, { topic, reply, turn,
+    excluded: () => new Set(), error: e => { throw e; } });
+  try {
+    expect(await bridge.receive('detached-topic', 'app', 'owner', 'old-reply', 'ignore me')).toBe(true);
+    expect(bridge.hasReceived('detached-topic', 'app', 'old-reply')).toBe(false);
+    appendFileSync(retired, done('retired-turn', 'must not be forwarded'));
+    await bridge.scan();
+    expect(bridge.owns('original-topic', 'app')).toBe(true);
+    expect(Object.values(JSON.parse(readFileSync(f.stateFile, 'utf8')).bindings)).toHaveLength(1);
+    expect(turn).not.toHaveBeenCalled();
+    expect(reply).not.toHaveBeenCalled();
+    expect(topic).not.toHaveBeenCalled();
+  } finally { bridge.stop(); rmSync(f.dir, { recursive: true, force: true }); }
+});
+
 it('keeps follow-up status and replies in the same topic when restoring a legacy output override', async () => {
   const f = fixture();
   const transcript = file(f.homes[0], 'old-binding');

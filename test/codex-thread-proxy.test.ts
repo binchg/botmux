@@ -135,8 +135,8 @@ it('discovers existing topic bindings as they appear, excluding protected and Bo
   const registry = join(dir, 'registry.json');
   const exclude = new Set<string>();
   const cfg = { enabled: true, mode: 'auto', larkAppId: 'nene-app', chatId: 'group',
-    codexHomes: [dir], proxyCodexHomes: [dir], protectedThreadIds: ['imported'] };
-  const routes = new CodexProxyRoutes(cfg, registry, [], () => exclude);
+    codexHomes: [dir], proxyCodexHomes: [dir], protectedThreadIds: ['imported'], retiredThreadIds: ['retired'] };
+  const routes = new CodexProxyRoutes(cfg, registry, [{ ...thread, threadId: 'retired' }], () => exclude);
   mkdirSync(join(dir, 'sessions'));
   const add = (id: string, extra: object = {}) => {
     const rolloutPath = join(dir, 'sessions', `${id}.jsonl`);
@@ -146,10 +146,11 @@ it('discovers existing topic bindings as they appear, excluding protected and Bo
   expect(routes.list()).toEqual([]);
   const original = add('original');
   const imported = add('imported');
+  const retired = add('retired');
   const managed = add('managed');
   const other = add('other', { larkAppId: 'chenchen-app' });
   exclude.add('managed');
-  writeFileSync(registry, JSON.stringify({ bindings: { original, imported, managed, other } }));
+  writeFileSync(registry, JSON.stringify({ bindings: { original, imported, retired, managed, other } }));
   expect(routes.list().map(route => route.threadId)).toEqual(['original']);
   writeFileSync(registry, JSON.stringify({ bindings: { original, duplicate: add('duplicate', { rootMessageId: original.rootMessageId }) } }));
   expect(routes.list()).toEqual([]);

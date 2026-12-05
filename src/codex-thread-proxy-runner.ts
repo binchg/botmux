@@ -41,12 +41,13 @@ const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (req.method === 'GET' && url.pathname === '/api/codex-sync/threads') {
-      const threads = [...proxy.threads, ...spec.filter(thread => routes.isProtected(thread.threadId))];
+      const threads = [...proxy.threads, ...spec.filter(thread => routes.isProtected(thread.threadId) && !routes.isRetired(thread.threadId))];
       return json(res, 200, { threads: threads.map(thread => ({
         key: thread.threadId, title: thread.title, bot: thread.bot, threadId: thread.threadId, cwd: thread.cwd, kind: 'native',
       })) });
     }
     const match = /^\/api\/codex-sync\/([\w-]+)\/(events|receipt|input|native-start)$/.exec(url.pathname);
+    if (match && routes.isRetired(match[1])) return json(res, 410, { error: 'retired_thread' });
     const protectedThread = match && routes.isProtected(match[1]);
     if (protectedThread && req.method === 'POST') return json(res, 403, { error: 'protected_original' });
     const thread = match && (protectedThread ? spec.find(thread => thread.threadId === match[1]) : proxy.thread(match[1]));

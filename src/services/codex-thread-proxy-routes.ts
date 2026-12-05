@@ -13,11 +13,12 @@ export interface CodexProxyRouteConfig {
   proxyCodexHomes?: string[];
   proxiedThreadIds?: string[];
   protectedThreadIds?: string[];
+  retiredThreadIds?: string[];
   vscodeSshThreads?: Record<string, unknown>;
 }
 
 export function usesCodexThreadProxy(cfg: CodexProxyRouteConfig, thread: { threadId: string; codexHome: string }): boolean {
-  if (cfg.protectedThreadIds?.includes(thread.threadId)) return false;
+  if (cfg.protectedThreadIds?.includes(thread.threadId) || cfg.retiredThreadIds?.includes(thread.threadId)) return false;
   return cfg.proxiedThreadIds?.includes(thread.threadId) === true ||
     (cfg.proxyCodexHomes?.includes(thread.codexHome) === true && !Object.hasOwn(cfg.vscodeSshThreads ?? {}, thread.threadId));
 }
@@ -42,9 +43,13 @@ export class CodexProxyRoutes {
     return this.cfg.protectedThreadIds?.includes(threadId) === true;
   }
 
+  isRetired(threadId: string): boolean {
+    return this.cfg.retiredThreadIds?.includes(threadId) === true;
+  }
+
   list(): ProxyThread[] {
     const excluded = this.excluded();
-    const available = (id: string) => !excluded.has(id) && !this.isProtected(id);
+    const available = (id: string) => !excluded.has(id) && !this.isProtected(id) && !this.isRetired(id);
     const routes = new Map(this.explicit.filter(thread => available(thread.threadId)).map(thread => [thread.threadId, thread]));
     if (this.cfg.enabled !== true || this.cfg.mode !== 'auto') return [...routes.values()];
     try {
