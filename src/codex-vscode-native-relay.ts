@@ -8,9 +8,11 @@ import WebSocket from 'ws';
 import { codexThreadProxySocket, requestCodexThreadProxy } from './services/codex-thread-proxy-client.js';
 import { CodexProxyRoutes } from './services/codex-thread-proxy-routes.js';
 import { collectBotmuxSessionIdentities } from './services/session-store.js';
+import { logger } from './utils/logger.js';
 
 type Rpc = { id?: string | number; method?: string; params?: Record<string, unknown> };
 
+logger.setSilent(true);
 const home = homedir();
 const control = realpathSync(join(home, '.codex/app-server-control/app-server-control.sock'));
 const stat = statSync(control);
