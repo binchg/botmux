@@ -34,6 +34,11 @@ function failureCode(error: any): number | string {
   return error?.response?.data?.code ?? error?.response?.status ?? error?.code ?? 'network';
 }
 
+/** 飞书拒绝修改超过 14 天的卡片，更新同一消息也无法恢复。 */
+function isExpiredCardUpdate(method: string, code?: number | string): boolean {
+  return method === 'PATCH' && String(code) === '230031';
+}
+
 /** 一次只补发一个记录；失败退避，不占用模型或终端工作进程。 */
 export class LarkReplyOutbox {
   private records = new Map<string, PendingReply>();
@@ -47,7 +52,11 @@ export class LarkReplyOutbox {
     for (const file of readdirSync(folder).filter(name => /^[a-f0-9-]+\.json$/.test(name))) {
       try {
         const record: PendingReply = JSON.parse(readFileSync(join(folder, file), 'utf8'));
-        if (record.id + '.json' === file && isMessageWrite(record.request) && record.state !== 'delivered') this.records.set(record.id, record);
+        if (record.id + '.json' !== file || !isMessageWrite(record.request) || record.state === 'delivered') continue;
+        const wasRetrying = record.state === 'pending' && isExpiredCardUpdate(record.request.method, record.code);
+        if (wasRetrying) record.state = 'blocked';
+        this.records.set(record.id, record);
+        if (wasRetrying) this.persist(record);
       } catch { this.log('Reply outbox record unreadable; retained for inspection'); }
     }
   }
@@ -68,6 +77,9 @@ export class LarkReplyOutbox {
     const portable = this.portable(request);
     const fingerprint = this.fingerprint(portable);
     const pending = [...this.records.values()].find(item => item.fingerprint === fingerprint);
+    if (pending && isExpiredCardUpdate(portable.method, pending.code)) {
+      throw Object.assign(new Error('飞书卡片已超过更新期限'), { __botmuxReplySuppressed: true });
+    }
     if (portable.method === 'POST') {
       request.data = { ...portable.data, uuid: pending?.request.data.uuid ?? portable.data.uuid ?? randomUUID() };
     }
@@ -107,7 +119,7 @@ export class LarkReplyOutbox {
     record.code = code;
     record.ambiguous ||= !error?.__botmuxNotSent && (error?.response?.status >= 500
       || (!error?.response && !['ENOTFOUND', 'ECONNREFUSED', 'EAI_AGAIN'].includes(String(code))));
-    record.state = code === 230011 ? 'blocked' : 'pending';
+    record.state = code === 230011 || isExpiredCardUpdate(portable.method, code) ? 'blocked' : 'pending';
     // 给调用方原有三次短重试留出窗口，再由独立队列接手。
     record.nextAt = this.now() + Math.min(300000, 60000 * 2 ** Math.min(record.attempts - 1, 3));
     this.persist(record);

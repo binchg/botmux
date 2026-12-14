@@ -1,6 +1,6 @@
 /** 持久队列的断网恢复、幂等、收据和不确定结果边界。 */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LarkReplyOutbox } from '../src/services/lark-reply-outbox.js';
@@ -97,6 +97,34 @@ describe('独立回复补发队列', () => {
     await queue.drain();
     expect(send).not.toHaveBeenCalled();
     expect(queue.status().uncertain).toBe(1);
+  });
+
+  it('过期卡片进入阻断状态，同一目标的新快照也不再请求飞书', async () => {
+    const { queue, request, advance, send } = setup();
+    request.method = 'PATCH';
+    request.url = 'https://open.feishu.cn/open-apis/im/v1/messages/old-card';
+    queue.failed(request, { response: { data: { code: 230031 } } });
+    advance(600000);
+    await queue.drain();
+    expect(send).not.toHaveBeenCalled();
+    expect(queue.status().blocked).toBe(1);
+    expect(() => queue.prepare({ ...request, data: { content: 'next snapshot' } })).toThrow('飞书卡片已超过更新期限');
+  });
+
+  it('重启时封存旧版本的过期补发记录，保留原请求和错误码', async () => {
+    const { queue, folder, request, advance, send, now } = setup();
+    request.method = 'PATCH';
+    request.url = 'https://open.feishu.cn/open-apis/im/v1/messages/old-card';
+    queue.failed(request, { response: { data: { code: 230031 } } });
+    const path = join(folder, readdirSync(folder)[0]);
+    const oldRecord = { ...JSON.parse(readFileSync(path, 'utf8')), state: 'pending', code: '230031' };
+    writeFileSync(path, JSON.stringify(oldRecord));
+    advance(600000);
+    const resumed = new LarkReplyOutbox(folder, send, now);
+    await resumed.drain();
+    expect(send).not.toHaveBeenCalled();
+    expect(resumed.status().blocked).toBe(1);
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ ...oldRecord, state: 'blocked' });
   });
 
   it('被撤回的目标不改投其它会话，记录保留待处理', async () => {
