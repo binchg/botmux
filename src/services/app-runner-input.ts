@@ -1,4 +1,5 @@
 import { writeLine } from './app-runner-protocol.js';
+import { normalizeAppReplyReminder } from './app-runner-progress-checkpoint.js';
 
 /** 终端输入分帧与 Botmux 控制消息解码，不保存会话或模型状态。 */
 export class AppRunnerInput {
@@ -14,7 +15,7 @@ private enqueueLine(line: string): void {
     try {
       const decoded = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8'));
       if (decoded?.type === 'message' && typeof decoded.content === 'string') {
-        this.handleUserMessage(decoded.content);
+        this.handleUserMessage(normalizeAppReplyReminder(decoded.content));
       } else if (decoded?.type === 'interrupt') {
         void this.interruptActiveTurn();
       }

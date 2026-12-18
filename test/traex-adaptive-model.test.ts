@@ -164,7 +164,8 @@ child.on('exit',code=>process.exit(code??0));
       send('original task');
       if (mode === 'exhausted') {
         await vi.waitFor(() => expect(state().runtime?.phase, errors).toBe('failed'), { timeout: 5000 });
-        await vi.waitFor(() => expect(markers('final')).toHaveLength(1));
+        // 中间候选的 failed 不是整个请求结束；等待候选耗尽的最终消息。
+        await vi.waitFor(() => expect(markers('final')).toHaveLength(1), { timeout: 15000 });
         expect(markers('final')[0].content).toContain('已停止自动重试');
         const requests = () => readFileSync(calls, 'utf8').trim().split('\n').map(line => JSON.parse(line)).filter(row => row.model);
         expect(requests().map(row => row.model)).toEqual(['top', 'low']);
@@ -181,7 +182,7 @@ child.on('exit',code=>process.exit(code??0));
         await vi.waitFor(() => expect(output).toContain('暂停请求'));
         expect(state().runtime?.selection).toBeUndefined();
         expect(state().runtime?.routing?.state).toBe('waiting');
-        expect(markers('progress')[0].content).toContain('尚未选定模型 · xhigh');
+        await vi.waitFor(() => expect(markers('progress')[0]?.content).toContain('尚未选定模型 · xhigh'));
         expect(markers('progress')[0].content).not.toContain('TraeX · top');
         runner.stdin.write('::botmux-codex-app:' + Buffer.from(JSON.stringify({type:'interrupt'})).toString('base64') + '\n');
         await vi.waitFor(() => expect(state().runtime?.phase, errors).toBe('failed'));

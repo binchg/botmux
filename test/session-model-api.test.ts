@@ -12,12 +12,14 @@ import { startIpcServer, type IpcServerHandle } from '../src/core/dashboard-ipc-
 import { readSessionModel, writeSessionModelRuntime } from '../src/services/session-model-store.js';
 let dir: string, previous: string, server: IpcServerHandle;
 beforeEach(async () => {
+  // 测试目录由夹具提供，不继承启动本测试的机器人路由候选池。
+  vi.stubEnv('MIXED_MODEL_ROUTES_FILE', '');
   previous = config.session.dataDir; dir = mkdtempSync(join(tmpdir(), 'botmux-model-api-')); config.session.dataDir = dir;
   sessions.init('model-test'); workers.setActiveSessionsRegistry(new Map()); registerSessionModelApi('model-test');
   vi.spyOn(probe, 'listCodexAppModels').mockResolvedValue([{ model: 'synthetic-a', defaultReasoningEffort: 'high', supportedReasoningEfforts: [{ reasoningEffort: 'high' },{ reasoningEffort: 'xhigh' }], serviceTiers: [{ id: 'priority' }] }]);
   server = await startIpcServer(0);
 });
-afterEach(async () => { await server?.close(); vi.restoreAllMocks(); sessions.init(); workers.setActiveSessionsRegistry(new Map()); config.session.dataDir = previous; rmSync(dir, { recursive: true, force: true }); });
+afterEach(async () => { await server?.close(); vi.restoreAllMocks(); vi.unstubAllEnvs(); sessions.init(); workers.setActiveSessionsRegistry(new Map()); config.session.dataDir = previous; rmSync(dir, { recursive: true, force: true }); });
 function session() { const s = sessions.createSession('chat', 'root', 'synthetic'); Object.assign(s, {larkAppId:'model-test',cliId:'codex-app',workingDir:dir}); sessions.updateSession(s); return s; }
 it('混合目录只从目标会话的机器人环境读取，守护进程无需共享提供方环境', async () => {
   const a = session(), path = join(dir, 'mixed.json');
@@ -73,4 +75,21 @@ it('reloads only owned active Codex-family sessions for explicit global consent'
   for(const target of live.slice(0,3)) expect(target.worker.send).toHaveBeenCalledExactlyOnceWith({type:'reload_app_runner_when_idle'});
   for(const target of [live[3],foreign,adopted]) expect(target.worker.send).not.toHaveBeenCalled();
   for(const target of live) expect(readSessionModel(dir,target.session.sessionId)).toBeUndefined();
+});
+
+it('定向重载只排队指定会话，拒绝跨机器人目标', async () => {
+  vi.spyOn(globals,'readGlobalConfig').mockReturnValue({hookTrust:'always'});
+  const first = {session:session(),worker:{send:vi.fn(),killed:false}};
+  const second = {session:session(),worker:{send:vi.fn(),killed:false}};
+  vi.spyOn(workers,'listActiveSessions').mockReturnValue([first,second] as any);
+  const result = await fetch(`http://127.0.0.1:${server.port}/api/hooks/reload?sessionId=${first.session.sessionId}`,{method:'POST'});
+  expect(result.status).toBe(200);
+  expect((await result.json()).queued).toEqual([first.session.sessionId]);
+  expect(first.worker.send).toHaveBeenCalledExactlyOnceWith({type:'reload_app_runner_when_idle'});
+  expect(second.worker.send).not.toHaveBeenCalled();
+  const foreign = session();
+  foreign.larkAppId = 'foreign';
+  sessions.updateSession(foreign);
+  const rejected = await fetch(`http://127.0.0.1:${server.port}/api/hooks/reload?sessionId=${foreign.sessionId}`,{method:'POST'});
+  expect(rejected.status).toBe(409);
 });

@@ -48,7 +48,10 @@ send({id:m.id,result});});
     send('compare control and experiment, update corresponding bugs');
     await vi.waitFor(() => expect(state().runtime?.phase, output).toBe('running'));
     send('preserve QA results');
-    await vi.waitFor(() => expect(state().runtime?.phase, output).toBe(mode === 'success' ? 'completed' : 'failed'), { timeout: 15000 });
+    // 候选排队中断也会短暂写入 failed；失败分支必须等目标执行器的真实终态。
+    await vi.waitFor(() => mode === 'success'
+      ? expect(state().runtime?.phase, output).toBe('completed')
+      : expect(output).toContain('executor_model_mismatch'), { timeout: 15000 });
     if (mode === 'success') {
       const turns = rows().filter(row => row.method === 'turn/start');
       expect(turns.map(row => row.name)).toEqual(['traex', 'traex', 'codex']);

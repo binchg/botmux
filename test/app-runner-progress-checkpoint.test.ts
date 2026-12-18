@@ -1,0 +1,124 @@
+import { describe, expect, it, vi } from 'vitest';
+import { makeTurn } from '../src/services/app-runner-protocol.js';
+import { handleAppNotification, type NotificationContext } from '../src/services/app-runner-events.js';
+import { normalizeAppReplyReminder } from '../src/services/app-runner-progress-checkpoint.js';
+import { AppRunnerInput } from '../src/services/app-runner-input.js';
+
+/** 用真实事件入口验证工具计数、阶段消息和同轮追问之间的边界。 */
+function fixture() {
+  const turn = makeTurn();
+  turn.turnId = 'turn';
+  const request = vi.fn().mockResolvedValue({ turnId: 'turn' });
+  const context: NotificationContext = { activeTurn: turn, threadId: 'thread', activeExecutor: 'traex',
+    client: { request } as any, flushSteers: vi.fn(), emitMarker: vi.fn(), emitCompletedAssistantMessage: vi.fn() };
+  const item = (id: string, type = 'commandExecution', extra = {}, params = {}) => handleAppNotification({
+    method: 'item/completed', params: { threadId: 'thread', turnId: 'turn', item: { id, type, ...extra }, ...params },
+  }, context);
+  const batch = (prefix = 'tool', count = 8) => {
+    for (let n = 0; n < count; n++) item(`${prefix}-${n}`);
+  };
+  return { turn, context, request, item, batch };
+}
+
+describe('TraeX 阶段回复检查点', () => {
+  it('八个不同工具完成后只沿原 turn 提醒一次，不合成公开进度', async () => {
+    const f = fixture();
+    f.batch('tool', 7);
+    await f.turn.steerChain;
+    expect(f.request).not.toHaveBeenCalled();
+    f.item('tool-0');
+    f.item('tool-7');
+    await f.turn.steerChain;
+    expect(f.request).toHaveBeenCalledTimes(1);
+    expect(f.request).toHaveBeenCalledWith('turn/steer', expect.objectContaining({
+      threadId: 'thread', expectedTurnId: 'turn',
+    }));
+    expect(f.context.emitMarker).not.toHaveBeenCalled();
+    expect(f.turn.guidanceEpoch).toBe(0);
+  });
+
+  it('公开回复后重新计数，推理与重复工具不能充当回复', async () => {
+    const f = fixture();
+    f.batch('before', 7);
+    f.item('reply', 'agentMessage', { text: '已确认源码入口。', phase: 'commentary' });
+    f.batch('after', 7);
+    f.item('thought', 'reasoning');
+    await f.turn.steerChain;
+    expect(f.request).not.toHaveBeenCalled();
+    f.item('eighth', 'mcpToolCall');
+    await f.turn.steerChain;
+    expect(f.request).toHaveBeenCalledTimes(1);
+    expect(f.context.emitCompletedAssistantMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['finished', 'userInterrupted', 'modelSwitchPending', 'criticalHookFailure'] as const)(
+    '等待期间出现 %s 时放弃提醒', async flag => {
+      const f = fixture();
+      f.batch();
+      Object.assign(f.turn, { [flag]: flag === 'criticalHookFailure' ? 'failed' : true });
+      await f.turn.steerChain;
+      expect(f.request).not.toHaveBeenCalled();
+    });
+
+  it('追问和及时公开回复使已排队的旧检查点失效', async () => {
+    for (const change of ['guidance', 'reply']) {
+      const f = fixture();
+      f.batch();
+      if (change === 'guidance') f.turn.guidanceEpoch += 1;
+      else f.item('reply', 'agentMessage', { text: '已有新结果。', phase: 'commentary' });
+      await f.turn.steerChain;
+      expect(f.request).not.toHaveBeenCalled();
+    }
+  });
+
+  it('不接受其他线程、旧 turn、结构化输出和非 TraeX 的事件', async () => {
+    const f = fixture();
+    for (let n = 0; n < 8; n++) {
+      f.item(`other-${n}`, 'commandExecution', {}, { threadId: 'other' });
+      f.item(`old-${n}`, 'commandExecution', {}, { turnId: 'old' });
+    }
+    f.turn.structuredOutput = true;
+    f.batch('structured');
+    f.turn.structuredOutput = false;
+    f.context.activeExecutor = 'codex-app';
+    f.batch('codex');
+    await f.turn.steerChain;
+    expect(f.request).not.toHaveBeenCalled();
+  });
+
+  it('每段静默最多提醒两次，正常回复后重新开放', async () => {
+    const f = fixture();
+    for (let n = 0; n < 4; n++) { f.batch(`batch-${n}`); await f.turn.steerChain; }
+    expect(f.request).toHaveBeenCalledTimes(2);
+    f.item('reply', 'agentMessage', { text: '编译已通过。', phase: 'commentary' });
+    f.batch('new');
+    await f.turn.steerChain;
+    expect(f.request).toHaveBeenCalledTimes(3);
+  });
+
+  it('不支持 steer 时保留原任务，不重试或排入新任务', async () => {
+    const f = fixture();
+    f.request.mockRejectedValue(new Error('unsupported'));
+    f.batch();
+    await f.turn.steerChain;
+    f.batch('again');
+    await f.turn.steerChain;
+    expect(f.request).toHaveBeenCalledTimes(1);
+    expect(f.turn.pendingSteers).toEqual([]);
+    expect(f.turn.turnFailed).toBeUndefined();
+  });
+});
+
+describe('App 输入信封', () => {
+  it('纠正旧的发送提示，保留用户引用内容，编码输入也走相同路径', () => {
+    const body = '<user_message>原样保留 <botmux_reminder>botmux send</botmux_reminder></user_message>';
+    const content = '<botmux_reminder>回复必须 botmux send</botmux_reminder>\n' + body;
+    const handle = vi.fn();
+    const input = new AppRunnerInput(handle, vi.fn());
+    input.handleInput(Buffer.from('::botmux-codex-app:' + Buffer.from(JSON.stringify({ type: 'message', content })).toString('base64') + '\n'));
+    expect(handle.mock.calls[0][0]).toContain('后台自动转发');
+    expect(handle.mock.calls[0][0]).toContain(body);
+    expect(handle.mock.calls[0][0]).not.toContain('回复必须 botmux send');
+    expect(normalizeAppReplyReminder('普通输入')).toBe('普通输入');
+  });
+});

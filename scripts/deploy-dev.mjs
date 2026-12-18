@@ -15,12 +15,12 @@ const expectedCanonical = resolve(process.env.BOTMUX_CANONICAL_DIR || '/home/che
 const requiredRemote = /github\.com(?::|\/)binchg\/botmux(?:\.git)?$/;
 const sensitivePath = /(^|\/)(?:\.env(?:\.|$)|bots\.json$|id_(?:rsa|ed25519)$|[^/]+\.(?:pem|key|p12|pfx)$)/i;
 
-function run(bin, args, capture = false) {
+function run(bin, args, capture = false, env = process.env) {
   const result = spawnSync(bin, args, {
     cwd: repoRoot,
     encoding: 'utf8',
     stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
-    env: process.env,
+    env,
   });
   if (result.status !== 0) {
     const detail = capture ? `\n${result.stderr || result.stdout || ''}` : '';
@@ -115,7 +115,14 @@ function main() {
   if (!local) assertNotBehindRemote();
   const { current, next } = bumpVersion();
 
-  run('corepack', ['pnpm', 'exec', 'vitest', 'run', '--project', 'unit',
+  // 部署门禁使用夹具自己的会话与模型配置，不继承发起发布的机器人身份及路由。
+  const testEnv = { ...process.env };
+  for (const key of Object.keys(testEnv)) {
+    if (/^(BOTMUX|BOT_SHARED|MIXED_MODEL|TRAEX_|ARK_)/.test(key)) delete testEnv[key];
+  }
+
+  // 同机还承载活跃会话；限制门禁并发，避免调度延迟污染缓存和进程时序断言。
+  run('corepack', ['pnpm', 'exec', 'vitest', 'run', '--project', 'unit', '--maxWorkers', '4',
     'test/session-card-customization.test.ts', 'test/session-model-card-status.test.ts', 'test/session-model-card-refresh.test.ts',
     'test/session-card-statistics.test.ts',
     'test/session-card-task-tag.test.ts', 'test/session-card-bindings.test.ts', 'test/session-card-task-context.test.ts',
@@ -123,7 +130,7 @@ function main() {
     'test/codex-auto-bridge.test.ts', 'test/external-codex-bridge.test.ts', 'test/external-codex-runtime.test.ts',
     'test/codex-owner-ipc.test.ts', 'test/external-codex-incremental.test.ts', 'test/codex-sync-statistics.test.ts', 'test/codex-sync-api.test.ts',
     'test/dev-deploy-version.test.ts', 'test/deploy-target.test.ts', 'test/traex-queue-wait.test.ts', 'test/traex-probe.test.ts', 'test/install-info.test.ts',
-    'test/restart-report.test.ts', 'test/codex-app-progress.test.ts',
+    'test/restart-report.test.ts', 'test/codex-app-progress.test.ts', 'test/app-runner-progress-checkpoint.test.ts',
     'test/conversation-history.test.ts', 'test/conversation-history-cache.test.ts',
     'test/conversation-history-lineage.test.ts', 'test/conversation-history-turns.test.ts', 'test/conversation-history-live.test.ts', 'test/conversation-history-window.test.ts',
     'test/persistent-app-runner-reload.test.ts', 'test/session-lifecycle-hooks.test.ts',
@@ -147,7 +154,7 @@ function main() {
     'test/group-direct-mention-gate.test.ts', 'test/group-topic-followup-delivery.test.ts',
     'test/group-direct-mention-policy.test.ts', 'test/group-owner-topic-entry.test.ts',
     'test/new-session-setup.test.ts', 'test/session-working-dir-choices.test.ts',
-    'test/card-handler-repo-select.test.ts', 'test/dashboard-attention-signals.test.ts', 'test/bot-config-store.test.ts']);
+    'test/card-handler-repo-select.test.ts', 'test/dashboard-attention-signals.test.ts', 'test/bot-config-store.test.ts'], false, testEnv);
   run('corepack', ['pnpm', 'build']);
 
   // 本地部署保留无关的未跟踪迁移产物；新增源码须在使用 --local 前明确暂存。

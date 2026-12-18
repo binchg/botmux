@@ -8,6 +8,7 @@ import { codexAppHookFailure } from './codex-app-hook-health.js';
 import { isTraexDailyQuotaExhausted } from './traex-adaptive-model.js';
 import { isCodexAppRetryLimit429 } from './codex-app-auto-continue.js';
 import { isCodexRefreshTokenRotation } from './codex-app-auth-recovery.js';
+import { observeProgressCheckpoint } from './app-runner-progress-checkpoint.js';
 
 /** 每次事件使用当下会话快照，过滤旧线程和已被追问取代的输出。 */
 export interface NotificationContext {
@@ -58,6 +59,7 @@ export function handleAppNotification(msg: JsonObject, context: NotificationCont
   const params = msg.params ?? {};
   if (!activeTurn || params.threadId !== threadId) return;
   if (activeTurn.turnId && params.turnId && params.turnId !== activeTurn.turnId) return;
+  observeProgressCheckpoint(msg, context);
 
   if (msg.method === 'turn/started') {
     activeTurn.turnId = params.turn?.id ?? params.turnId ?? activeTurn.turnId;

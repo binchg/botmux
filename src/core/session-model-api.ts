@@ -25,13 +25,20 @@ export function registerSessionModelApi(appId: string): void {
   modelApiAppId = appId;
   if (registered) return;
   registered = true;
-  ipcRoute('POST', '/api/hooks/reload', (_req, res) => {
+  ipcRoute('POST', '/api/hooks/reload', (req, res) => {
+    // 修复单个会话时只排队该运行器，保留同机器人其他会话的执行进程。
+    const sessionId = new URL(req.url ?? '/', 'http://localhost').searchParams.get('sessionId');
+    if (sessionId) {
+      try { scope(sessionId); }
+      catch (e) { jsonRes(res, 409, { ok: false, error: (e as Error).message }); return; }
+    }
     invalidateGlobalConfigCache();
     const hookTrust = readGlobalConfig().hookTrust;
     const queued: string[] = [], failed: string[] = [];
     if (!hookTrust) { jsonRes(res, 409, { ok: false, error: 'global_hook_policy_not_set' }); return; }
     for (const live of listActiveSessions()) {
       const s = live.session;
+      if (sessionId && s.sessionId !== sessionId) continue;
       if (s.larkAppId !== modelApiAppId || s.status !== 'active' || !['codex-app','codex','traex'].includes(s.cliId ?? '') || live.adoptedFrom || live.initConfig?.adoptMode) continue;
       try {
         if (!live.worker || live.worker.killed) throw new Error('worker_unavailable');
