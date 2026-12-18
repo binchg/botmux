@@ -2,6 +2,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 const f = vi.hoisted(() => ({ sessions: [] as any[], prefs: {} as any, patch: vi.fn(), needs: vi.fn(() => true), statsNeeds: vi.fn(() => false) }));
 const quota = vi.hoisted(() => ({ needs: vi.fn(() => false) }));
+const plan = vi.hoisted(() => ({ needs: vi.fn(() => false) }));
 vi.mock('../src/config.js', () => ({ config: { session: { dataDir: '/data' } } }));
 vi.mock('../src/bot-registry.js', () => ({ getBot: () => ({ config: { cliId: 'codex-app', ...f.prefs } }) }));
 vi.mock('../src/i18n/index.js', () => ({ localeForBot: () => 'zh' }));
@@ -13,6 +14,7 @@ vi.mock('../src/services/session-model-card-status.js', () => ({ sessionModelCar
 vi.mock('../src/services/session-card-statistics.js', () => ({ sessionCardStatisticsNeedsRefresh: f.statsNeeds }));
 vi.mock('../src/services/session-card-task-context.js', () => ({ sessionCardTaskContextNeedsRefresh: () => false }));
 vi.mock('../src/services/session-card-codex-quota.js', () => ({ sessionCardCodexQuotaNeedsRefresh: quota.needs }));
+vi.mock('../src/services/session-agent-plan.js', () => ({ sessionAgentPlanNeedsRefresh: plan.needs }));
 import { refreshSessionModelCards } from '../src/services/session-model-card-refresh.js';
 
 /** 模拟已发出的普通会话卡，不包含实际用户输入或飞书凭据。 */
@@ -32,6 +34,13 @@ it('额度出现时通过相同的串行队列补刷新卡片', () => {
   quota.needs.mockReturnValueOnce(true);
   expect(refreshSessionModelCards('selected')).toBe(1);
   expect(f.patch).toHaveBeenCalledTimes(1);
+  expect(refreshSessionModelCards('selected')).toBe(0);
+});
+
+it('Agent Plan 目录变化复用原补刷队列', () => {
+  f.sessions = [live('plan')]; f.needs.mockReturnValue(false);
+  plan.needs.mockReturnValueOnce(true);
+  expect(refreshSessionModelCards('selected')).toBe(1);
   expect(refreshSessionModelCards('selected')).toBe(0);
 });
 

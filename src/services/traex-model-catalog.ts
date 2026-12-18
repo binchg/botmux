@@ -3,6 +3,9 @@ import { execFile } from 'node:child_process';
 export interface TraexCatalogModel {
   model: string;
   displayName: string;
+  /** 路由比较沿用小写键，实际手动调用保留服务端原始配置名与默认推理档位。 */
+  configName?: string;
+  defaultEffort?: string;
   loadPercent?: number;
   queueSize?: number;
   efforts: string[];
@@ -41,8 +44,10 @@ export function parseTraexQuota(model: any): TraexQuotaSnapshot {
     ?? record(model?.daily_quota) ?? record(model?.quota) ?? record(metadata?.internal_usage);
   if (!quota) return { state: 'unknown' };
   const status = String(quota.status ?? quota.state ?? '').toLowerCase();
-  const remaining = finite(quota.remaining_percent ?? quota.remainingPercent ?? quota.left_percent ?? quota.leftPercent);
-  const used = finite(quota.used_percent ?? quota.usedPercent);
+  const percent = (value: unknown) => { const n = finite(value); return n !== undefined && n <= 100 ? n : undefined; };
+  const used = percent(quota.used_percent ?? quota.usedPercent);
+  const remaining = percent(quota.remaining_percent ?? quota.remainingPercent ?? quota.left_percent ?? quota.leftPercent)
+    ?? (used === undefined ? undefined : 100 - used);
   const exhausted = quota.exhausted === true || quota.is_exhausted === true
     || /^(exhausted|depleted|used_up)$/u.test(status) || remaining === 0 || used === 100;
   const state: TraexQuotaState = exhausted ? 'exhausted'
@@ -58,6 +63,8 @@ export function parseTraexCatalog(value: any): TraexCatalogModel[] {
     .map((m: any) => {
       const load = m.business_metadata?.load;
       return { model: String(m.config_name ?? m.slug).toLowerCase(), displayName: String(m.slug),
+        ...(typeof m.config_name === 'string' ? { configName: m.config_name } : {}),
+        ...(typeof m.default_reasoning_level === 'string' ? { defaultEffort: m.default_reasoning_level } : {}),
         loadPercent: finite(load?.load_percent), queueSize: finite(load?.queue_size),
         efforts: (m.supported_reasoning_levels ?? []).map((r: any) => r.effort), quota: parseTraexQuota(m),
         providerPriority: finite(m.priority) };
@@ -65,9 +72,9 @@ export function parseTraexCatalog(value: any): TraexCatalogModel[] {
 }
 
 /** --remote 强制刷新；超时或缺失数据不冒充零负载。 */
-export function fetchTraexCatalog(bin = process.env.TRAEX_APP_SERVER_BIN || 'traex', cwd = process.cwd()): Promise<TraexCatalogModel[]> {
+export function fetchTraexCatalog(bin = process.env.TRAEX_APP_SERVER_BIN || 'traex', cwd = process.cwd(), env = process.env): Promise<TraexCatalogModel[]> {
   return new Promise((resolve, reject) => {
-    execFile(bin, ['debug', 'models', '--remote'], { cwd, timeout: 10000, maxBuffer: 8 * 1024 * 1024 }, (error, stdout) => {
+    execFile(bin, ['debug', 'models', '--remote'], { cwd, env, timeout: 10000, maxBuffer: 8 * 1024 * 1024 }, (error, stdout) => {
       if (error) { reject(new Error('traex_catalog_unavailable')); return; }
       try { resolve(parseTraexCatalog(JSON.parse(stdout))); }
       catch { reject(new Error('traex_invalid_model_catalog')); }

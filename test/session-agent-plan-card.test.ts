@@ -1,0 +1,88 @@
+/** 原生折叠、权限边界和真实会话写入；点击不会替换正在更新的即时卡。 */
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+const f = vi.hoisted(() => ({ view: undefined as any, allowed: vi.fn(() => false) }));
+vi.mock('../src/services/session-agent-plan.js', () => ({ sessionAgentPlanView: () => f.view, rememberAgentPlanCard: vi.fn() }));
+vi.mock('../src/im/lark/event-dispatcher.js', () => ({ canOperate: f.allowed }));
+vi.mock('../src/bot-registry.js', () => ({ getBot: () => ({ config: {}, resolvedAllowedUsers: [] }), getAllBots: () => [] }));
+vi.mock('../src/i18n/index.js', async original => ({ ...await original<object>(), localeForBot: () => 'zh' }));
+import { config } from '../src/config.js';
+import { readSessionModel, writeSessionModel, writeSessionModelRuntime } from '../src/services/session-model-store.js';
+import { buildAgentPlanElements } from '../src/im/lark/session-agent-plan-card.js';
+import { handleAgentPlanModelAction } from '../src/im/lark/session-agent-plan-action.js';
+import { checkCardActionPermission } from '../src/im/lark/card-action-permissions.js';
+import { CARD_ACTION_UNHANDLED } from '../src/im/lark/card-action-context.js';
+import { customizeSessionCard } from '../src/services/session-card-customization.js';
+import { agentPlanModels } from '../src/services/agent-plan-models.js';
+
+const original = config.session.dataDir;
+let dir: string;
+const selection = { executor: 'traex' as const, model: 'gpt-a', effort: 'xhigh', serviceTier: 'default', routingMode: 'adaptive' as const };
+const ctx = (option = 'traex:deepseek'): any => ({ actionType: 'session_agent_model_set', larkAppId: 'target', operatorOpenId: 'operator',
+  value: { action: 'session_agent_model_set', session_id: 'one', root_id: 'root' }, action: { option },
+  ds: { larkAppId: 'target', session: { sessionId: 'one', status: 'active', cliId: 'codex-app' }, worker: { send: vi.fn() } } });
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'plan-card-')); config.session.dataDir = dir;
+  const choices = agentPlanModels(['gpt-a', 'deepseek'].map(model => ({ model, displayName: model,
+    efforts: model === 'gpt-a' ? ['xhigh'] : ['high', 'max'], quota: { state: 'unknown' } })), undefined, {}, ['gpt-a'], selection);
+  f.view = { ...choices, appId: 'target', rootId: 'root', fresh: true, canAutomate: true, adaptive: true,
+    currentId: 'traex:gpt-a', current: choices.rows[0], billing: ['Agent Plan $1,500/月', '已用 — · 剩余 —'],
+    queue: '本轮无排队回执', catalogLabel: '目录 03:00 UTC', tokens: '当前线程 Token · 输入 100 · 输出 30' };
+  f.allowed.mockReset().mockReturnValue(false);
+  const request = writeSessionModel(dir, 'one', selection);
+  writeSessionModelRuntime(dir, { sessionId: 'one', pid: process.pid, phase: 'running', revision: request.revision, selection });
+});
+afterEach(() => { config.session.dataDir = original; rmSync(dir, { recursive: true, force: true }); });
+
+it('上下箭头展开候选和模型下拉，精简卡定制保留内部控件', () => {
+  const elements = buildAgentPlanElements('one', f.view);
+  const panel = elements.find(row => row.tag === 'collapsible_panel');
+  expect(panel).toMatchObject({ expanded: false, header: { icon_position: 'right', icon_expanded_angle: -180 } });
+  const card = JSON.stringify({ elements: [{ tag: 'div', text: { content: '📁 /repo' } }, ...elements,
+    { tag: 'action', actions: [{ tag: 'button', multi_url: { url: 'https://host/s/one' } }] }] });
+  const customized = JSON.parse(customizeSessionCard(card, { compactButtons: true, collapseActions: true }));
+  const retained = customized.elements.find((row: any) => row.header?.title?.content?.startsWith('模型与额度'));
+  expect(retained).toEqual(panel);
+  expect(JSON.stringify(retained)).toContain('session_agent_model_set');
+  expect(JSON.stringify(retained)).toContain('traex:deepseek');
+});
+
+it('旧目录保留可见状态但不提供模型切换控件', () => {
+  f.view.fresh = false;
+  expect(JSON.stringify(buildAgentPlanElements('one', f.view))).not.toContain('select_static');
+  const result = handleAgentPlanModelAction(ctx());
+  expect(result.toast.type).toBe('error');
+  expect(readSessionModel(dir, 'one')?.model).toBe('gpt-a');
+});
+
+it('手动选新目录中的 DeepSeek 调整推理档位，下轮生效且保留其它会话', () => {
+  const other = writeSessionModel(dir, 'two', selection);
+  const result = handleAgentPlanModelAction(ctx());
+  expect(result.toast.type).toBe('success');
+  expect(result.card).toBeUndefined();
+  expect(readSessionModel(dir, 'one')).toMatchObject({ executor: 'traex', model: 'deepseek', effort: 'high', routingMode: 'fixed' });
+  expect(readSessionModel(dir, 'two')).toEqual(other);
+  expect(handleAgentPlanModelAction(ctx('@adaptive')).toast.type).toBe('success');
+  expect(readSessionModel(dir, 'one')?.routingMode).toBe('adaptive');
+});
+
+it.each(['other-bot', 'other-session', 'closed', 'exhausted', 'unknown'])('拒绝不可用与越界动作 %s', mode => {
+  const context = ctx();
+  if (mode === 'other-bot') context.ds.larkAppId = 'other';
+  if (mode === 'other-session') context.value.session_id = 'two';
+  if (mode === 'closed') context.ds.session.status = 'closed';
+  if (mode === 'exhausted') f.view.rows[1].catalog.quota.state = 'exhausted';
+  if (mode === 'unknown') context.action.option = 'traex:invented';
+  expect(handleAgentPlanModelAction(context).toast.type).toBe('error');
+  expect(readSessionModel(dir, 'one')?.model).toBe('gpt-a');
+});
+
+it('新增下拉动作必须经过现有操作者权限校验', async () => {
+  const context = ctx(); context.activeSessions = new Map([['root::target', context.ds]]);
+  expect(await checkCardActionPermission(context)).not.toBe(CARD_ACTION_UNHANDLED);
+  expect(f.allowed).toHaveBeenCalledWith('target', undefined, 'operator');
+  f.allowed.mockReturnValue(true);
+  expect(await checkCardActionPermission(context)).toBe(CARD_ACTION_UNHANDLED);
+});

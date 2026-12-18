@@ -7,6 +7,7 @@ import { sessionModelCardStatus } from '../../services/session-model-card-status
 import { sessionCardStatistics } from '../../services/session-card-statistics.js';
 import { sessionCardTaskLocation } from '../../services/session-card-task-context.js';
 import { sessionCardCodexQuota } from '../../services/session-card-codex-quota.js';
+import { sessionAgentPlanCardElements } from './session-agent-plan-card.js';
 
 const text = (content: string) => ({ tag: 'div', text: { tag: 'lark_md', content } });
 const safe = (value?: string) => value?.replace(/[^\w.:-]/g, '') || '未知';
@@ -45,7 +46,8 @@ export function sessionModelCardElements(sessionId: string, cliId?: string, loca
       ? ` → ${compactCodexModel(state.desired)}${en ? ' next' : ' 待生效'}` : '';
     const quota = snapshotKey ? sessionCardCodexQuota(config.session.dataDir, sessionId, locale ?? 'zh', snapshotKey) : undefined;
     const lines = sessionCardStatistics(config.session.dataDir, sessionId, state, locale, snapshotKey);
-    return codexSessionCardRows(workingDir, status + pending, lines, quota, locale);
+    return [...codexSessionCardRows(workingDir, status + pending, lines, quota, locale),
+      ...sessionAgentPlanCardElements(config.session.dataDir, sessionId, snapshotKey)];
   } catch { return [text(en ? 'Model status unavailable' : '模型状态暂不可用')]; }
 }
 

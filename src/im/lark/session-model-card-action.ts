@@ -7,9 +7,11 @@ import { buildSessionModelCard } from './session-model-card.js';
 import { localeForBot } from '../../i18n/index.js';
 import { executorModels } from '../../services/model-executor.js';
 import { mixedModels, readMixedPolicy } from '../../services/mixed-model-policy.js';
+import { handleAgentPlanModelAction } from './session-agent-plan-action.js';
 
 export async function handleSessionModelAction(context: SessionCardContext): Promise<any> {
   const { actionType, ds, value, action, sessionReply, rootId } = context;
+  if (actionType === 'session_agent_model_set') return handleAgentPlanModelAction(context);
   if (!['session_model_open', 'session_model_set'].includes(actionType)) return CARD_ACTION_UNHANDLED;
   const error = (content: string) => ({ toast: { type: 'error', content } });
   if (!ds || ds.session.status !== 'active' || ds.session.cliId !== 'codex-app' || ds.adoptedFrom || ds.initConfig?.adoptMode) return error('当前会话不支持此配置或已关闭');

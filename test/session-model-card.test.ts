@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,8 +17,9 @@ vi.mock('../src/i18n/index.js', async importOriginal => ({ ...await importOrigin
 vi.mock('../src/services/session-store.js', () => ({ getSession: vi.fn(() => ({ workingDir: '/home/ubuntu/my/project' })) }));
 const dirs: string[] = [];
 const original = config.session.dataDir;
+beforeEach(() => { vi.stubEnv('MIXED_MODEL_ROUTES_FILE', undefined); });
 const temp = () => { const d = mkdtempSync(join(tmpdir(), 'model-card-')); dirs.push(d); config.session.dataDir = d; return d; };
-afterEach(() => { vi.restoreAllMocks(); config.session.dataDir = original; dirs.splice(0).forEach(d => rmSync(d, { recursive: true, force: true })); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); config.session.dataDir = original; dirs.splice(0).forEach(d => rmSync(d, { recursive: true, force: true })); });
 const selection = { model: 'test-a', effort: 'medium', serviceTier: 'default' };
 const context = (option: string, field = 'effort', id = 'session-a'): any => ({ actionType: 'session_model_set',
   value: { field }, action: { option }, rootId: 'root',
@@ -41,6 +42,8 @@ describe('per-session model control card', () => {
     expect(sessionModelButton('a', { root_id: 'root' }, 'claude-code')).toEqual([]);
   });
   it('reads statistics once per card and keeps exactly three lines across content updates',()=>{
+    // 固定常规布局，不继承发起测试的机器人的精简布局开关。
+    vi.stubEnv('BOTMUX_BOT_INDEX', '0');
     temp();
     const resolve=vi.spyOn(transcriptResolver,'resolveSessionTranscriptPath').mockReturnValue({path:'/test-rollout',kind:'codex'});
     const read=vi.spyOn(statistics,'readCodexSessionStatistics').mockReturnValue({runningMs:1000,turns:1,tools:65,inputTokens:10000000,outputTokens:0,cachedTokens:8000000,incomplete:false});

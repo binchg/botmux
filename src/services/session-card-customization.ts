@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Locale } from '../i18n/index.js';
 import { sessionCardTaskTag } from './session-card-task-context.js';
+import type { AgentPlanSettings } from './agent-plan-billing.js';
 
 /** 机器人级卡片展示偏好；额度开启后会出现在该机器人符合条件的即时卡中。 */
 export interface SessionCardCustomization {
@@ -10,6 +11,8 @@ export interface SessionCardCustomization {
   collapseActions?: boolean;
   modelInCard?: boolean;
   taskContext?: boolean;
+  /** 仅显式启用的机器人显示 Agent Plan，月费不默认当作可消费额度。 */
+  agentPlan?: AgentPlanSettings;
   codexQuota?: boolean;
   /** Display the shared bot quota on every compatible session card. */
   codexQuotaAllSessions?: boolean;
