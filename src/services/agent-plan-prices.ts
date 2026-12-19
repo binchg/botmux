@@ -1,5 +1,6 @@
 /** Kaboo 实时价格快照；只查价格表，不上传本机用量、不改登录或自动升级。 */
 import { execFile } from 'node:child_process';
+import { agentPlanProbeEnv } from './agent-plan-env.js';
 
 export interface ReferencePrice {
   model: string;
@@ -25,7 +26,7 @@ export function parseReferencePrices(value: any): PriceSnapshot {
 export function fetchReferencePrices(env = process.env): Promise<PriceSnapshot> {
   return new Promise((resolve, reject) => {
     execFile('kaboo-cli', ['api', 'GET', '/api/usage/model-prices', '--max-time', '10', '--print-body'],
-      { env: { ...env, KABOO_AUTO_UPDATE: '0' }, timeout: 15000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
+      { env: { ...agentPlanProbeEnv(env), KABOO_AUTO_UPDATE: '0' }, timeout: 15000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
         if (error || !/^200\s/m.test(stdout)) { reject(new Error('kaboo_prices_unavailable')); return; }
         try { resolve(parseReferencePrices(JSON.parse(stderr))); }
         catch { reject(new Error('kaboo_prices_invalid')); }

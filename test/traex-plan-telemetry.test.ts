@@ -17,11 +17,22 @@ beforeEach(() => {
     : { usage: { usage_percent: 0, quota_remaining: 300, quota_limit: 300, is_depleted: false } });
 });
 it('同一环境读取真实余额和模型扣额度标记，不发送模型对话', async () => {
-  const env = { TRAE_CLI_HOME: '/isolated/trae' };
+  const env = { TRAE_CLI_HOME: '/isolated/trae', HTTPS_PROXY: 'http://proxy', NODE_CHANNEL_FD: '3',
+    NODE_CHANNEL_SERIALIZATION_MODE: 'json', NO_PROXY: 'existing.internal', no_proxy: 'another.internal' };
   const result = await readTraexPlanTelemetry('/selected/traex', '/repo', env);
   expect(result.weekly).toMatchObject({ remaining: 300, limit: 300, remainingPercent: 100 });
   expect(result.models[0]).toMatchObject({ configName: 'Doubao-Seed', internalQuotaApplies: false, loadPercent: 77 });
-  expect(f.construct).toHaveBeenCalledWith({ bin: '/selected/traex' }, '/repo', env);
+  expect(f.construct).toHaveBeenCalledWith({ bin: '/selected/traex' }, '/repo', expect.objectContaining({
+    TRAE_CLI_HOME: '/isolated/trae', HTTPS_PROXY: 'http://proxy', NO_PROXY: expect.stringContaining('.byted.org'),
+  }));
+  const childEnv = f.construct.mock.calls[0][2];
+  expect(childEnv.NO_PROXY).toContain('existing.internal');
+  expect(childEnv.no_proxy).toContain('another.internal');
+  expect(childEnv.no_proxy).toBe(childEnv.NO_PROXY);
+  expect(childEnv).not.toHaveProperty('NODE_CHANNEL_FD');
+  expect(childEnv).not.toHaveProperty('NODE_CHANNEL_SERIALIZATION_MODE');
+  expect(env.NODE_CHANNEL_FD).toBe('3');
+  expect(env.NO_PROXY).toBe('existing.internal');
   expect(f.request.mock.calls.map(call => call[0]).sort()).toEqual(['model/internalUsage/read', 'model/list']);
   expect(f.close).toHaveBeenCalledOnce();
 });

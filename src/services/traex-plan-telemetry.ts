@@ -1,6 +1,7 @@
 /** 读取 TraeX 原生模型及内部周额度；只探测账号元数据，不创建对话或模型请求。 */
 import { resolveCommand } from '../adapters/cli/registry.js';
 import { AppServerClient } from './app-runner-client.js';
+import { agentPlanProbeEnv } from './agent-plan-env.js';
 import { parseTraexCatalog, type TraexCatalogModel } from './traex-model-catalog.js';
 
 export interface TraexWeeklyQuota {
@@ -24,7 +25,7 @@ export function parseTraexWeeklyQuota(value: any): TraexWeeklyQuota | undefined 
 /** 同一环境内并行读取两个官方端点，失败时单独保留目录或额度的可用结果。 */
 export async function readTraexPlanTelemetry(bin: string, cwd: string, env: NodeJS.ProcessEnv,
   timeoutMs = 10000): Promise<{ models: TraexCatalogModel[]; weekly?: TraexWeeklyQuota }> {
-  const client = new AppServerClient(resolveCommand(bin), cwd, env);
+  const client = new AppServerClient(resolveCommand(bin), cwd, agentPlanProbeEnv(env));
   let timer: NodeJS.Timeout | undefined;
   try {
     return await Promise.race([new Promise<never>((_, reject) => {
