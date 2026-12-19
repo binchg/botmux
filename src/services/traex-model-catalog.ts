@@ -6,6 +6,8 @@ export interface TraexCatalogModel {
   /** 路由比较沿用小写键，实际手动调用保留服务端原始配置名与默认推理档位。 */
   configName?: string;
   defaultEffort?: string;
+  /** 服务端明确标记此模型是否消耗共享内部周额度，false 不代表其它计费无限。 */
+  internalQuotaApplies?: boolean;
   loadPercent?: number;
   queueSize?: number;
   efforts: string[];
@@ -20,6 +22,7 @@ export interface TraexCatalogModel {
 export type TraexQuotaState = 'available' | 'exhausted' | 'unknown';
 export interface TraexQuotaSnapshot {
   state: TraexQuotaState;
+  scope?: 'shared_weekly';
   remainingPercent?: number;
   resetAt?: string;
 }
@@ -45,10 +48,10 @@ export function parseTraexQuota(model: any): TraexQuotaSnapshot {
   if (!quota) return { state: 'unknown' };
   const status = String(quota.status ?? quota.state ?? '').toLowerCase();
   const percent = (value: unknown) => { const n = finite(value); return n !== undefined && n <= 100 ? n : undefined; };
-  const used = percent(quota.used_percent ?? quota.usedPercent);
+  const used = percent(quota.used_percent ?? quota.usedPercent ?? quota.usage_percent);
   const remaining = percent(quota.remaining_percent ?? quota.remainingPercent ?? quota.left_percent ?? quota.leftPercent)
     ?? (used === undefined ? undefined : 100 - used);
-  const exhausted = quota.exhausted === true || quota.is_exhausted === true
+  const exhausted = quota.exhausted === true || quota.is_exhausted === true || quota.is_depleted === true
     || /^(exhausted|depleted|used_up)$/u.test(status) || remaining === 0 || used === 100;
   const state: TraexQuotaState = exhausted ? 'exhausted'
     : remaining !== undefined || used !== undefined || /^(available|active|ok)$/u.test(status) ? 'available' : 'unknown';
@@ -65,6 +68,8 @@ export function parseTraexCatalog(value: any): TraexCatalogModel[] {
       return { model: String(m.config_name ?? m.slug).toLowerCase(), displayName: String(m.slug),
         ...(typeof m.config_name === 'string' ? { configName: m.config_name } : {}),
         ...(typeof m.default_reasoning_level === 'string' ? { defaultEffort: m.default_reasoning_level } : {}),
+        ...(typeof m.business_metadata?.is_internal_usage_limit === 'boolean'
+          ? { internalQuotaApplies: m.business_metadata.is_internal_usage_limit } : {}),
         loadPercent: finite(load?.load_percent), queueSize: finite(load?.queue_size),
         efforts: (m.supported_reasoning_levels ?? []).map((r: any) => r.effort), quota: parseTraexQuota(m),
         providerPriority: finite(m.priority) };

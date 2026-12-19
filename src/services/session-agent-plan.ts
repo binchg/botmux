@@ -2,16 +2,19 @@
 import { getBot } from '../bot-registry.js';
 import { config } from '../config.js';
 import { expandHomePath } from '../utils/working-dir.js';
-import { getSession } from './session-store.js';
+import { getSession, listSessions } from './session-store.js';
 import { sessionModelStatus } from './session-model-store.js';
 import { readMixedPolicy } from './mixed-model-policy.js';
 import { MixedModelRouter } from './mixed-model-router.js';
 import { readTraexAdaptivePolicy } from './traex-adaptive-model.js';
-import { fetchTraexCatalog, type TraexCatalogModel } from './traex-model-catalog.js';
-import { agentPlanModels, agentPlanRouteKey } from './agent-plan-models.js';
+import type { TraexCatalogModel } from './traex-model-catalog.js';
+import { agentPlanModels, agentPlanRouteKey, agentPlanModelStatus } from './agent-plan-models.js';
 import { agentPlanBillingLines, readAgentPlanBill, readAgentPlanSettings } from './agent-plan-billing.js';
 import { resolveSessionTranscriptPath } from './transcript-resolver.js';
 import { readCodexSessionStatistics } from './codex-session-statistics.js';
+import { readTraexPlanTelemetry, type TraexWeeklyQuota } from './traex-plan-telemetry.js';
+import { fetchReferencePrices, referencePriceLabel, type PriceSnapshot } from './agent-plan-prices.js';
+import { readThreadReferenceCost, threadCostLines } from './agent-plan-cost.js';
 
 interface CatalogSnapshot {
   source: string;
@@ -20,10 +23,38 @@ interface CatalogSnapshot {
   updatedAt?: number;
   pending?: boolean;
   failed?: boolean;
+  weekly?: TraexWeeklyQuota;
 }
 const catalogs = new Map<string, CatalogSnapshot>();
 const cardSignatures = new Map<string, string>();
 const tokens = new Map<string, { nextAt: number; label: string }>();
+const prices = new Map<string, { nextAt: number; data?: PriceSnapshot; pending?: boolean; failed?: boolean }>();
+
+/** 价格表每六小时更新一次，与每分钟的模型目录分离；认证失败仅影响参考价。 */
+function pricesFor(appId: string, env: NodeJS.ProcessEnv, now: number): PriceSnapshot | undefined {
+  let snapshot = prices.get(appId);
+  if (!snapshot) { snapshot = { nextAt: 0 }; prices.set(appId, snapshot); }
+  if (!snapshot.pending && now >= snapshot.nextAt) {
+    const target = snapshot; target.pending = true; target.nextAt = now + 6 * 3600000;
+    void fetchReferencePrices(env).then(data => { target.data = data; target.failed = false; }, () => {
+      target.failed = true; target.nextAt = Date.now() + 5 * 60000;
+    }).finally(() => { target.pending = false; });
+  }
+  return snapshot.data;
+}
+
+/** 只统计本机器人的活跃且存活的排队回执，零仅表示本 bot 无观测请求，不表示全局空闲。 */
+function botQueueCounts(dir: string, appId: string): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const session of listSessions()) {
+    if (session.larkAppId !== appId || session.status !== 'active' || session.adoptedFrom) continue;
+    const state = sessionModelStatus(dir, session.sessionId), runtime = state.runtime;
+    if (!state.runnerAlive || runtime?.phase !== 'running' || runtime.routing?.state !== 'queued' || !runtime.selection) continue;
+    const key = agentPlanRouteKey(runtime.selection);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
 
 /** 每个账号配置最多每分钟查一次；请求失败保留旧值并明确标旧，不能冒充实时值。 */
 function catalogFor(appId: string, dir: string, cwd: string, env: NodeJS.ProcessEnv, now: number): CatalogSnapshot {
@@ -39,8 +70,8 @@ function catalogFor(appId: string, dir: string, cwd: string, env: NodeJS.Process
     snapshot.pending = true;
     snapshot.nextAt = now + 60_000;
     const target = snapshot;
-    void fetchTraexCatalog(bin, cwd, env).then(models => {
-      target.models = models; target.updatedAt = Date.now(); target.failed = false;
+    void readTraexPlanTelemetry(bin, cwd, env).then(({ models, weekly }) => {
+      target.models = models; target.weekly = weekly; target.updatedAt = Date.now(); target.failed = false;
     }, () => { target.failed = true; }).finally(() => { target.pending = false; });
   }
   return snapshot;
@@ -81,16 +112,41 @@ export function sessionAgentPlanView(dir: string, id: string, now = Date.now()) 
   const current = pending ? undefined : state.runtime?.selection;
   const choices = agentPlanModels(snapshot.models, policy, health, adaptive?.models ?? [], current, now);
   const fresh = !snapshot.failed && snapshot.updatedAt !== undefined && now - snapshot.updatedAt < 120_000;
+  const weekly = snapshot.weekly && (!snapshot.weekly.resetAt || snapshot.weekly.resetAt > now) ? snapshot.weekly : undefined;
+  const queues = botQueueCounts(dir, appId);
+  for (const row of choices.rows) { row.sharedQuota = weekly; row.botQueued = queues.get(row.id) ?? 0; }
   const currentId = current ? agentPlanRouteKey(current) : '';
   const routing = state.runtime?.routing;
   const queued = state.runnerAlive && state.runtime?.phase === 'running' && routing?.state === 'queued';
-  return { appId, rootId: session.rootMessageId, settings, ...choices, fresh,
-    billing: agentPlanBillingLines(settings, readAgentPlanBill(dir, appId, now)), tokens: tokenLine(id, now),
+  const priceKey = `${dir}:${appId}`;
+  const pricing = pricesFor(priceKey, env, now);
+  const priceUnavailable = prices.get(priceKey)?.failed;
+  const path = pricing ? resolveSessionTranscriptPath({ cliId: state.runtime?.selection?.executor === 'traex' ? 'traex' : 'codex',
+    sessionId: id, cliSessionId: state.runtime?.threadId ?? session.cliSessionId, cwd: session.workingDir, fresh: true }) : undefined;
+  const cost = pricing && path ? readThreadReferenceCost(path.path, pricing, now) : undefined;
+  const bill = readAgentPlanBill(dir, appId, now);
+  const money = agentPlanBillingLines(settings, bill);
+  const quotaLine = weekly ? `TraeX 内部周额度 · 剩余 ${weekly.remainingPercent}%`
+    + (weekly.remaining !== undefined && weekly.limit !== undefined ? `（${weekly.remaining}/${weekly.limit}）` : '')
+    + (weekly.resetAt ? ` · ${new Date(weekly.resetAt + 8 * 3600000).toISOString().slice(5, 16).replace('T', ' ')} 重置` : '')
+    + (fresh ? '' : ' · 旧快照') : 'TraeX 内部周额度暂不可读';
+  const traexRows = snapshot.models.map(model => {
+    const row = choices.rows.find(row => row.id === `traex:${model.model}`);
+    return { id: `traex:${model.model}`, label: model.displayName, current: `traex:${model.model}` === currentId,
+      status: agentPlanModelStatus(row ?? { catalog: model, blocked: false,
+        sharedQuota: weekly, botQueued: queues.get(`traex:${model.model}`) ?? 0 }),
+      price: pricing ? referencePriceLabel(model.model, pricing.prices) : priceUnavailable ? '参考价格暂不可读' : '参考价格读取中',
+      restricted: policy?.gatewayOnlyModels?.includes(model.model) === true };
+  }).sort((a, b) => Number(b.current) - Number(a.current));
+  return { appId, rootId: session.rootMessageId, settings, ...choices, fresh, traexRows, quotaLine,
+    billing: bill ? money : [money[0].replace('计费口径待确认', '参考计价')],
+    cost: pricing ? threadCostLines(cost, pricing) : [priceUnavailable ? 'Kaboo 参考价格暂不可读' : 'Kaboo 参考价格读取中'],
+    tokens: tokenLine(id, now),
     currentId, current: choices.rows.find(row => row.id === currentId),
     adaptive: (state.desired ?? current)?.routingMode === 'adaptive',
     canAutomate: !!policy || !!adaptive,
     queue: queued ? `本轮排队${routing.position === undefined ? '（位置未提供）' : `第 ${routing.position} 位`}` : '本轮无排队回执',
-    catalogLabel: snapshot.updatedAt ? `目录 ${new Date(snapshot.updatedAt).toISOString().slice(11, 16)} UTC${fresh ? '' : ' · 旧快照，暂不可切换'}`
+    catalogLabel: snapshot.updatedAt ? `目录 ${new Date(snapshot.updatedAt + 8 * 3600000).toISOString().slice(11, 16)} 北京时间${fresh ? '' : ' · 旧快照，暂不可切换'}`
       : snapshot.pending ? '目录读取中' : '目录暂不可用',
   };
 }

@@ -53,6 +53,12 @@ it('每批最多补三张，未变化时不发 PATCH', () => {
   expect(f.patch).not.toHaveBeenCalled();
 });
 
+it('前三张持续有数据变化时，后续卡片仍可获得刷新机会', () => {
+  f.sessions = Array.from({ length: 9 }, (_, i) => live('fair-' + i));
+  for (let i = 0; i < 3; i++) expect(refreshSessionModelCards('selected')).toBe(3);
+  expect(new Set(f.patch.mock.calls.map(([ds]) => ds.session.sessionId)).size).toBe(9);
+});
+
 it('不触碰其它机器人、关闭会话、发卡中、在途 PATCH 或下一轮待发卡', () => {
   f.sessions = [live('other', { larkAppId: 'other' }), live('posting', { streamCardId: '__posting__' }),
     live('inflight', { cardPatchInFlight: true }), live('queued', { pendingCardJson: '{}' }),

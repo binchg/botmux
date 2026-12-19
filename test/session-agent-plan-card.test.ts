@@ -29,7 +29,9 @@ beforeEach(() => {
     efforts: model === 'gpt-a' ? ['xhigh'] : ['high', 'max'], quota: { state: 'unknown' } })), undefined, {}, ['gpt-a'], selection);
   f.view = { ...choices, appId: 'target', rootId: 'root', fresh: true, canAutomate: true, adaptive: true,
     currentId: 'traex:gpt-a', current: choices.rows[0], billing: ['Agent Plan $1,500/月', '已用 — · 剩余 —'],
-    queue: '本轮无排队回执', catalogLabel: '目录 03:00 UTC', tokens: '当前线程 Token · 输入 100 · 输出 30' };
+    queue: '本轮无排队回执', catalogLabel: '目录 03:00 UTC', tokens: '当前线程 Token · 输入 100 · 输出 30',
+    quotaLine: 'TraeX 内部周额度 · 剩余 100%（300/300）', cost: ['本线程参考 $1.50'],
+    traexRows: choices.rows.map(row => ({ id: row.id, label: row.label, status: '本 bot 排队 0', price: '参考 $/百万 Token：入 1 / 出 2' })) };
   f.allowed.mockReset().mockReturnValue(false);
   const request = writeSessionModel(dir, 'one', selection);
   writeSessionModelRuntime(dir, { sessionId: 'one', pid: process.pid, phase: 'running', revision: request.revision, selection });

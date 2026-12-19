@@ -4,6 +4,7 @@ import { rankTraexCandidates, type TraexCatalogModel } from './traex-model-catal
 import type { MixedHealth } from './mixed-model-router.js';
 import type { AvailableSessionModel } from './session-model-selection.js';
 import type { ModelSelection } from './session-model-store.js';
+import type { TraexWeeklyQuota } from './traex-plan-telemetry.js';
 
 export interface AgentPlanModel {
   id: string;
@@ -12,6 +13,8 @@ export interface AgentPlanModel {
   catalog?: TraexCatalogModel;
   automatic: boolean;
   blocked: boolean;
+  sharedQuota?: TraexWeeklyQuota;
+  botQueued?: number;
 }
 
 /** 路由身份统一比较键；执行参数仍使用目录原始 configName，不能擅自改大小写。 */
@@ -24,19 +27,24 @@ function defaultEffort(row: TraexCatalogModel): string {
 }
 
 /** 已知耗尽与过载分别展示；队列人数只来自目录，负载绝不换算成队列位置。 */
-export function agentPlanModelStatus(row?: AgentPlanModel): string {
+export function agentPlanModelStatus(row?: Pick<AgentPlanModel, 'catalog' | 'blocked' | 'sharedQuota' | 'botQueued'>): string {
   const model = row?.catalog;
   const quota = model?.quota;
   const remaining = quota?.remainingPercent;
-  const status = quota?.state === 'exhausted' ? '已耗尽' : remaining !== undefined ? `剩余 ${remaining}%`
-    : quota?.state === 'available' ? '可用（余额未提供）' : '未提供';
+  const status = quota?.state === 'exhausted' ? '已耗尽' : remaining !== undefined ? `${quota?.scope === 'shared_weekly' ? '共享周额度' : ''}剩余 ${remaining}%`
+    : quota?.state === 'available' ? '可用（余额未提供）'
+    : model?.internalQuotaApplies === false ? '不扣内部周额度'
+    : model?.internalQuotaApplies === true && row?.sharedQuota ? `共享周额度剩余 ${row.sharedQuota.remainingPercent}%` : '未提供';
   return [`额度 ${status}`, `队列 ${model?.queueSize === undefined ? '未提供' : model.queueSize + ' 人'}`,
-    ...(model?.loadPercent === undefined ? [] : [`负载 ${model.loadPercent}%`]), ...(row?.blocked ? ['冷却中'] : [])].join(' · ');
+    ...(row?.botQueued === undefined ? [] : [`本 bot 排队 ${row.botQueued}`]),
+    `负载 ${model?.loadPercent === undefined ? '未提供' : model.loadPercent + '%'}`, ...(row?.blocked ? ['冷却中'] : [])].join(' · ');
 }
 
 /** 额外 TraeX 型号服从受管网关限制，且不会被加入自动降级队列。 */
 export function agentPlanModels(catalog: TraexCatalogModel[], policy: MixedPolicy | undefined,
   health: Record<string, MixedHealth>, order: string[], current?: ModelSelection, now = Date.now()) {
+  catalog = catalog.map(model => model.quota.resetAt && Date.parse(model.quota.resetAt) <= now
+    ? { ...model, quota: { state: 'unknown' as const } } : model);
   const advertised = new Map(catalog.map(row => [row.model, row]));
   const allowed = catalog.filter(row => !policy?.gatewayOnlyModels?.includes(row.model));
   const models: AvailableSessionModel[] = policy ? mixedModels(policy).filter(row => row.executor !== 'traex') : [];

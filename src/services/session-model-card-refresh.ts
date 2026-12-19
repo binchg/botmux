@@ -14,12 +14,18 @@ import { prewarmSessionCardCodexQuota, sessionCardCodexQuotaNeedsRefresh } from 
 import { sessionAgentPlanNeedsRefresh } from './session-agent-plan.js';
 
 const started = new Set<string>();
+const positions = new Map<string, number>();
 
 /** 每十五秒最多补三张变化的卡；无变化、已关闭、私有卡或在途 PATCH 均不发送。 */
 export function refreshSessionModelCards(appId: string): number {
   let count = 0;
-  for (const ds of listActiveSessions()) {
+  const sessions = listActiveSessions();
+  const start = (positions.get(appId) ?? 0) % Math.max(1, sessions.length);
+  // 目录按分钟变化时轮转扫描，避免排在前面的三张卡永久挤占后续会话的刷新机会。
+  for (let offset = 0; offset < sessions.length; offset++) {
     if (count >= 3) break;
+    const index = (start + offset) % sessions.length, ds = sessions[index];
+    positions.set(appId, (index + 1) % sessions.length);
     const bot = getBot(appId).config;
     if (ds.larkAppId !== appId || ds.session.status !== 'active' || ds.adoptedFrom
       || (ds.session.cliId ?? bot.cliId) !== 'codex-app' || !ds.streamCardId
