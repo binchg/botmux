@@ -53,7 +53,7 @@ import type { DaemonToWorker, WorkerToDaemon, Session, DisplayMode } from '../ty
 import { sessionKey, sessionAnchorId, type DaemonSession } from './types.js';
 import { DONE_REACTION_EMOJI_TYPE } from './pending-response.js';
 import { buildTerminalUrl } from './terminal-url.js';
-import { prependBotmuxBin } from './botmux-wrapper.js';
+import { botmuxWrapperDir, prependBotmuxBin } from './botmux-wrapper.js';
 import {
   configuredFileShareRoots,
   localFileShareEnabled,
@@ -1781,10 +1781,8 @@ export function forkWorker(ds: DaemonSession, prompt: string, resumeOrTurnId: bo
     }
   }
 
-  // Prepend ~/.botmux/bin to PATH so CLIs can call `botmux send` etc.
-  // The wrapper script there is written by the daemon at startup.
-  const botmuxBinDir = join(homedir(), '.botmux', 'bin');
-  const pathWithBotmux = prependBotmuxBin(botmuxBinDir, process.env.PATH);
+  // Worker 使用自身发布目录对应的 Botmux 命令。
+  const pathWithBotmux = prependBotmuxBin(botmuxWrapperDir(), process.env.PATH);
 
   const worker = fork(workerPath, [], {
     windowsHide: true,

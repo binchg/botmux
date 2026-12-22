@@ -13,7 +13,7 @@ import { config, getDashboardExternalHost } from './config.js';
 import { repoPickerScanOptions } from './global-config.js';
 import { buildDashboardUrl } from './core/dashboard-url.js';
 import { writeHeartbeat } from './core/daemon-heartbeat.js';
-import { botmuxWrapperFiles } from './core/botmux-wrapper.js';
+import { botmuxWrapperDir, botmuxWrapperFiles } from './core/botmux-wrapper.js';
 import { startMaintenance, stopMaintenance } from './core/maintenance.js';
 import { startCodexAuthMaintenance, stopCodexAuthMaintenance } from './services/codex-auth-maintenance.js';
 import { sendRestartReportIfPending } from './core/restart-report.js';
@@ -664,7 +664,7 @@ function getPidFile(): string {
 
 /** Path to the wrapper bin directory — injected into worker PATH so CLIs
  *  can call `botmux send` / `botmux schedule` without a global npm install. */
-const BOTMUX_BIN_DIR = join(homedir(), '.botmux', 'bin');
+const BOTMUX_BIN_DIR = botmuxWrapperDir();
 
 function writePidFile(): void {
   const dir = config.session.dataDir;
@@ -676,7 +676,9 @@ function writePidFile(): void {
   const breadcrumb = join(homedir(), '.botmux', '.data-dir');
   try {
     mkdirSync(join(homedir(), '.botmux'), { recursive: true });
-    atomicWriteFileSync(breadcrumb, config.session.dataDir);
+    if (!existsSync(breadcrumb) || readFileSync(breadcrumb, 'utf8') !== config.session.dataDir) {
+      atomicWriteFileSync(breadcrumb, config.session.dataDir);
+    }
   } catch { /* best effort */ }
 
   // Write a thin wrapper script so `botmux` is always in PATH for CLI sessions,

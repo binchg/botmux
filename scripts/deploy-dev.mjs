@@ -138,7 +138,7 @@ function main() {
     'test/lark-outbound-privacy.test.ts', 'test/lark-outbound-delivery.test.ts', 'test/lark-reply-outbox.test.ts', 'test/lark-client-delivery.test.ts',
     'test/codex-auto-bridge.test.ts', 'test/external-codex-bridge.test.ts', 'test/external-codex-runtime.test.ts',
     'test/codex-owner-ipc.test.ts', 'test/external-codex-incremental.test.ts', 'test/codex-sync-statistics.test.ts', 'test/codex-sync-api.test.ts',
-    'test/dev-deploy-version.test.ts', 'test/deploy-target.test.ts', 'test/traex-queue-wait.test.ts', 'test/traex-probe.test.ts', 'test/install-info.test.ts',
+    'test/dev-deploy-version.test.ts', 'test/deploy-target.test.ts', 'test/botmux-wrapper.test.ts', 'test/traex-queue-wait.test.ts', 'test/traex-probe.test.ts', 'test/install-info.test.ts',
     'test/restart-report.test.ts', 'test/codex-app-progress.test.ts', 'test/app-runner-progress-checkpoint.test.ts',
     'test/conversation-history.test.ts', 'test/conversation-history-cache.test.ts',
     'test/conversation-history-lineage.test.ts', 'test/conversation-history-turns.test.ts', 'test/conversation-history-live.test.ts', 'test/conversation-history-window.test.ts',

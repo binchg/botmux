@@ -1,5 +1,8 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { prependBotmuxBin, botmuxWrapperFiles } from '../src/core/botmux-wrapper.js';
+import { botmuxWrapperDir, prependBotmuxBin, botmuxWrapperFiles } from '../src/core/botmux-wrapper.js';
 
 describe('prependBotmuxBin', () => {
   it('uses : on POSIX', () => {
@@ -39,4 +42,13 @@ describe('botmuxWrapperFiles', () => {
     // Quoted node + cli so spaced paths survive; CRLF + %* forward all args.
     expect(cmd.content).toBe(`@echo off\r\n"${node}" "${cli}" %*\r\n`);
   });
+});
+
+it('独立发布只写专属命令目录，普通安装仍使用共享入口', () => {
+  const root = mkdtempSync(join(tmpdir(), 'botmux-wrapper-'));
+  try {
+    expect(botmuxWrapperDir(root, root)).toBe(join(root, '.botmux', 'bin'));
+    writeFileSync(join(root, 'source-release.json'), '{}');
+    expect(botmuxWrapperDir(root, root)).toBe(join(root, 'bin'));
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

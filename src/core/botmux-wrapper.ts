@@ -6,7 +6,15 @@
  * platform-sensitive bits (PATH delimiter, Windows `.cmd` wrapper) live in one
  * pure, unit-tested place instead of being duplicated as inline string concat.
  */
-import { delimiter } from 'node:path';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import { botmuxInstallRoot } from '../utils/install-info.js';
+
+/** 独立部署的 daemon 与 worker 使用同一专属命令目录。 */
+export function botmuxWrapperDir(root = botmuxInstallRoot(), home = homedir()): string {
+  return existsSync(join(root, 'source-release.json')) ? join(root, 'bin') : join(home, '.botmux', 'bin');
+}
 
 /**
  * Prepend the wrapper bin dir to a PATH string using the platform-correct
