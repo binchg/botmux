@@ -1,3 +1,4 @@
+import type { ModelExecutor } from './model-executor.js';
 import { config } from '../config.js';
 import type { AppServerClient } from './app-runner-client.js';
 import type { ActiveTurn, Args, TurnOutcome } from './app-runner-types.js';
@@ -21,7 +22,7 @@ function isModelNotFound(message?: string): boolean {
 export interface SingleTurnContext {
   args: Args;
   client: AppServerClient;
-  activeExecutor: 'traex' | 'codex-app' | 'ark' | 'gateway';
+  activeExecutor: ModelExecutor;
   activeHookTrust: 'always' | 'review';
   threadId?: string;
   defaultThreadModel?: string;

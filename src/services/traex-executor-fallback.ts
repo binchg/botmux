@@ -1,3 +1,4 @@
+import type { ModelExecutor } from './model-executor.js';
 import { TraexAdmissionStopped } from './traex-admission.js';
 import { listCodexAppModels } from './codex-app-threads.js';
 import { validateModelSelection } from './session-model-selection.js';
@@ -9,7 +10,7 @@ export interface TraexFallbackOptions {
   sessionId: string;
   cwd: string;
   codexBin: string;
-  executor: () => 'traex' | 'codex-app' | 'ark' | 'gateway';
+  executor: () => ModelExecutor;
   run: () => Promise<void>;
   notice: (text: string) => void;
   signal: AbortSignal;
@@ -25,7 +26,7 @@ export async function runWithTraexFallback(options: TraexFallbackOptions): Promi
   try { await run(); return; }
   catch (error) {
     if (!(error instanceof TraexAdmissionStopped) || initial?.routingMode === 'fixed' || options.executor() !== 'traex'
-      || env.TRAEX_ADAPTIVE_FALLBACK_EXECUTOR !== 'codex-app') throw error;
+      || env.ARK_AGENT_PLAN_DENY_PERSONAL_CODEX === '1' || env.TRAEX_ADAPTIVE_FALLBACK_EXECUTOR !== 'codex-app') throw error;
   }
   options.signal.throwIfAborted();
   // 只接受完整配置，禁止把 TraeX 专用型号或速度参数带到另一执行器。

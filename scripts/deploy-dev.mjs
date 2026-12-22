@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bumpPatchVersion, readVersionPayload } from './lib/dev-version.mjs';
 import { resolveDeployTargets, verifyTargetRestarts, deployPm2Home } from './lib/deploy-target.mjs';
 import { homedir } from 'node:os';
+import { activateIsolatedBuild, registerIsolatedBuild, stageIsolatedBuild } from './lib/deploy-isolated-target.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const versionPath = join(repoRoot, 'dev-version.json');
@@ -38,20 +39,23 @@ function parseArgs(argv) {
   const bots = [];
   let local = false;
   let deferRestart = false;
+  let isolated = false;
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--message' || argv[i] === '-m') message = argv[++i] || '';
     else if (argv[i] === '--bot') bots.push(argv[++i] || '');
     else if (argv[i] === '--local') local = true;
     else if (argv[i] === '--defer-restart') deferRestart = true;
+    else if (argv[i] === '--isolated-target') isolated = true;
     else if (argv[i] === '--help' || argv[i] === '-h') {
-      console.log('Usage: corepack pnpm deploy:dev -- --message "fix(scope): 中文描述" [--local] [--defer-restart] [--bot <AppID>]...');
+      console.log('Usage: corepack pnpm deploy:dev -- --message "fix(scope): 中文描述" [--local] [--defer-restart] [--bot <AppID>] [--isolated-target]...');
       process.exit(0);
     } else if (argv[i] !== '--') throw new Error(`未知参数: ${argv[i]}`);
   }
   if (!message.trim()) throw new Error('必须通过 --message 提供本次提交说明');
   if (/[\r\n]/.test(message)) throw new Error('--message 只允许单行提交标题');
   if (bots.some(bot => !/^cli_[a-z0-9]+$/.test(bot))) throw new Error('--bot 必须为准确 AppID');
-  return { message: message.trim(), local, deferRestart, bots };
+  if (isolated && (bots.length !== 1 || local)) throw new Error('独立发布要求一个准确 --bot 和远端 push');
+  return { message: message.trim(), local, deferRestart, bots, isolated };
 }
 
 /** PM2 操作仅用于已冻结的目标；每条命令都指定隔离目录。 */
@@ -92,10 +96,10 @@ function assertNotBehindRemote() {
   if (behind > 0) throw new Error(`本地落后 origin/${expectedBranch} ${behind} 个提交，请先安全同步`);
 }
 
-function bumpVersion() {
-  const current = readVersionPayload(readFileSync(versionPath, 'utf8')).version;
+function bumpVersion(destination = versionPath, previous = versionPath) {
+  const current = readVersionPayload(readFileSync(previous, 'utf8')).version;
   const next = bumpPatchVersion(current);
-  writeFileSync(versionPath, `${JSON.stringify({ version: next }, null, 2)}\n`);
+  writeFileSync(destination, `${JSON.stringify({ version: next }, null, 2)}\n`);
   return { current, next };
 }
 
@@ -106,14 +110,17 @@ function verifyRemoteHead(localHead) {
 }
 
 function main() {
-  const { message, local, deferRestart, bots } = parseArgs(process.argv.slice(2));
+  const { message, local, deferRestart, bots, isolated } = parseArgs(process.argv.slice(2));
   assertCanonicalCheckout();
   assertNoSensitiveChanges();
-  const before = bots.length && !deferRestart ? JSON.parse(pm2(['jlist'])) : undefined;
+  const before = bots.length && (!deferRestart || isolated) ? JSON.parse(pm2(['jlist'])) : undefined;
   const botConfigs = before ? JSON.parse(readFileSync(join(homedir(), '.botmux/bots.json'), 'utf8')) : undefined;
   const targets = before ? resolveDeployTargets(bots, Array.isArray(botConfigs) ? botConfigs : botConfigs.bots, before, repoRoot) : [];
   if (!local) assertNotBehindRemote();
-  const { current, next } = bumpVersion();
+  const stage = isolated ? stageIsolatedBuild(bots[0], repoRoot) : undefined;
+  const currentTargetVersion = stage ? resolve(dirname(before.find(row => row.pid === targets[0].pid).pm2_env.pm_exec_path), '..', 'dev-version.json') : versionPath;
+  const { current, next } = bumpVersion(stage ? join(stage, 'dev-version.json') : versionPath,
+    existsSync(currentTargetVersion) ? currentTargetVersion : versionPath);
 
   // 部署门禁使用夹具自己的会话与模型配置，不继承发起发布的机器人身份及路由。
   const testEnv = { ...process.env };
@@ -126,7 +133,7 @@ function main() {
     'test/session-card-customization.test.ts', 'test/session-model-card-status.test.ts', 'test/session-model-card-refresh.test.ts',
     'test/session-card-statistics.test.ts',
     'test/agent-plan-billing.test.ts', 'test/session-agent-plan.test.ts', 'test/session-agent-plan-card.test.ts',
-    'test/agent-plan-cost.test.ts', 'test/agent-plan-prices.test.ts', 'test/traex-plan-telemetry.test.ts',
+    'test/agent-plan-cost.test.ts', 'test/ark-agent-plan.test.ts', 'test/agent-plan-prices.test.ts', 'test/traex-plan-telemetry.test.ts',
     'test/session-card-task-tag.test.ts', 'test/session-card-bindings.test.ts', 'test/session-card-task-context.test.ts',
     'test/lark-outbound-privacy.test.ts', 'test/lark-outbound-delivery.test.ts', 'test/lark-reply-outbox.test.ts', 'test/lark-client-delivery.test.ts',
     'test/codex-auto-bridge.test.ts', 'test/external-codex-bridge.test.ts', 'test/external-codex-runtime.test.ts',
@@ -157,7 +164,7 @@ function main() {
     'test/group-direct-mention-policy.test.ts', 'test/group-owner-topic-entry.test.ts',
     'test/new-session-setup.test.ts', 'test/session-working-dir-choices.test.ts',
     'test/card-handler-repo-select.test.ts', 'test/dashboard-attention-signals.test.ts', 'test/bot-config-store.test.ts'], false, testEnv);
-  run('corepack', ['pnpm', 'build']);
+  run('corepack', ['pnpm', 'build'], false, stage ? { ...testEnv, BOTMUX_BUILD_DIST: join(stage, 'dist') } : process.env);
 
   // 本地部署保留无关的未跟踪迁移产物；新增源码须在使用 --local 前明确暂存。
   git(['add', local ? '-u' : '-A'], false);
@@ -172,19 +179,23 @@ function main() {
   }
 
   // 只有远程回读已包含当前 HEAD 后，才能改变 live 运行态。
+  const release = stage ? registerIsolatedBuild(stage, targets[0], head, repoRoot) : undefined;
   let targetedRestarts;
   if (!deferRestart) {
-    run('corepack', ['pnpm', 'use:here']);
+    if (!release) run('corepack', ['pnpm', 'use:here']);
     if (targets.length) {
       // 重新核对冻结进程，构建或推送期间发生漂移则停止，不扩大重启范围。
       const latest = JSON.parse(pm2(['jlist']));
       const matched = resolveDeployTargets(bots, Array.isArray(botConfigs) ? botConfigs : botConfigs.bots, latest, repoRoot);
       if (matched.some((target, index) => target.pid !== targets[index].pid)) throw new Error('目标 PID 已漂移');
-      pm2(['restart', ...targets.map(target => target.name)], false);
-      targetedRestarts = verifyTargetRestarts(targets, before, JSON.parse(pm2(['jlist'])));
+      if (release) targetedRestarts = [activateIsolatedBuild(release, targets[0], before, pm2)];
+      else {
+        pm2(['restart', ...targets.map(target => target.name)], false);
+        targetedRestarts = verifyTargetRestarts(targets, before, JSON.parse(pm2(['jlist'])));
+      }
     } else run('corepack', ['pnpm', 'daemon:restart']);
   }
-  const runtimeVersion = execFileSync(process.execPath, [join(repoRoot, 'dist', 'cli.js'), '--version'], {
+  const runtimeVersion = execFileSync(process.execPath, [join(release ?? repoRoot, 'dist', 'cli.js'), '--version'], {
     cwd: repoRoot,
     encoding: 'utf8',
   }).trim().replace(/^v/, '');
@@ -199,6 +210,7 @@ function main() {
     deployedAfterPush: !local,
     localDeployment: local,
     restartDeferred: deferRestart,
+    ...(release ? { isolatedRelease: release } : {}),
     ...(targetedRestarts ? { targetedRestarts,
       ...(targetedRestarts.length === 1 ? { targetedRestart: targetedRestarts[0] } : {}) } : {}),
   }, null, 2));

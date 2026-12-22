@@ -1,8 +1,9 @@
+import type { ModelExecutor } from './model-executor.js';
 import type { ModelSelection } from './session-model-store.js';
 
 export interface AvailableSessionModel {
   model: string;
-  executor?: 'codex-app' | 'traex' | 'ark' | 'gateway';
+  executor?: ModelExecutor;
   displayName?: string;
   id?: string;
   configName?: string;
@@ -10,9 +11,9 @@ export interface AvailableSessionModel {
   defaultReasoningEffort: string;
   serviceTiers?: Array<{ id: string }>;
 }
-export function normalizeSessionExecutor(value: unknown): 'codex-app' | 'traex' | 'ark' | 'gateway' {
+export function normalizeSessionExecutor(value: unknown): ModelExecutor {
   if (value === 'codex' || value === 'codex-app') return 'codex-app';
-  if (value === 'traex' || value === 'ark' || value === 'gateway') return value;
+  if (value === 'traex' || value === 'ark' || value === 'gateway' || value === 'agent-plan-codex' || value === 'deepseek-harness') return value;
   throw new Error('unsupported_executor');
 }
 export function validateModelSelection(input: unknown, models: AvailableSessionModel[], previous?: ModelSelection): ModelSelection {

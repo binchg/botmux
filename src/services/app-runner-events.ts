@@ -1,3 +1,4 @@
+import type { ModelExecutor } from './model-executor.js';
 import { config } from '../config.js';
 import type { AppServerClient } from './app-runner-client.js';
 import type { ActiveTurn, JsonObject } from './app-runner-types.js';
@@ -14,7 +15,7 @@ import { observeProgressCheckpoint } from './app-runner-progress-checkpoint.js';
 export interface NotificationContext {
   activeTurn: ActiveTurn | null;
   threadId?: string;
-  activeExecutor: 'traex' | 'codex-app' | 'ark' | 'gateway';
+  activeExecutor: ModelExecutor;
   client: AppServerClient;
   flushSteers: (turn: ActiveTurn) => void;
   emitMarker: (kind: string, payload: unknown) => void;
@@ -187,7 +188,7 @@ export function handleAppNotification(msg: JsonObject, context: NotificationCont
       activeTurn.quotaExhaustedError = errorMessage;
     } else if (isCodexAppRetryLimit429(errorMessage)) {
       activeTurn.rateLimitError = errorMessage;
-    } else if (isCodexRefreshTokenRotation(errorMessage)
+    } else if (activeExecutor === 'codex-app' && isCodexRefreshTokenRotation(errorMessage)
       && !activeTurn.firstTokenAtMs
       && !activeTurn.toolItems?.size
       && !activeTurn.allAgentText.trim()

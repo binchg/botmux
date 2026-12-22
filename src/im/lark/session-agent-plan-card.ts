@@ -6,8 +6,9 @@ const text = (content: string) => ({ tag: 'div', text: { tag: 'plain_text', cont
 
 /** 展开列出全部 TraeX 模型与单价；切换仍使用现有通道限制和自动降级规则。 */
 export function buildAgentPlanElements(id: string, view: SessionAgentPlanView): any[] {
-  const details: any[] = [text(view.tokens), text(`${view.catalogLabel} · 队列为全局数据，本 bot 排队仅统计本机器人请求`)];
+  const details: any[] = [text(view.tokens), text(view.planSource ? view.catalogLabel : `${view.catalogLabel} · 队列为全局数据，本 bot 排队仅统计本机器人请求`)];
   details.push(...view.traexRows.map((row, index) => text(`${index + 1}. ${row.label}${row.current ? '（当前）' : ''}${row.restricted ? '（受管网关限定）' : ''}\n${row.status}\n${row.price}`)));
+  if (view.planSource) details.push(...view.rows.map(row => text(`${row.label}\n${row.blocked ? '暂时冷却' : '可尝试'} · 上游排队未知 · 本机器人观测排队 ${row.botQueued ?? 0}`)));
   if (view.fresh && view.rootId) {
     const choices = view.rows.filter(row => row.catalog?.quota.state !== 'exhausted' && !row.blocked);
     const options = [
@@ -23,10 +24,10 @@ export function buildAgentPlanElements(id: string, view: SessionAgentPlanView): 
   }
   details.push(text('选择模型后固定使用；选择自动选模可恢复降级。仅本会话下一轮生效。'));
   return [...view.billing.map(text), ...view.cost.map(text), text(view.quotaLine),
-    text(`当前模型 · ${agentPlanModelStatus(view.current)} · ${view.queue}`),
+    text(`当前模型 · ${view.planSource ? view.current?.label ?? '等待首轮回执' : agentPlanModelStatus(view.current)} · ${view.queue}`),
     text(view.next ? `下一降级参考：${view.next.label}\n${agentPlanModelStatus(view.next)}${view.adaptive ? '' : ' · 固定模式暂不自动降级'}` : '下一降级参考：暂无可用候选'),
     { tag: 'collapsible_panel', expanded: false,
-      header: { title: { tag: 'plain_text', content: `模型与额度 · 全部 ${view.traexRows.length} 个 TraeX / 切换模型` },
+      header: { title: { tag: 'plain_text', content: `模型与额度 · 全部 ${view.planSource ? view.rows.length : view.traexRows.length} 个 ${view.planSource ?? 'TraeX'} / 切换模型` },
         icon: { tag: 'standard_icon', token: 'down-small-ccm_outlined', size: '16px 16px' }, icon_position: 'right', icon_expanded_angle: -180 },
       elements: details }];
 }

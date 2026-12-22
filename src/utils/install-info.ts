@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 /** Pure check: is `rootDir` a source working copy rather than an npm install? */
 export function isLocalDevInstallAt(rootDir: string): boolean {
-  return existsSync(join(rootDir, '.git')) || existsSync(join(rootDir, 'src'));
+  return existsSync(join(rootDir, '.git')) || existsSync(join(rootDir, 'src')) || existsSync(join(rootDir, 'source-release.json'));
 }
 
 let cached: boolean | undefined;

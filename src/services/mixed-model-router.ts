@@ -4,6 +4,7 @@ import { dirname } from 'node:path';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
 import { withFileLock } from '../utils/file-lock.js';
 import { readSessionModel, writeSessionModel, readSuccessfulRoute, rememberSuccessfulRoute } from './session-model-store.js';
+import { isAgentPlanExecutor } from './agent-plan-provider.js';
 import { TraexAdmissionStopped } from './traex-admission.js';
 import { mixedRouteId, rankMixedRoutes, reserveMixedFallbacks, type MixedPolicy, type MixedRoute } from './mixed-model-policy.js';
 import type { TraexCatalogModel } from './traex-model-catalog.js';
@@ -50,6 +51,10 @@ export class MixedModelRouter {
     const { dataDir, sessionId, signal } = options;
     const initial = readSessionModel(dataDir, sessionId);
     if (initial?.routingMode === 'fixed') {
+      if (this.policy.routes.some(route => isAgentPlanExecutor(route.executor))
+        && !this.policy.routes.some(route => route.executor === initial.executor && route.model === initial.model && route.effort === initial.effort)) {
+        throw new Error('原模型不在 Agent Plan 套餐中。发送“恢复自动选模”或在面板选择套餐模型。');
+      }
       if (initial.executor !== 'gateway' && this.policy.gatewayOnlyModels?.includes(initial.model)) {
         const gateway = this.policy.routes.find(route => route.executor === 'gateway'
           && route.policyModel === initial.model && route.effort === initial.effort);
@@ -72,7 +77,7 @@ export class MixedModelRouter {
       // 同一线程已成功时直接追问，避免每一轮重新请求目录或因他人冷却切走。
       if (same) yield same;
       let catalog: TraexCatalogModel[] = [];
-      try { catalog = await options.catalog(); } catch { /* 目录不可用不能阻断其他已配置通道。 */ }
+      try { if (router.policy.routes.some(route => route.executor === 'traex')) catalog = await options.catalog(); } catch { /* 目录不可用不能阻断其他已配置通道。 */ }
       const ranked = rankMixedRoutes(router.policy, catalog, router.read()).filter(route => !attempted.has(mixedRouteId(route)));
       const available = router.policy.executorOrder ? reserveMixedFallbacks(ranked, router.policy.maxAttempts - attempted.size) : ranked;
       yield* available;

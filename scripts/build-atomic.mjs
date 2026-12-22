@@ -13,8 +13,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const liveDist = join(repoRoot, 'dist');
-const stagingDist = join(repoRoot, `.dist-staging-${process.pid}-${Date.now()}`);
+const liveDist = process.env.BOTMUX_BUILD_DIST ? resolve(process.env.BOTMUX_BUILD_DIST) : join(repoRoot, 'dist');
+const stagingDist = join(dirname(liveDist), `.dist-staging-${process.pid}-${Date.now()}`);
 
 function run(bin, args, options = {}) {
   const result = spawnSync(bin, args, {

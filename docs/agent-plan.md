@@ -55,3 +55,18 @@
 布局预览由实际卡片 JSON 生成，供核对折叠与展开内容；它不是飞书客户端截图。
 
 ![Agent Plan 卡片布局预览](assets/agent-plan-card.png)
+
+## 方舟套餐驱动
+
+为一个机器人生成独立配置，并使用该套餐实际支持的模型：
+
+```sh
+node scripts/stage-agent-plan.mjs /absolute/private/root <AppID> <主模型> <降级模型>
+npm install --prefix /absolute/private/root/runtime --save-exact node@24.24.0 @deepseek-ai/dsh@0.3.0-rc.4
+```
+
+`bot-env.json` 只合并到对应机器人。设置 `ARK_AGENT_PLAN_CODEX_BIN` 为实际 Codex 入口的绝对路径，使用套餐专属 API Key 写入目录下的 `api-key`（权限 `0600`）。确认两个驱动使用 `/api/plan/v3` 并验证成功后，再切换该机器人的现有运行器。官方 DeepSeek Harness 使用独立 `DSH_HOME` 和 ACP，Codex 使用独立 `CODEX_HOME`。设置 `ARK_AGENT_PLAN_DENY_PERSONAL_CODEX=1` 可提前关闭这个机器人的个人 Codex 启动和兜底，包括旧固定模型。套餐路由启用后候选只接受两个套餐执行器。
+
+AFP 使用官方 Ark CLI 的 `usage plan`。将方舟授权配置在独立目录 `<root>/quota`，明确设置 `ARK_AGENT_PLAN_ARKCLI_BIN`、`ARK_AGENT_PLAN_ACCOUNT` 及 `ARK_AGENT_PLAN_QUOTA_PROFILE`，企业席位同时提供 `ARK_AGENT_PLAN_SEAT`。面板核对返回账号、Profile 和席位，按官方生效周期展示已用和剩余 AFP，最多每分钟刷新。上游未提供队列人数时显示未知。用量授权缺失、过期或不匹配时显示暂无有效数据，当前线程 Token 仍使用各执行器自身的记录。
+
+需要保护其他机器人当前安装时，经 `deploy:dev -- --bot <AppID> --isolated-target` 发布。构建输出以及版本存入该机器人的独立发布目录，验证远端提交后切换目标入口，回读其他机器人的 PID 和共享命令。

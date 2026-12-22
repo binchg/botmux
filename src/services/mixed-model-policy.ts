@@ -4,6 +4,7 @@ import { isAbsolute } from 'node:path';
 import { TRAEX_MODEL_ORDER } from './traex-adaptive-model.js';
 import { rankTraexCandidates, type TraexCatalogModel } from './traex-model-catalog.js';
 import type { AvailableSessionModel } from './session-model-selection.js';
+import { agentPlanExecutors, agentPlanRoot, isAgentPlanExecutor } from './agent-plan-provider.js';
 import type { ModelExecutor } from './model-executor.js';
 
 export interface MixedRoute {
@@ -24,25 +25,34 @@ export const mixedRouteId = (route: Pick<MixedRoute, 'executor' | 'model'>) => `
 
 /** 缺少开关时完全不介入；非法配置拒绝运行，不静默回退到全局配置。 */
 export function readMixedPolicy(env = process.env): MixedPolicy | undefined {
+  const plan = !!agentPlanRoot(env);
+  const allowed: readonly string[] = plan ? agentPlanExecutors : executors;
   const file = env.MIXED_MODEL_ROUTES_FILE;
-  if (!file) return undefined;
+  if (!file) {
+    if (plan) throw new Error('agent_plan_routes_required');
+    return undefined;
+  }
   if (!isAbsolute(file)) throw new Error('mixed_policy_absolute_path_required');
   const value = JSON.parse(readFileSync(file, 'utf8'));
   const routes = value.routes as MixedRoute[];
+  const blockPersonal = env.ARK_AGENT_PLAN_DENY_PERSONAL_CODEX === '1';
   if (value.version !== 1 || !Array.isArray(routes) || !routes.length || routes.length > 64
-    || routes.some(route => !executors.includes(route.executor)
+    || routes.some(route => !allowed.includes(route.executor) || blockPersonal && route.executor === 'codex-app'
       || !/^[\w.-]{1,120}$/.test(route.model) || !/^[\w.-]{1,120}$/.test(route.policyModel)
       || (route.automatic !== undefined && typeof route.automatic !== 'boolean')
       || !['xhigh', 'high', 'medium', 'low', 'none'].includes(route.effort))
     || new Set(routes.map(mixedRouteId)).size !== routes.length) throw new Error('invalid_mixed_policy');
+  if (plan && (!routes.some(route => route.automatic !== false) || routes.some(route => !isAgentPlanExecutor(route.executor)))) {
+    throw new Error('agent_plan_approved_routes_required');
+  }
   const maxAttempts = value.maxAttempts ?? 3, cooldownMs = value.cooldownMs ?? 120000;
   for (const field of ['modelOrder', 'gatewayOnlyModels']) {
     if (value[field] !== undefined && (!Array.isArray(value[field]) || value[field].length > 64
       || value[field].some((model: unknown) => typeof model !== 'string' || !/^[\w.-]{1,120}$/.test(model)))) throw new Error('invalid_mixed_model_order');
   }
   if (value.executorOrder !== undefined && (!Array.isArray(value.executorOrder)
-    || value.executorOrder.length !== executors.length || new Set(value.executorOrder).size !== executors.length
-    || value.executorOrder.some((executor: string) => !executors.includes(executor)))) throw new Error('invalid_mixed_executor_order');
+    || value.executorOrder.length !== allowed.length || new Set(value.executorOrder).size !== allowed.length
+    || value.executorOrder.some((executor: string) => !allowed.includes(executor)))) throw new Error('invalid_mixed_executor_order');
   if (value.keepSessionRoute !== undefined && typeof value.keepSessionRoute !== 'boolean') throw new Error('invalid_mixed_session_route');
   if (routes.some(route => route.executor !== 'gateway'
     && (value.gatewayOnlyModels ?? []).some((model: string) => [route.model, route.policyModel].includes(model)))) {

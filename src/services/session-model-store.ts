@@ -1,3 +1,4 @@
+import type { ModelExecutor } from './model-executor.js';
 /** 会话独立的期望配置和运行回执；不改 Codex 全局配置，不保存对话正文。 */
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -5,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
 
 export interface ModelSelection {
-  executor?: 'codex-app' | 'traex' | 'ark' | 'gateway';
+  executor?: ModelExecutor;
   hookTrust?: 'always' | 'review';
   model: string;
   effort: string;
@@ -71,7 +72,7 @@ export function sessionModelStatus(dir: string, sessionId: string) {
 
 export interface SessionExecutorState {
   sessionId: string;
-  executor: 'codex-app' | 'traex' | 'ark' | 'gateway';
+  executor: ModelExecutor;
   threadId: string;
   handoff?: string;
   hookTrust?: 'always' | 'review';

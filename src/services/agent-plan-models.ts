@@ -1,4 +1,5 @@
 /** 复用真实目录和既有路由顺序生成展示候选；额外模型只供手动选择，不改自动策略。 */
+import { executorLabel } from './agent-plan-provider.js';
 import { mixedModels, mixedRouteId, rankMixedRoutes, reserveMixedFallbacks, type MixedPolicy } from './mixed-model-policy.js';
 import { rankTraexCandidates, type TraexCatalogModel } from './traex-model-catalog.js';
 import type { MixedHealth } from './mixed-model-router.js';
@@ -57,7 +58,7 @@ export function agentPlanModels(catalog: TraexCatalogModel[], policy: MixedPolic
   const currentId = current ? agentPlanRouteKey(current) : '';
   const rows: AgentPlanModel[] = models.map(model => {
     const id = model.id!, meta = model.executor === 'traex' ? advertised.get(model.model) : undefined;
-    return { id, label: `${model.executor === 'traex' ? 'TraeX' : model.executor === 'codex-app' ? 'Codex' : model.executor === 'ark' ? '方舟' : '网关'} · ${model.displayName ?? model.model}`,
+    return { id, label: `${executorLabel(model.executor)} · ${model.displayName ?? model.model}`,
       model, catalog: meta, automatic: ranked.includes(id), blocked: (health[id]?.blockedUntil ?? 0) > now };
   });
   const rank = (id: string) => id === currentId ? -1 : ranked.includes(id) ? ranked.indexOf(id) : 1000;

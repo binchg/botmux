@@ -1,8 +1,10 @@
+import type { ModelExecutor } from './model-executor.js';
+import { executorLabel } from './agent-plan-provider.js';
 import { modelRuntimeAlive, readSessionModelRuntime, type SessionModelRuntime } from './session-model-store.js';
 import { isAgentTeamMachineOutput } from './agent-team-output-filter.js';
 
 export interface SessionModelDisplay {
-  executor: 'traex' | 'ark' | 'codex-app' | 'gateway';
+  executor: ModelExecutor;
   model: string | null;
   effort: string | null;
   state: string;
@@ -38,7 +40,7 @@ export function sessionModelDisplay(runtime: SessionModelRuntime | undefined, al
     state === 'queued' && typeof position === 'number' ? `第 ${position} 位` : '',
     typeof loadPercent === 'number' && Number.isFinite(loadPercent) ? `负载 ${loadPercent}%` : ''].filter(Boolean);
   return { executor, model, effort, state, loadPercent,
-    label: [executor === 'ark' ? '方舟' : executor === 'gateway' ? '网关' : executor === 'traex' ? 'TraeX' : 'Codex',
+    label: [executorLabel(executor),
       model ? runtime.mixed?.displayName ?? modelDisplayName(model) : '尚未选定模型', effort, details.join(' · ')].filter(Boolean).join(' · ') };
 }
 
@@ -48,6 +50,6 @@ export function readSessionModelDisplay(dir: string, id: string): SessionModelDi
 
 /** 模型信息属于展示，不进入线程上下文或机器 JSON；已标注的消息不得重复追加。 */
 export function withSessionModelDisplay(content: string, display: SessionModelDisplay | null): string {
-  if (!display || !content.trim() || /^> \*\*(?:模型：)?(?:TraeX|方舟|网关|Codex) · /u.test(content) || isAgentTeamMachineOutput(content)) return content;
+  if (!display || !content.trim() || /^> \*\*(?:模型：)?(?:TraeX|方舟|网关|Codex(?:（方舟套餐）)?|DeepSeek Harness) · /u.test(content) || isAgentTeamMachineOutput(content)) return content;
   return `> **${display.label}**\n\n${content}`;
 }

@@ -1,10 +1,11 @@
 /** 执行器切换事务：目标初始化成功才替换进程，并保留最近可见消息与 Hook 策略。 */
 import { invalidateGlobalConfigCache, readGlobalConfig } from '../global-config.js';
-import { AppServerClient } from './app-runner-client.js';
+import type { AppServerClient } from './app-runner-client.js';
 import type { Args } from './app-runner-types.js';
 import { executorHandoff } from './session-executor-handoff.js';
 import { localExecutorHandoff } from './executor-handoff-tail.js';
-import { modelExecutorEnv, type ModelExecutor } from './model-executor.js';
+import { agentPlanShell, isAgentPlanExecutor } from './agent-plan-provider.js';
+import { createModelAppClient, type ModelExecutor } from './model-executor.js';
 import { writeSessionExecutor, type SessionModelRequest } from './session-model-store.js';
 
 export interface ExecutorSnapshot {
@@ -37,17 +38,18 @@ export async function switchAppExecutor(options: {
       handoff = executorHandoff(previous?.thread);
     }
   }
-  const candidate = new AppServerClient(target === 'traex' ? args.traexBin : args.codexBin, args.cwd, modelExecutorEnv(target));
+  const candidate = createModelAppClient(target, args.cwd, args.codexBin, args.traexBin);
   try {
     await bounded(candidate.initialize(), 'initialize');
     const response = await bounded(candidate.request('config/read', { cwd: args.cwd }), 'config_read');
     const defaults = response?.config ?? {};
+    if (target === 'agent-plan-codex' && defaults.model_provider !== 'ark-agent-plan') throw new Error('agent_plan_provider_mismatch');
     const model = requested?.model ?? defaults.model;
     const resume = !changing && !!current.threadId;
     const started = await bounded(candidate.request(resume ? 'thread/resume' : 'thread/start', {
       ...(resume ? { threadId: current.threadId } : {}), cwd: args.cwd, model, modelProvider: defaults.model_provider,
       approvalPolicy: 'never', sandbox: 'danger-full-access',
-      config: { shell_environment_policy: { inherit: 'all' }, bypass_hook_trust: hookTrust === 'always' },
+      config: { shell_environment_policy: isAgentPlanExecutor(target) ? agentPlanShell : { inherit: 'all' }, bypass_hook_trust: hookTrust === 'always' },
       serviceTier: requested?.serviceTier ?? 'default', developerInstructions: options.instructions(), ephemeral: false,
     }), resume ? 'thread_resume' : 'thread_start');
     if (resume && started.thread?.id !== current.threadId) throw new Error('executor_thread_mismatch');

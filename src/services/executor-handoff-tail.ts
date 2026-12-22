@@ -6,6 +6,7 @@ import { findCodexRolloutBySessionId } from './codex-transcript.js';
 import { findTraexRolloutBySessionId } from './traex-transcript.js';
 import { visibleHistoryText, HISTORY_TOKEN_RE } from './conversation-history-store.js';
 import { executorHandoff } from './session-executor-handoff.js';
+import { agentPlanRoot } from './agent-plan-provider.js';
 import { modelExecutorEnv, type ModelExecutor } from './model-executor.js';
 
 const maxTail = 4 * 1024 * 1024;
@@ -50,9 +51,10 @@ export function rolloutHandoff(path: string): string | undefined {
 /** 其次使用同一 Botmux 会话的可见消息，不读取其它话题或私密终端历史。 */
 export function localExecutorHandoff(executor: ModelExecutor, threadId: string, dataDir: string, sessionId: string): string | undefined {
   try {
-    const home = executor === 'ark' || executor === 'gateway' ? modelExecutorEnv(executor).CODEX_HOME : undefined;
+    const root = executor === 'agent-plan-codex' ? agentPlanRoot() : undefined;
+    const home = root ? join(root, 'codex') : executor === 'ark' || executor === 'gateway' ? modelExecutorEnv(executor).CODEX_HOME : undefined;
     const path = executor === 'traex' ? findTraexRolloutBySessionId(threadId)
-      : findCodexRolloutBySessionId(threadId, home ? join(home, 'sessions') : codexSessionsRoot());
+      : executor === 'deepseek-harness' ? undefined : findCodexRolloutBySessionId(threadId, home ? join(home, 'sessions') : codexSessionsRoot());
     const tail = path && rolloutHandoff(path);
     if (tail) return tail;
   } catch { /* 原始记录不可用时继续使用同一话题的可见消息。 */ }

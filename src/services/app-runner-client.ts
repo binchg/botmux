@@ -15,19 +15,20 @@ export class AppServerClient {
   private serverVersion?: string;
   private closeHandlers = new Set<() => void>();
 
-  constructor(private readonly codexBin: string, private readonly cwd: string, env: NodeJS.ProcessEnv = process.env) {
-    this.child = spawn(codexBin, ['app-server', '--listen', 'stdio://'], {
+  constructor(private readonly codexBin: string, private readonly cwd: string, env: NodeJS.ProcessEnv = process.env,
+    private readonly argv = ['app-server', '--listen', 'stdio://'], private readonly stderrInErrors = true) {
+    this.child = spawn(codexBin, argv, {
       cwd,
       env,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
 
-    this.child.stdout.on('data', chunk => this.onStdout(chunk.toString('utf8')));
+    this.child.stdout.setEncoding('utf8').on('data', chunk => this.onStdout(chunk));
     this.child.stdin.on('error', err => this.failAll(new Error(`Codex app-server stdin error: ${err.message}`)));
     this.child.stderr.on('data', chunk => {
       const text = chunk.toString('utf8');
       this.lastStderr = (this.lastStderr + text).slice(-8000);
-      if (process.env.BOTMUX_CODEX_APP_DEBUG === '1') process.stderr.write(text);
+      if (this.stderrInErrors && process.env.BOTMUX_CODEX_APP_DEBUG === '1') process.stderr.write(text);
     });
     this.child.on('error', err => {
       const hint = (err as NodeJS.ErrnoException).code === 'ENOENT'
@@ -36,7 +37,7 @@ export class AppServerClient {
       this.failAll(new Error(`Failed to start Codex app-server with "${codexBin}": ${err.message}${hint}`));
     });
     this.child.on('exit', (code, signal) => {
-      const err = this.fatalError ?? new Error(`Codex app-server exited (code=${code}, signal=${signal})${this.lastStderr ? `\n${this.lastStderr}` : ''}`);
+      const err = this.fatalError ?? new Error(`Codex app-server exited (code=${code}, signal=${signal})${this.stderrInErrors && this.lastStderr ? `\n${this.lastStderr}` : ''}`);
       this.failAll(err);
     });
   }
@@ -73,7 +74,7 @@ export class AppServerClient {
   /** 只有启动器确实加载了不同版本，才交接现有线程。 */
   async openUpdated(env: NodeJS.ProcessEnv): Promise<AppServerClient | undefined> {
     if (!this.serverVersion) return undefined;
-    const next = new AppServerClient(this.codexBin, this.cwd, env);
+    const next = new AppServerClient(this.codexBin, this.cwd, env, this.argv, this.stderrInErrors);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([next.initialize(), new Promise<never>((_, reject) => {

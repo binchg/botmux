@@ -1,3 +1,5 @@
+import { isAgentPlanExecutor } from './agent-plan-provider.js';
+import type { ModelExecutor } from './model-executor.js';
 import { normalizeModelAlias, parseSessionModelIntent } from './session-model-intent.js';
 import { validateModelSelection, type AvailableSessionModel } from './session-model-selection.js';
 import { readSessionModel, readSessionModelRuntime, writeSessionModel, type ModelSelection } from './session-model-store.js';
@@ -7,7 +9,7 @@ export interface ModelInputOptions {
   dataDir: string;
   sessionId: string;
   defaults: () => ModelSelection;
-  models: (executor: 'codex-app' | 'traex' | 'ark' | 'gateway') => Promise<AvailableSessionModel[]>;
+  models: (executor: ModelExecutor) => Promise<AvailableSessionModel[]>;
   deliver: (content: string, changed: boolean) => void;
   notice: (content: string, failed?: boolean) => void;
 }
@@ -38,7 +40,8 @@ export class SessionModelInput {
       const wanted = intent.model ? normalizeModelAlias(intent.model) : normalizeModelAlias(previous.model);
       const selected = models.find(model => (!intent.executor || !model.executor || model.executor === intent.executor)
         && [model.configName, model.model, model.id, model.displayName].some(name => name
-          && normalizeModelAlias(name) === normalizeModelAlias(wanted)));
+          && normalizeModelAlias(name) === normalizeModelAlias(wanted)))
+        ?? (intent.routingMode === 'adaptive' ? models.find(model => isAgentPlanExecutor(model.executor)) : undefined);
       if (!selected) throw new Error(`当前执行器不支持模型 ${intent.model ?? previous.model}`);
       const effort = intent.effort ?? (selected.supportedReasoningEfforts.some(level => level.reasoningEffort === previous.effort)
         ? previous.effort : selected.defaultReasoningEffort);

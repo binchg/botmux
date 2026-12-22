@@ -1,4 +1,6 @@
 /** 机器人隔离的 Agent Plan 快照；目录后台读取，卡片同步复用，沿用原补刷队列。 */
+import { agentPlanRoot } from './agent-plan-provider.js';
+import { arkPlanTokenLine, readArkPlanQuota } from './ark-plan-usage.js';
 import { getBot } from '../bot-registry.js';
 import { config } from '../config.js';
 import { expandHomePath } from '../utils/working-dir.js';
@@ -104,9 +106,28 @@ export function sessionAgentPlanView(dir: string, id: string, now = Date.now()) 
   const bot = getBot(appId).config;
   if ((session.cliId ?? bot.cliId) !== 'codex-app' || session.wrapperCli || bot.wrapperCli) return;
   const env = { ...process.env, ...bot.env }, cwd = expandHomePath(bot.workingDir ?? config.daemon.workingDir);
-  const snapshot = catalogFor(appId, dir, cwd, env, now), state = sessionModelStatus(dir, id);
-  const policy = readMixedPolicy(env), health = policy && env.MIXED_MODEL_HEALTH_FILE
+  const scopedEnv = { ...env, BOTMUX_LARK_APP_ID: appId };
+  const root = agentPlanRoot(scopedEnv), state = sessionModelStatus(dir, id);
+  const policy = readMixedPolicy(scopedEnv), health = policy && env.MIXED_MODEL_HEALTH_FILE
     ? new MixedModelRouter(policy, env.MIXED_MODEL_HEALTH_FILE).read() : {};
+  if (root && policy) {
+    const running = state.runtime?.selection;
+    const current = running && policy.routes.some(route => agentPlanRouteKey(running) === `${route.executor}:${route.model}`) ? running : undefined;
+    const choices = agentPlanModels([], policy, health, [], current, now);
+    const currentId = current ? agentPlanRouteKey(current) : '';
+    const quota = readArkPlanQuota(root, scopedEnv, now);
+    const queues = botQueueCounts(dir, appId);
+    for (const row of choices.rows) row.botQueued = queues.get(row.id) ?? 0;
+    const active = listSessions().filter(row => row.larkAppId === appId && row.status === 'active' && !row.adoptedFrom).length;
+    return { appId, rootId: session.rootMessageId, settings, ...choices, fresh: true, planSource: '方舟套餐', traexRows: [],
+      quotaLine: quota[0] ?? '方舟套餐 AFP · 暂无有效授权快照', billing: ['方舟 Agent Plan · 两个驱动共用套餐额度'],
+      cost: quota.slice(1), tokens: arkPlanTokenLine(root, current?.executor, state.runtime?.threadId),
+      currentId, current: choices.rows.find(row => row.id === currentId),
+      adaptive: state.desired?.routingMode !== 'fixed' || !current, canAutomate: true,
+      queue: '上游排队人数未提供', catalogLabel: `套餐候选 · 本机器人活跃会话 ${active} 个`,
+    };
+  }
+  const snapshot = catalogFor(appId, dir, cwd, env, now);
   const adaptive = readTraexAdaptivePolicy(env, true);
   const pending = ['selecting', 'waiting'].includes(state.runtime?.routing?.state ?? '');
   const current = pending ? undefined : state.runtime?.selection;
@@ -138,7 +159,7 @@ export function sessionAgentPlanView(dir: string, id: string, now = Date.now()) 
       price: pricing ? referencePriceLabel(model.model, pricing.prices) : priceUnavailable ? '参考价格暂不可读' : '参考价格读取中',
       restricted: policy?.gatewayOnlyModels?.includes(model.model) === true };
   }).sort((a, b) => Number(b.current) - Number(a.current));
-  return { appId, rootId: session.rootMessageId, settings, ...choices, fresh, traexRows, quotaLine,
+  return { appId, rootId: session.rootMessageId, settings, ...choices, fresh, planSource: undefined, traexRows, quotaLine,
     billing: bill ? money : [money[0].replace('计费口径待确认', '参考计价')],
     cost: pricing ? threadCostLines(cost, pricing) : [priceUnavailable ? 'Kaboo 参考价格暂不可读' : 'Kaboo 参考价格读取中'],
     tokens: tokenLine(id, now),

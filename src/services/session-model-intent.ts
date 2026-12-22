@@ -1,10 +1,11 @@
+import type { ModelExecutor } from './model-executor.js';
 /** 只识别用户正文中的明确选模指令；引用、代码示例和模型讨论不修改配置。 */
 export interface SessionModelIntent {
   model?: string;
   effort?: string;
   serviceTier?: 'default' | 'priority';
   routingMode?: 'fixed' | 'adaptive';
-  executor?: 'codex-app' | 'traex' | 'ark' | 'gateway';
+  executor?: ModelExecutor;
 }
 
 /** 模型别名只做拼写归一，最终是否可用仍以当前执行器目录为准。 */

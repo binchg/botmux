@@ -2,10 +2,12 @@
 import { isAbsolute } from 'node:path';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { AppServerClient } from './app-runner-client.js';
+import { agentPlanLaunch, agentPlanRoot, isAgentPlanExecutor } from './agent-plan-provider.js';
 import { listCodexAppModels } from './codex-app-threads.js';
 import type { AvailableSessionModel } from './session-model-selection.js';
 
-export type ModelExecutor = 'codex-app' | 'traex' | 'ark' | 'gateway';
+export type ModelExecutor = 'codex-app' | 'traex' | 'ark' | 'gateway' | 'agent-plan-codex' | 'deepseek-harness';
 
 /** 方舟使用独立 CODEX_HOME；禁止复用默认目录或把凭据写进共享进程环境。 */
 export function modelExecutorEnv(executor: ModelExecutor, env = process.env): NodeJS.ProcessEnv {
@@ -41,6 +43,17 @@ export function providerModels(executor: 'ark' | 'gateway', env = process.env): 
 /** 目录探测与实际运行复用同一环境，原生 Codex 和 TraeX 不继承方舟配置。 */
 export async function executorModels(executor: ModelExecutor, cwd = process.cwd(), codexBin?: string,
   env = process.env, traexBin = env.TRAEX_APP_SERVER_BIN || 'traex'): Promise<AvailableSessionModel[]> {
+  if (isAgentPlanExecutor(executor)) throw new Error('agent_plan_routes_required');
+  if (executor === 'codex-app' && (agentPlanRoot(env) || env.ARK_AGENT_PLAN_DENY_PERSONAL_CODEX === '1')) {
+    throw new Error('agent_plan_personal_codex_forbidden');
+  }
   if (executor === 'ark' || executor === 'gateway') return providerModels(executor, env);
   return listCodexAppModels({ cwd, codexBin: executor === 'traex' ? traexBin : codexBin });
+}
+
+/** 套餐执行器从独立入口启动，旧执行器继续使用其既有启动路径。 */
+export function createModelAppClient(executor: ModelExecutor, cwd: string, codexBin: string, traexBin: string): AppServerClient {
+  const plan = isAgentPlanExecutor(executor) ? agentPlanLaunch(executor) : undefined;
+  return plan ? new AppServerClient(plan.bin, cwd, plan.env, plan.args, false)
+    : new AppServerClient(executor === 'traex' ? traexBin : codexBin, cwd, modelExecutorEnv(executor));
 }

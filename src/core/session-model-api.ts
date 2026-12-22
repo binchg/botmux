@@ -64,7 +64,7 @@ export function registerSessionModelApi(appId: string): void {
       if (!policy || !path) throw new Error('mixed_routing_not_enabled');
       let catalog: Awaited<ReturnType<typeof fetchTraexCatalog>> = [];
       let catalogAvailable = true;
-      try { catalog = await fetchTraexCatalog(); } catch { catalogAvailable = false; }
+      try { if (policy.routes.some(route => route.executor === 'traex')) catalog = await fetchTraexCatalog(); } catch { catalogAvailable = false; }
       const health = new MixedModelRouter(policy, path).read();
       const ranked = rankMixedRoutes(policy, catalog, health);
       const recent = policy.keepSessionRoute ? readSuccessfulRoute(config.session.dataDir, params.sessionId) : undefined;
