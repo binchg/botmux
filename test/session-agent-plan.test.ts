@@ -48,7 +48,7 @@ it('只给显式启用的机器人展示，目录请求不阻塞首张卡', asyn
   await settled();
   const ready = sessionAgentPlanView(dir, 'one')!;
   expect(ready.fresh).toBe(true);
-  expect(ready.tokens).toContain('输入 100 · 输出 30 · 缓存 60（含于输入）');
+  expect(ready.tokens).toContain('输入 100 · 输出 30 · 缓存 60（含于输入） · 命中率 60.0%');
   expect(ready.next?.id).toBe('traex:gpt-b');
   expect(ready.quotaLine).toContain('100%（300/300）');
   expect(ready.traexRows).toHaveLength(2);

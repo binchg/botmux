@@ -27,21 +27,25 @@ export function refreshSessionModelCards(appId: string): number {
     const index = (start + offset) % sessions.length, ds = sessions[index];
     positions.set(appId, (index + 1) % sessions.length);
     const bot = getBot(appId).config;
+    const cli = ds.session.cliId ?? bot.cliId;
+    const internalPlan = cli === 'traex' && bot.env?.ARK_AGENT_PLAN_BYTECLOUD_APP_ID === appId;
     if (ds.larkAppId !== appId || ds.session.status !== 'active' || ds.adoptedFrom
-      || (ds.session.cliId ?? bot.cliId) !== 'codex-app' || !ds.streamCardId
+      || (cli !== 'codex-app' && !internalPlan) || !ds.streamCardId
       || ds.streamCardId === CARD_POSTING_SENTINEL || ds.streamCardPending || ds.cardPatchInFlight || ds.pendingCardJson
       || !(ds.workerPort ?? ds.session.webPort)
       || (!ds.streamingCardForced && (bot.disableStreamingCard || bot.privateCard || (ds.chatId && bot.noCardChats?.includes(ds.chatId))))) continue;
     const key = ds.streamCardNonce || sessionAnchorId(ds);
     const locale = localeForBot(appId);
-    if (!sessionModelCardNeedsRefresh(config.session.dataDir, ds.session.sessionId, key)
+    const planChanged = sessionAgentPlanNeedsRefresh(config.session.dataDir, ds.session.sessionId, key);
+    if (internalPlan && !planChanged) continue;
+    if (!internalPlan && !sessionModelCardNeedsRefresh(config.session.dataDir, ds.session.sessionId, key)
       && !sessionCardStatisticsNeedsRefresh(config.session.dataDir, ds.session.sessionId, locale, key)
       && !sessionCardTaskContextNeedsRefresh(config.session.dataDir, ds.session.sessionId, key)
       && !sessionCardCodexQuotaNeedsRefresh(config.session.dataDir, ds.session.sessionId, locale, key)
-      && !sessionAgentPlanNeedsRefresh(config.session.dataDir, ds.session.sessionId, key)) continue;
+      && !planChanged) continue;
     const card = buildStreamingCard(ds.session.sessionId, sessionAnchorId(ds), buildTerminalUrl(ds),
-      ds.currentTurnTitle || ds.session.title || getCliDisplayName('codex-app'), ds.lastScreenContent ?? '',
-      ds.lastScreenStatus ?? 'idle', 'codex-app', ds.displayMode ?? 'hidden', ds.streamCardNonce,
+      ds.currentTurnTitle || ds.session.title || getCliDisplayName(cli), ds.lastScreenContent ?? '',
+      ds.lastScreenStatus ?? 'idle', cli, ds.displayMode ?? 'hidden', ds.streamCardNonce,
       ds.currentImageKey, false, false, locale, cardUsageLimit(ds), writableTerminalLinkFor(ds));
     scheduleCardPatch(ds, card);
     count++;

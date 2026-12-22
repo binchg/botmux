@@ -18,7 +18,7 @@ export interface MixedRoute {
 export interface MixedPolicy {
   routes: MixedRoute[]; maxAttempts: number; cooldownMs: number;
   modelOrder?: string[]; gatewayOnlyModels?: string[];
-  executorOrder?: ModelExecutor[]; keepSessionRoute?: boolean;
+  executorOrder?: ModelExecutor[]; keepSessionRoute?: boolean; strictModelOrder?: boolean;
 }
 const executors = ['traex', 'codex-app', 'ark', 'gateway'];
 export const mixedRouteId = (route: Pick<MixedRoute, 'executor' | 'model'>) => `${route.executor}:${route.model}`;
@@ -53,6 +53,9 @@ export function readMixedPolicy(env = process.env): MixedPolicy | undefined {
   if (value.executorOrder !== undefined && (!Array.isArray(value.executorOrder)
     || value.executorOrder.length !== allowed.length || new Set(value.executorOrder).size !== allowed.length
     || value.executorOrder.some((executor: string) => !allowed.includes(executor)))) throw new Error('invalid_mixed_executor_order');
+  if (value.strictModelOrder !== undefined && (!plan || typeof value.strictModelOrder !== 'boolean')) {
+    throw new Error('invalid_strict_model_order');
+  }
   if (value.keepSessionRoute !== undefined && typeof value.keepSessionRoute !== 'boolean') throw new Error('invalid_mixed_session_route');
   if (routes.some(route => route.executor !== 'gateway'
     && (value.gatewayOnlyModels ?? []).some((model: string) => [route.model, route.policyModel].includes(model)))) {
@@ -61,7 +64,7 @@ export function readMixedPolicy(env = process.env): MixedPolicy | undefined {
   if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 6
     || !Number.isFinite(cooldownMs) || cooldownMs < 1000 || cooldownMs > 3600000) throw new Error('invalid_mixed_limits');
   return { routes, maxAttempts, cooldownMs, modelOrder: value.modelOrder, gatewayOnlyModels: value.gatewayOnlyModels,
-    executorOrder: value.executorOrder, keepSessionRoute: value.keepSessionRoute };
+    executorOrder: value.executorOrder, keepSessionRoute: value.keepSessionRoute, strictModelOrder: value.strictModelOrder };
 }
 
 /** 不根据测速自评分改变能力顺序；未知负载仅标为待探测，不能称为空闲或排队。 */
@@ -81,7 +84,8 @@ export function rankMixedRoutes(policy: MixedPolicy, catalog: TraexCatalogModel[
     return { route, tier: policy.executorOrder?.indexOf(route.executor) ?? 0,
       score: score + Math.min((state?.firstTokenMs ?? 0) / 1000, 10), index };
   }).filter((row): row is NonNullable<typeof row> => !!row)
-    .sort((a, b) => a.tier - b.tier || a.score - b.score || a.index - b.index).map(row => row.route);
+    .sort((a, b) => (policy.strictModelOrder ? order.indexOf(a.route.policyModel) - order.indexOf(b.route.policyModel) : 0)
+      || a.tier - b.tier || a.score - b.score || a.index - b.index).map(row => row.route);
 }
 
 /** 有显式通道次序时为低档通道保留机会，避免高档多模型耗尽全轮尝试。 */

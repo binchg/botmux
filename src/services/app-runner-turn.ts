@@ -100,7 +100,9 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
   };
   const modelReceipt = (phase: 'running' | 'completed' | 'failed', turnId?: string,
     state?: 'requested' | 'queued', position?: number) => {
-    turn.modelRuntime = { ...selectedRuntime, phase, turnId,
+    const metrics = phase === 'completed' && turn.firstTokenAtMs ? { elapsedMs: Date.now() - turn.startedAtMs,
+      firstSegmentMs: turn.firstTokenAtMs - turn.startedAtMs, outputTokens: turn.outputTokens } : undefined;
+    turn.modelRuntime = { ...selectedRuntime, phase, turnId, ...(metrics ? { metrics } : {}),
       ...(selectedRuntime.routing ? { routing: { ...selectedRuntime.routing, state, position } } : {}) };
     writeSessionModelRuntime(config.session.dataDir, turn.modelRuntime);
   };

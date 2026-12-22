@@ -58,7 +58,7 @@ export function readArkPlanQuota(root: string, env: NodeJS.ProcessEnv, now: numb
   return arkPlanQuotaLines(state.payload, identity, now);
 }
 
-interface Usage { input: number; output: number; cache: number; calls: number; offset: number; inode: number }
+interface Usage { input: number; output: number; cacheRead: number; calls: number; offset: number; inode: number }
 const dshStats = new Map<string, Usage>();
 function dshUsage(root: string, thread: string): Usage | undefined {
   try {
@@ -69,7 +69,7 @@ function dshUsage(root: string, thread: string): Usage | undefined {
     const stat = statSync(path);
     let usage = dshStats.get(path);
     if (!usage || usage.inode !== stat.ino || usage.offset > stat.size) {
-      usage = { inode: stat.ino, offset: 0, input: 0, output: 0, cache: 0, calls: 0 };
+      usage = { inode: stat.ino, offset: 0, input: 0, output: 0, cacheRead: 0, calls: 0 };
       if (dshStats.size >= 128) dshStats.delete(dshStats.keys().next().value!);
       dshStats.set(path, usage);
     }
@@ -81,10 +81,10 @@ function dshUsage(root: string, thread: string): Usage | undefined {
         const data = row.data?.usage;
         const input = quantity(data?.inputTokens), output = quantity(data?.outputTokens);
         if (input === undefined || output === undefined) return;
-        const cache = (quantity(data.cacheReadTokens) ?? 0) + (quantity(data.cacheWriteTokens) ?? 0);
-        target.input += input + cache;
+        const cacheRead = quantity(data.cacheReadTokens) ?? 0;
+        target.input += input + cacheRead + (quantity(data.cacheWriteTokens) ?? 0);
         target.output += output;
-        target.cache += cache;
+        target.cacheRead += cacheRead;
         target.calls++;
       } });
       if (scan) target.offset = scan.newOffset;
@@ -93,18 +93,23 @@ function dshUsage(root: string, thread: string): Usage | undefined {
   } catch { return; }
 }
 
+const cacheHit = (cache: number | undefined, input: number) => cache !== undefined && input > 0 && cache <= input
+  ? ` · 命中率 ${(cache / input * 100).toFixed(1)}%` : '';
+
 export function arkPlanTokenLine(root: string, executor?: ModelExecutor, thread?: string): string {
   if (thread && /^[a-f0-9-]{36}$/i.test(thread)) {
     if (executor === 'deepseek-harness') {
       const usage = dshUsage(root, thread);
-      if (usage) return `当前线程 Token · 输入 ${format(usage.input)} · 输出 ${format(usage.output)} · 缓存 ${format(usage.cache)}（含于输入）`;
+      if (usage) return `当前线程 Token · 输入 ${format(usage.input)} · 输出 ${format(usage.output)} · 缓存命中 ${format(usage.cacheRead)}`
+        + cacheHit(usage.cacheRead, usage.input);
     }
     if (executor === 'agent-plan-codex') {
       const path = findCodexRolloutBySessionId(thread, join(root, 'codex', 'sessions'));
       const stats = path && readCodexSessionStatistics(path);
       if (stats && stats.inputTokens !== undefined && stats.outputTokens !== undefined) {
         const cache = stats.cachedTokens === undefined ? '—' : format(stats.cachedTokens);
-        return `当前线程 Token · 输入 ${format(stats.inputTokens)} · 输出 ${format(stats.outputTokens)} · 缓存 ${cache}（含于输入）`;
+        return `当前线程 Token · 输入 ${format(stats.inputTokens)} · 输出 ${format(stats.outputTokens)} · 缓存命中 ${cache}`
+          + cacheHit(stats.cachedTokens, stats.inputTokens);
       }
     }
   }

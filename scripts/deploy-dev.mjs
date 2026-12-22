@@ -133,7 +133,7 @@ function main() {
     'test/session-card-customization.test.ts', 'test/session-model-card-status.test.ts', 'test/session-model-card-refresh.test.ts',
     'test/session-card-statistics.test.ts',
     'test/agent-plan-billing.test.ts', 'test/session-agent-plan.test.ts', 'test/session-agent-plan-card.test.ts',
-    'test/agent-plan-cost.test.ts', 'test/ark-agent-plan.test.ts', 'test/agent-plan-prices.test.ts', 'test/traex-plan-telemetry.test.ts',
+    'test/agent-plan-cost.test.ts', 'test/ark-agent-plan.test.ts', 'test/bytecloud-agent-plan.test.ts', 'test/agent-plan-prices.test.ts', 'test/traex-plan-telemetry.test.ts',
     'test/session-card-task-tag.test.ts', 'test/session-card-bindings.test.ts', 'test/session-card-task-context.test.ts',
     'test/lark-outbound-privacy.test.ts', 'test/lark-outbound-delivery.test.ts', 'test/lark-reply-outbox.test.ts', 'test/lark-client-delivery.test.ts',
     'test/codex-auto-bridge.test.ts', 'test/external-codex-bridge.test.ts', 'test/external-codex-runtime.test.ts',

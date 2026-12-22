@@ -41,6 +41,7 @@ export interface ActiveTurn {
   providerError?: string;
   /** 基于实际 assistant delta 记录首 token，不用运行器提示或队列心跳代替。 */
   firstTokenAtMs?: number;
+  outputTokens?: number;
   rateLimitError?: string;
   quotaExhaustedError?: string;
   /** refresh token 已被同机其它 app-server 轮换，且本轮尚无任何模型或工具副作用。 */

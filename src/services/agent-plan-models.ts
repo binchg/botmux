@@ -65,7 +65,7 @@ export function agentPlanModels(catalog: TraexCatalogModel[], policy: MixedPolic
   rows.sort((a, b) => rank(a.id) - rank(b.id));
   let fallback = ranked.filter(id => id !== currentId);
   if (policy?.maxAttempts === 1 && currentId) fallback = [];
-  if (policy?.executorOrder) {
+  if (policy?.executorOrder && !policy.strictModelOrder) {
     const routes = fallback.map(id => policy.routes.find(route => mixedRouteId(route) === id)!).filter(Boolean);
     fallback = reserveMixedFallbacks(routes, policy.maxAttempts - 1).map(mixedRouteId);
   }

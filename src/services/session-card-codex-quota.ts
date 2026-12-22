@@ -62,7 +62,7 @@ export function prewarmSessionCardCodexQuota(dir: string, appId: string): void {
   const prefs = readSessionCardCustomization(dir, appId);
   if (!prefs.codexQuota || !prefs.codexQuotaAllSessions) return;
   const { config: bot } = getBot(appId);
-  if (bot.cliId === 'codex-app' && !bot.wrapperCli) botQuota(appId, Date.now());
+  if (bot.cliId === 'codex-app' && !bot.wrapperCli && bot.env?.ARK_AGENT_PLAN_DENY_PERSONAL_CODEX !== '1') botQuota(appId, Date.now());
 }
 
 /** External sessions query their own Codex library, independently of the bot's account. */
@@ -96,7 +96,7 @@ function quotaLabel(dir: string, id: string, locale: Locale, now: number): strin
   const bot = getBot(appId);
   const canDisplay = prefs.codexQuotaAllSessions === true
     || (!!owner && (bot.resolvedAllowedUsers.includes(owner) || explicitOwner === owner));
-  if (bot.config.cliId !== 'codex-app' || (session.cliId ?? bot.config.cliId) !== 'codex-app'
+  if (bot.config.env?.ARK_AGENT_PLAN_DENY_PERSONAL_CODEX === '1' || bot.config.cliId !== 'codex-app' || (session.cliId ?? bot.config.cliId) !== 'codex-app'
     || bot.config.wrapperCli || session.wrapperCli || !canDisplay
     || (session.agentFrozen && session.cliPathOverride !== bot.config.cliPathOverride)) return;
 

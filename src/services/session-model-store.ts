@@ -29,6 +29,7 @@ export interface SessionModelRuntime {
   routing?: { executor: 'traex'; state?: 'selecting' | 'waiting' | 'requested' | 'queued'; effort: string; loadPercent?: number; position?: number };
   turnId?: string;
   mixed?: { displayName?: string };
+  metrics?: { elapsedMs: number; firstSegmentMs?: number; outputTokens?: number };
   updatedAt: string;
 }
 function filename(dir: string, id: string, kind: string): string {

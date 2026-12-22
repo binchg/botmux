@@ -1,3 +1,4 @@
+import { observeOutputTokens } from './session-plan-speed.js';
 import type { ModelExecutor } from './model-executor.js';
 import { config } from '../config.js';
 import type { AppServerClient } from './app-runner-client.js';
@@ -121,6 +122,10 @@ export function handleAppNotification(msg: JsonObject, context: NotificationCont
       writeLine('\n[files changed]');
     }
     return;
+  }
+
+  if (msg.method === 'thread/tokenUsage/updated' && params.turnId === activeTurn.turnId) {
+    activeTurn.outputTokens = observeOutputTokens(threadId, activeTurn.turnId, params.tokenUsage);
   }
 
   if (msg.method === 'item/agentMessage/delta') {

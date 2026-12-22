@@ -1,4 +1,5 @@
 /** 即时卡的 Agent Plan 面板；飞书原生上下箭头展开，保留精简卡的终端入口。 */
+import { seatModelFor } from '../../services/bytecloud-agent-plan.js';
 import { agentPlanModelStatus } from '../../services/agent-plan-models.js';
 import { rememberAgentPlanCard, sessionAgentPlanView, type SessionAgentPlanView } from '../../services/session-agent-plan.js';
 
@@ -7,9 +8,15 @@ const text = (content: string) => ({ tag: 'div', text: { tag: 'plain_text', cont
 /** 展开列出全部 TraeX 模型与单价；切换仍使用现有通道限制和自动降级规则。 */
 export function buildAgentPlanElements(id: string, view: SessionAgentPlanView): any[] {
   const details: any[] = [text(view.tokens), text(view.planSource ? view.catalogLabel : `${view.catalogLabel} · 队列为全局数据，本 bot 排队仅统计本机器人请求`)];
-  details.push(...view.traexRows.map((row, index) => text(`${index + 1}. ${row.label}${row.current ? '（当前）' : ''}${row.restricted ? '（受管网关限定）' : ''}\n${row.status}\n${row.price}`)));
-  if (view.planSource) details.push(...view.rows.map(row => text(`${row.label}\n${row.blocked ? '暂时冷却' : '可尝试'} · 上游排队未知 · 本机器人观测排队 ${row.botQueued ?? 0}`)));
-  if (view.fresh && view.rootId) {
+  if (view.speed) details.push(text(view.speed));
+  if (view.companyLines) details.push(...view.companyLines.map(text));
+  if (view.priority) details.push(...view.priority.map(text));
+  details.push(...view.traexRows.map((row, index) => text(`${index + 1}. ${row.label}${row.current ? '（当前）' : ''}${row.restricted ? '（受管网关限定）' : ''}\n${row.status}${row.factor ? ` · 方舟倍率 ${row.factor}` : ''}\n${row.price}`)));
+  if (view.planSource) details.push(...view.rows.map(row => {
+    const factor = seatModelFor(view.factors, row.model.model)?.factor;
+    return text(`${row.label}\n${row.blocked ? '暂时冷却' : '可尝试'}${factor ? ` · 方舟倍率 ${factor}` : ''} · 上游队列未知 · 本地排队 ${row.botQueued ?? 0}`);
+  }));
+  if (view.fresh && view.rootId && view.canSwitch !== false) {
     const choices = view.rows.filter(row => row.catalog?.quota.state !== 'exhausted' && !row.blocked);
     const options = [
       ...(view.canAutomate ? [{ text: { tag: 'plain_text', content: '自动选模 / 有界降级' }, value: '@adaptive' }] : []),
@@ -22,7 +29,7 @@ export function buildAgentPlanElements(id: string, view: SessionAgentPlanView): 
       value: { action: 'session_agent_model_set', root_id: view.rootId, session_id: id, cli_id: 'codex-app' } },
     ] }] });
   }
-  details.push(text('选择模型后固定使用；选择自动选模可恢复降级。仅本会话下一轮生效。'));
+  if (view.canSwitch !== false) details.push(text('模型设置在本会话下一轮生效。'));
   return [...view.billing.map(text), ...view.cost.map(text), text(view.quotaLine),
     text(`当前模型 · ${view.planSource ? view.current?.label ?? '等待首轮回执' : agentPlanModelStatus(view.current)} · ${view.queue}`),
     text(view.next ? `下一降级参考：${view.next.label}\n${agentPlanModelStatus(view.next)}${view.adaptive ? '' : ' · 固定模式暂不自动降级'}` : '下一降级参考：暂无可用候选'),

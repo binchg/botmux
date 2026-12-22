@@ -1,4 +1,6 @@
 /** 机器人隔离的 Agent Plan 快照；目录后台读取，卡片同步复用，沿用原补刷队列。 */
+import { byteCloudPlanLines, byteCloudPriorityLines, readByteCloudPlan, seatModelFor } from './bytecloud-agent-plan.js';
+import { sessionPlanSpeed } from './session-plan-speed.js';
 import { agentPlanRoot } from './agent-plan-provider.js';
 import { arkPlanTokenLine, readArkPlanQuota } from './ark-plan-usage.js';
 import { getBot } from '../bot-registry.js';
@@ -86,11 +88,13 @@ function tokenLine(id: string, now: number): string {
   const key = `${config.session.dataDir}:${id}:${state.runtime?.selection?.executor}:${thread}`;
   const cached = tokens.get(key);
   if (cached && now < cached.nextAt) return cached.label;
-  const path = resolveSessionTranscriptPath({ cliId: state.runtime?.selection?.executor === 'traex' ? 'traex' : 'codex',
+  const path = resolveSessionTranscriptPath({ cliId: (state.runtime?.selection?.executor ?? session?.cliId) === 'traex' ? 'traex' : 'codex',
     sessionId: id, cliSessionId: thread, cwd: session?.workingDir, fresh: true });
   const stats = path ? readCodexSessionStatistics(path.path, now) : undefined;
   const count = (value?: number) => value === undefined ? '—' : value.toLocaleString('en-US');
-  const label = stats ? `当前线程 Token · 输入 ${count(stats.inputTokens)} · 输出 ${count(stats.outputTokens)} · 缓存 ${count(stats.cachedTokens)}（含于输入）`
+  const hit = stats?.inputTokens && stats.cachedTokens !== undefined && stats.cachedTokens <= stats.inputTokens
+    ? ` · 命中率 ${(stats.cachedTokens / stats.inputTokens * 100).toFixed(1)}%` : '';
+  const label = stats ? `当前线程 Token · 输入 ${count(stats.inputTokens)} · 输出 ${count(stats.outputTokens)} · 缓存 ${count(stats.cachedTokens)}（含于输入）${hit}`
     : '当前线程 Token · 暂未读取到用量';
   if (tokens.size >= 512) tokens.delete(tokens.keys().next().value!);
   tokens.set(key, { nextAt: now + (stats ? 60_000 : 15_000), label });
@@ -104,10 +108,16 @@ export function sessionAgentPlanView(dir: string, id: string, now = Date.now()) 
   const settings = readAgentPlanSettings(dir, appId);
   if (!settings) return;
   const bot = getBot(appId).config;
-  if ((session.cliId ?? bot.cliId) !== 'codex-app' || session.wrapperCli || bot.wrapperCli) return;
+  const cli = session.cliId ?? bot.cliId;
+  const companyEnabled = bot.env?.ARK_AGENT_PLAN_BYTECLOUD_APP_ID === appId;
+  if (session.wrapperCli || bot.wrapperCli || (cli !== 'codex-app' && !(cli === 'traex' && companyEnabled))) return;
   const env = { ...process.env, ...bot.env }, cwd = expandHomePath(bot.workingDir ?? config.daemon.workingDir);
   const scopedEnv = { ...env, BOTMUX_LARK_APP_ID: appId };
   const root = agentPlanRoot(scopedEnv), state = sessionModelStatus(dir, id);
+  const company = companyEnabled ? readByteCloudPlan(appId, scopedEnv, now) : undefined;
+  const companyLines = companyEnabled ? byteCloudPlanLines(company, now) : undefined;
+  const priority = companyEnabled ? byteCloudPriorityLines(scopedEnv, company?.models) : undefined;
+  const speed = sessionPlanSpeed(state.runtime?.metrics, state.runtime?.selection?.executor);
   const policy = readMixedPolicy(scopedEnv), health = policy && env.MIXED_MODEL_HEALTH_FILE
     ? new MixedModelRouter(policy, env.MIXED_MODEL_HEALTH_FILE).read() : {};
   if (root && policy) {
@@ -120,8 +130,9 @@ export function sessionAgentPlanView(dir: string, id: string, now = Date.now()) 
     for (const row of choices.rows) row.botQueued = queues.get(row.id) ?? 0;
     const active = listSessions().filter(row => row.larkAppId === appId && row.status === 'active' && !row.adoptedFrom).length;
     return { appId, rootId: session.rootMessageId, settings, ...choices, fresh: true, planSource: '方舟套餐', traexRows: [],
-      quotaLine: quota[0] ?? '方舟套餐 AFP · 暂无有效授权快照', billing: ['方舟 Agent Plan · 两个驱动共用套餐额度'],
-      cost: quota.slice(1), tokens: arkPlanTokenLine(root, current?.executor, state.runtime?.threadId),
+      quotaLine: companyLines?.headline ?? quota[0] ?? '方舟套餐 AFP · 暂无有效授权快照', billing: ['方舟 Agent Plan · 两个驱动共用套餐额度'],
+      cost: companyLines ? [] : quota.slice(1), companyLines: companyLines?.details, priority, speed,
+      factors: company?.models, canSwitch: true, tokens: arkPlanTokenLine(root, current?.executor, state.runtime?.threadId),
       currentId, current: choices.rows.find(row => row.id === currentId),
       adaptive: state.desired?.routingMode !== 'fixed' || !current, canAutomate: true,
       queue: '上游排队人数未提供', catalogLabel: `套餐候选 · 本机器人活跃会话 ${active} 个`,
@@ -142,7 +153,7 @@ export function sessionAgentPlanView(dir: string, id: string, now = Date.now()) 
   const priceKey = `${dir}:${appId}`;
   const pricing = pricesFor(priceKey, env, now);
   const priceUnavailable = prices.get(priceKey)?.failed;
-  const path = pricing ? resolveSessionTranscriptPath({ cliId: state.runtime?.selection?.executor === 'traex' ? 'traex' : 'codex',
+  const path = pricing ? resolveSessionTranscriptPath({ cliId: (state.runtime?.selection?.executor ?? session?.cliId) === 'traex' ? 'traex' : 'codex',
     sessionId: id, cliSessionId: state.runtime?.threadId ?? session.cliSessionId, cwd: session.workingDir, fresh: true }) : undefined;
   const cost = pricing && path ? readThreadReferenceCost(path.path, pricing, now) : undefined;
   const bill = readAgentPlanBill(dir, appId, now);
@@ -157,10 +168,12 @@ export function sessionAgentPlanView(dir: string, id: string, now = Date.now()) 
       status: agentPlanModelStatus(row ?? { catalog: model, blocked: false,
         sharedQuota: weekly, botQueued: queues.get(`traex:${model.model}`) ?? 0 }),
       price: pricing ? referencePriceLabel(model.model, pricing.prices) : priceUnavailable ? '参考价格暂不可读' : '参考价格读取中',
+      factor: seatModelFor(company?.models, model.model)?.factor,
       restricted: policy?.gatewayOnlyModels?.includes(model.model) === true };
   }).sort((a, b) => Number(b.current) - Number(a.current));
-  return { appId, rootId: session.rootMessageId, settings, ...choices, fresh, planSource: undefined, traexRows, quotaLine,
-    billing: bill ? money : [money[0].replace('计费口径待确认', '参考计价')],
+  return { appId, rootId: session.rootMessageId, settings, ...choices, fresh, planSource: undefined, traexRows, quotaLine: companyLines?.headline ?? quotaLine,
+    companyLines: companyLines ? [...companyLines.details, quotaLine] : undefined, factors: company?.models, priority, speed, canSwitch: cli === 'codex-app',
+    billing: companyEnabled ? [] : bill ? money : [money[0].replace('计费口径待确认', '参考计价')],
     cost: pricing ? threadCostLines(cost, pricing) : [priceUnavailable ? 'Kaboo 参考价格暂不可读' : 'Kaboo 参考价格读取中'],
     tokens: tokenLine(id, now),
     currentId, current: choices.rows.find(row => row.id === currentId),

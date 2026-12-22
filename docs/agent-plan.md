@@ -70,3 +70,9 @@ npm install --prefix /absolute/private/root/runtime --save-exact node@24.24.0 @d
 AFP 使用官方 Ark CLI 的 `usage plan`。将方舟授权配置在独立目录 `<root>/quota`，明确设置 `ARK_AGENT_PLAN_ARKCLI_BIN`、`ARK_AGENT_PLAN_ACCOUNT` 及 `ARK_AGENT_PLAN_QUOTA_PROFILE`，企业席位同时提供 `ARK_AGENT_PLAN_SEAT`。面板核对返回账号、Profile 和席位，按官方生效周期展示已用和剩余 AFP，最多每分钟刷新。上游未提供队列人数时显示未知。用量授权缺失、过期或不匹配时显示暂无有效数据，当前线程 Token 仍使用各执行器自身的记录。
 
 需要保护其他机器人当前安装时，经 `deploy:dev -- --bot <AppID> --isolated-target` 发布。构建输出以及版本存入该机器人的独立发布目录，验证远端提交后切换目标入口，回读其他机器人的 PID 和共享命令。
+
+## 员工个人席位
+
+为指定机器人设置 `ARK_AGENT_PLAN_BYTECLOUD_APP_ID`、本人席位 ID 的 SHA-256 `ARK_AGENT_PLAN_BYTECLOUD_SEAT_HASH`，以及私有的 `ARK_AGENT_PLAN_BYTECLOUD_ENDPOINTS_FILE`。接口文件提供 `origin`、`ownSeat`、`seatInfo`、`usage`、`catalog` 五个字段。面板用现有用户授权按分钟只读查询，每次确认本人席位与绑定匹配。受管接口地址、账号信息与令牌不进入源码或外发日志。官方 USD 月度窗口、席位与团队 Token/RPM/TPM 上限、模型倍率分别展示。缓存命中率采用线程输入中缓存读取的占比；回合速率仅在有同线程的输出增量时展示。账期预测为线性外推，至少有 24 小时且暂停使用旧快照推算。
+
+`ARK_AGENT_PLAN_QUEUE_PRIORITY` 按逗号给出主模型顺序，`ARK_AGENT_PLAN_QUEUE_BACKUPS` 单列备选。席位目录校验可展示适用的倍率，实际推理还需对官方 Connector 可用模型做准入核验。设置 `strictModelOrder` 的已授权套餐路由优先按模型顺序选择，再在同型号内选择执行器。Connector 模式只接受本地回环代理，两个执行器各用独立的官方工具凭据和目录，运行时没有个人 Codex 的探测或回退。

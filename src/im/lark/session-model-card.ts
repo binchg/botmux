@@ -32,7 +32,8 @@ export function codexSessionCardRows(workingDir: string, model: string, statisti
 
 /** 实际回执与待生效配置分别展示；即时卡中的模型信息按窗口限频。 */
 export function sessionModelCardElements(sessionId: string, cliId?: string, locale?: Locale, snapshotKey?: string): any[] {
-  if (cliId !== 'codex-app') return [];
+  if (cliId !== 'codex-app') return cliId === 'traex'
+    ? sessionAgentPlanCardElements(config.session.dataDir, sessionId, snapshotKey) : [];
   const en = locale === 'en';
   try {
     const state = sessionModelStatus(config.session.dataDir, sessionId);

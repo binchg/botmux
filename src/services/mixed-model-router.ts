@@ -79,7 +79,7 @@ export class MixedModelRouter {
       let catalog: TraexCatalogModel[] = [];
       try { if (router.policy.routes.some(route => route.executor === 'traex')) catalog = await options.catalog(); } catch { /* 目录不可用不能阻断其他已配置通道。 */ }
       const ranked = rankMixedRoutes(router.policy, catalog, router.read()).filter(route => !attempted.has(mixedRouteId(route)));
-      const available = router.policy.executorOrder ? reserveMixedFallbacks(ranked, router.policy.maxAttempts - attempted.size) : ranked;
+      const available = router.policy.executorOrder && !router.policy.strictModelOrder ? reserveMixedFallbacks(ranked, router.policy.maxAttempts - attempted.size) : ranked;
       yield* available;
     };
     for await (const route of candidates(this)) {
