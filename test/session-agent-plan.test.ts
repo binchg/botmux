@@ -55,7 +55,7 @@ it('只给显式启用的机器人展示，目录请求不阻塞首张卡', asyn
   expect(f.fetch).toHaveBeenCalledTimes(1);
 });
 
-it('专属套餐省略固定说明，同时保留额度和当前模型', () => {
+it('专属套餐保留额度和当前模型，常规用量补刷限频，设置变化立即补刷', () => {
   f.sessions.one.larkAppId = 'cli_target';
   writeFileSync(join(dir, 'session-card-customization.json'), JSON.stringify({ bots: { cli_target: { agentPlan: { monthlyUsd: 1500 } } } }));
   const routes = join(dir, 'routes.json');
@@ -66,8 +66,15 @@ it('专属套餐省略固定说明，同时保留额度和当前模型', () => {
   vi.stubEnv('MIXED_MODEL_ROUTES_FILE', routes);
   writeSessionModelRuntime(dir, { sessionId: 'one', pid: process.pid, phase: 'running',
     selection: { executor: 'deepseek-harness', model: 'flash', effort: 'max', routingMode: 'fixed' }, threadId: 'plan-thread' });
-  expect(sessionAgentPlanView(dir, 'one')).toMatchObject({ billing: [], quotaLine: '方舟套餐 AFP · 暂无有效授权快照',
+  const view = sessionAgentPlanView(dir, 'one')!;
+  expect(view).toMatchObject({ billing: [], quotaLine: '方舟套餐 AFP · 暂无有效授权快照',
     current: { id: 'deepseek-harness:flash' }, queue: '上游排队人数未提供' });
+  const now = Date.now();
+  rememberAgentPlanCard(dir, 'one', 'compact', { ...view, tokens: '更早用量' }, now);
+  expect(sessionAgentPlanNeedsRefresh(dir, 'one', 'compact', now + 59_999)).toBe(false);
+  expect(sessionAgentPlanNeedsRefresh(dir, 'one', 'compact', now + 60_000)).toBe(true);
+  writeSessionModel(dir, 'one', { executor: 'deepseek-harness', model: 'flash', effort: 'max', routingMode: 'fixed' });
+  expect(sessionAgentPlanNeedsRefresh(dir, 'one', 'compact', now + 1)).toBe(true);
 });
 
 it('只有真实可见内容变化才刷新，失败保留旧数据且禁止切换', async () => {

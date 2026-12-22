@@ -12,20 +12,21 @@ import { sessionCardStatisticsNeedsRefresh } from './session-card-statistics.js'
 import { sessionCardTaskContextNeedsRefresh } from './session-card-task-context.js';
 import { prewarmSessionCardCodexQuota, sessionCardCodexQuotaNeedsRefresh } from './session-card-codex-quota.js';
 import { sessionAgentPlanNeedsRefresh } from './session-agent-plan.js';
+import { stableAgentPlanRoot } from './agent-plan-provider.js';
 
 const started = new Set<string>();
 const positions = new Map<string, number>();
 
 /** 每十五秒最多补三张变化的卡；无变化、已关闭、私有卡或在途 PATCH 均不发送。 */
-export function refreshSessionModelCards(appId: string): number {
+export function refreshSessionModelCards(appId: string, sessionId?: string): number {
   let count = 0;
-  const sessions = listActiveSessions();
-  const start = (positions.get(appId) ?? 0) % Math.max(1, sessions.length);
+  const sessions = sessionId ? listActiveSessions().filter(ds => ds.session.sessionId === sessionId) : listActiveSessions();
+  const start = sessionId ? 0 : (positions.get(appId) ?? 0) % Math.max(1, sessions.length);
   // 目录按分钟变化时轮转扫描，避免排在前面的三张卡永久挤占后续会话的刷新机会。
   for (let offset = 0; offset < sessions.length; offset++) {
     if (count >= 3) break;
     const index = (start + offset) % sessions.length, ds = sessions[index];
-    positions.set(appId, (index + 1) % sessions.length);
+    if (!sessionId) positions.set(appId, (index + 1) % sessions.length);
     const bot = getBot(appId).config;
     const cli = ds.session.cliId ?? bot.cliId;
     const internalPlan = cli === 'traex' && bot.env?.ARK_AGENT_PLAN_BYTECLOUD_APP_ID === appId;
@@ -37,8 +38,9 @@ export function refreshSessionModelCards(appId: string): number {
     const key = ds.streamCardNonce || sessionAnchorId(ds);
     const locale = localeForBot(appId);
     const planChanged = sessionAgentPlanNeedsRefresh(config.session.dataDir, ds.session.sessionId, key);
-    if (internalPlan && !planChanged) continue;
-    if (!internalPlan && !sessionModelCardNeedsRefresh(config.session.dataDir, ds.session.sessionId, key)
+    const planOnly = internalPlan || !!stableAgentPlanRoot({ ...bot.env, BOTMUX_LARK_APP_ID: appId });
+    if (planOnly && !planChanged) continue;
+    if (!planOnly && !sessionModelCardNeedsRefresh(config.session.dataDir, ds.session.sessionId, key)
       && !sessionCardStatisticsNeedsRefresh(config.session.dataDir, ds.session.sessionId, locale, key)
       && !sessionCardTaskContextNeedsRefresh(config.session.dataDir, ds.session.sessionId, key)
       && !sessionCardCodexQuotaNeedsRefresh(config.session.dataDir, ds.session.sessionId, locale, key)
@@ -51,6 +53,14 @@ export function refreshSessionModelCards(appId: string): number {
     count++;
   }
   return count;
+}
+
+/** 保存设置后立即排队补刷该会话，推理档菜单随新选模型更新。 */
+export function requestSessionModelCardRefresh(appId: string, sessionId: string): void {
+  setImmediate(() => {
+    try { refreshSessionModelCards(appId, sessionId); }
+    catch (error) { logger.debug(`Model card refresh deferred: ${error}`); }
+  }).unref();
 }
 
 /** daemon 启动后延迟刷新，不阻塞首张卡或启动链路。 */

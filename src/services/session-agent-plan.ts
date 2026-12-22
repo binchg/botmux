@@ -32,7 +32,7 @@ interface CatalogSnapshot {
   weekly?: TraexWeeklyQuota;
 }
 const catalogs = new Map<string, CatalogSnapshot>();
-const cardSignatures = new Map<string, string>();
+const cardSignatures = new Map<string, { signature: string; controls?: string; renderedAt: number }>();
 const tokens = new Map<string, { nextAt: number; label: string }>();
 const prices = new Map<string, { nextAt: number; data?: PriceSnapshot; pending?: boolean; failed?: boolean }>();
 
@@ -157,6 +157,8 @@ export function sessionAgentPlanView(dir: string, id: string, now = Date.now()) 
       factors: company?.models, canSwitch: true, tokens: usage.summary, tokenBreakdown: usage.breakdown,
       cacheDetails: usage.cacheDetails, context: usage.context, createdAt: session.createdAt, runtimeSeconds: usage.runtimeSeconds,
       modelOrder: policy.modelOrder ?? policy.routes.map(route => route.model),
+      selectionRevision: state.desired?.revision, currentEffort: current?.effort,
+      runtimePhase: state.runtime?.phase,
       currentId, current: choices.rows.find(row => row.id === currentId),
       adaptive: policy.explicitFallbackOnly ? state.desired?.explicitAutoFallback === true && state.desired.routingMode === 'adaptive'
         : state.desired?.routingMode !== 'fixed' || !current, canAutomate: true, explicitFallbackOnly: policy.explicitFallbackOnly,
@@ -211,17 +213,28 @@ export function sessionAgentPlanView(dir: string, id: string, now = Date.now()) 
 }
 export type SessionAgentPlanView = NonNullable<ReturnType<typeof sessionAgentPlanView>>;
 
+function compactCardControls(view: SessionAgentPlanView | undefined): string | undefined {
+  if (!view || !('explicitFallbackOnly' in view) || !view.explicitFallbackOnly) return;
+  return JSON.stringify([view.currentId, view.currentEffort, view.selectionRevision, view.runtimePhase, view.adaptive,
+    view.quotaLine.startsWith('月额度待同步'), view.rows.map(row => [row.id, row.blocked, row.catalog?.quota.state,
+      row.model.defaultReasoningEffort, row.model.supportedReasoningEfforts])]);
+}
+
 /** 记录本次出卡快照，只有可见内容变化才触发后台补刷。 */
-export function rememberAgentPlanCard(dir: string, id: string, card: string, view?: SessionAgentPlanView): void {
+export function rememberAgentPlanCard(dir: string, id: string, card: string, view?: SessionAgentPlanView, now = Date.now()): void {
   const key = `${dir}:${id}:${card}`;
   if (cardSignatures.size >= 512) cardSignatures.delete(cardSignatures.keys().next().value!);
-  cardSignatures.set(key, JSON.stringify(view) ?? '');
+  cardSignatures.set(key, { signature: JSON.stringify(view) ?? '', controls: compactCardControls(view), renderedAt: now });
 }
 
 /** 与模型、Token、额度补刷共用串行 PATCH，不新建定时器或替换卡片身份。 */
 export function sessionAgentPlanNeedsRefresh(dir: string, id: string, card: string, now = Date.now()): boolean {
   try {
-    const next = JSON.stringify(sessionAgentPlanView(dir, id, now)) ?? '';
-    return next !== (cardSignatures.get(`${dir}:${id}:${card}`) ?? '');
+    const view = sessionAgentPlanView(dir, id, now);
+    const last = cardSignatures.get(`${dir}:${id}:${card}`);
+    const controls = compactCardControls(view);
+    // 选项、实际模型和待生效设置可即时刷新，动态用量最多每分钟补刷。
+    if (controls !== undefined && last?.controls === controls && now - last.renderedAt < 60_000) return false;
+    return (JSON.stringify(view) ?? '') !== (last?.signature ?? '');
   } catch { return false; }
 }

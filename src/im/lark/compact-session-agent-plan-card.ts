@@ -2,6 +2,7 @@
 import { seatModelFor } from '../../services/bytecloud-agent-plan.js';
 import { formatStatisticsDuration } from '../../services/codex-session-statistics.js';
 import type { SessionAgentPlanView } from '../../services/session-agent-plan.js';
+import { agentPlanRouteKey } from '../../services/agent-plan-models.js';
 import type { ModelSelection, sessionModelStatus } from '../../services/session-model-store.js';
 
 export interface PlanCardHeader { workingDir: string; state: ReturnType<typeof sessionModelStatus> }
@@ -9,11 +10,19 @@ export interface PlanCardHeader { workingDir: string; state: ReturnType<typeof s
 const plain = (content: string) => ({ tag: 'plain_text', content });
 const text = (content: string) => ({ tag: 'div', text: plain(content) });
 const shortName = (model: string) => ({
-  'deepseek-v4.1-flash-1214': 'Flash', 'gpt-6.2-sol': 'Sol', 'gpt-6.2-astra': 'Astra',
+  'deepseek-v4.1-flash-1214': '4.1 Flash', 'gpt-6.2-sol': '6.2 Sol', 'gpt-6.2-astra': '6.2 Astra',
 } as Record<string, string>)[model] ?? model;
 const effortName = new Map([['low', 'L'], ['medium', 'M'], ['high', 'H'], ['xhigh', 'XH'], ['max', 'MAX']]);
 const modelName = (model: ModelSelection) => [/^gpt-\d/.test(model.model) ? model.model.slice(4) : shortName(model.model),
   effortName.get(model.effort) ?? model.effort, model.serviceTier === 'priority' ? 'F✓' : undefined].filter(Boolean).join(' ');
+
+const optionFor = (label: string, value: string) => ({ text: plain(label), value });
+const selectionColumn = (placeholder: string, options: ReturnType<typeof optionFor>[], value: object, initial?: string) => ({
+  tag: 'column', width: 'weighted', weight: 1, elements: [{
+    tag: 'select_static', placeholder: plain(placeholder), options, value,
+    ...(initial && options.some(row => row.value === initial) ? { initial_option: initial } : {}),
+  }],
+});
 
 function runningTime(state: PlanCardHeader['state']): string | undefined {
   const runtime = state.runtime;
@@ -60,16 +69,20 @@ export function buildCompactAgentPlanCard(id: string, view: SessionAgentPlanView
   const elements: any[] = details.length ? [text(details.join('\n'))] : [];
   if (view.fresh && view.rootId && view.canSwitch !== false) {
     const choices = rows.filter(row => row.catalog?.quota.state !== 'exhausted' && !row.blocked);
-    const options = choices.flatMap(row => row.model.supportedReasoningEfforts.map(({ reasoningEffort: effort }) => ({
-      text: plain(`${shortName(row.model.model)} ${effort}${effort === row.model.defaultReasoningEffort ? ' · 默认' : ''}`),
-      value: `${row.id}@${effort}`,
-    })));
-    if (view.adaptive) options.push({ text: plain('关闭自动降级'), value: '@sticky' });
-    else if (view.canAutomate) options.push({ text: plain('开启自动降级'), value: '@adaptive' });
-    if (options.length) elements.push({ tag: 'column_set', columns: [{ tag: 'column', width: 'weighted', weight: 1, elements: [{
-      tag: 'select_static', placeholder: plain('模型 / 推理档 · 下轮生效'), options,
-      value: { action: 'session_agent_model_set', root_id: view.rootId, session_id: id, cli_id: 'codex-app' },
-    }] }] });
+    const selected = view.adaptive ? current : state.desired ?? current;
+    const active = selected ? choices.find(row => row.id === agentPlanRouteKey(selected)) : choices[0];
+    const base = { action: 'session_agent_model_set', root_id: view.rootId, session_id: id, cli_id: 'codex-app' };
+    const models = choices.map(row => optionFor(shortName(row.model.model), row.id));
+    if (view.adaptive) models.push(optionFor('关闭自动降级', '@sticky'));
+    else if (view.canAutomate) models.push(optionFor('开启自动降级', '@adaptive'));
+    const columns = models.length ? [selectionColumn('模型 · 下轮生效', models, base, active?.id)] : [];
+    if (active) {
+      const levels = active.model.supportedReasoningEfforts.map(({ reasoningEffort: effort }) =>
+        optionFor(effort === active.model.defaultReasoningEffort ? `${effort} · 默认` : effort, effort));
+      if (levels.length) columns.push(selectionColumn('推理档', levels,
+        { ...base, route_id: active.id, bound_effort: '1' }, selected?.effort ?? active.model.defaultReasoningEffort));
+    }
+    if (columns.length) elements.push({ tag: 'column_set', columns });
   }
   return elements.length ? [summary, { tag: 'collapsible_panel', expanded: false,
     header: { title: plain('倍率 / 设置'), icon: { tag: 'standard_icon', token: 'down-small-ccm_outlined', size: '16px 16px' },

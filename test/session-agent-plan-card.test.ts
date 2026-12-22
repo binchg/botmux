@@ -16,6 +16,7 @@ import { checkCardActionPermission } from '../src/im/lark/card-action-permission
 import { CARD_ACTION_UNHANDLED } from '../src/im/lark/card-action-context.js';
 import { customizeSessionCard } from '../src/services/session-card-customization.js';
 import { agentPlanModels } from '../src/services/agent-plan-models.js';
+import { redactOutboundContent } from '../src/im/lark/outbound-redaction.js';
 
 const original = config.session.dataDir;
 let dir: string;
@@ -74,7 +75,7 @@ it('旧目录保留可见状态但不提供模型切换控件', () => {
   expect(readSessionModel(dir, 'one')?.model).toBe('gpt-a');
 });
 
-it('精简卡首屏去重，合并选模与档位并写入原会话', () => {
+it('精简卡首屏去重，模型与当前推理档分开，真实按钮载荷不被防泄露规则改写', () => {
   Object.assign(f.view, { explicitFallbackOnly: true, planSource: '方舟套餐', adaptive: false,
     quotaLine: '月已用 $2.15 · 剩余 $481.72 · 总额 $483.87 · 9天刷新', tokens: '话题 18.88M Token · 估 $0.31 · 命中 98.9%',
     tokenBreakdown: '入 18.78M · 出 99.93K', createdAt: '2026-01-01T00:00:00Z', runtimeSeconds: 120,
@@ -86,16 +87,25 @@ it('精简卡首屏去重，合并选模与档位并写入原会话', () => {
   ]);
   const panel = elements[1];
   expect(panel).toMatchObject({ tag: 'collapsible_panel', expanded: false });
-  const rendered = JSON.stringify(elements);
-  expect(rendered.match(/select_static/g)).toHaveLength(1);
+  const rendered = JSON.stringify({ elements });
+  expect(redactOutboundContent(rendered)).toBe(rendered);
+  const selectors = panel.elements.find((row: any) => row.tag === 'column_set').columns.map((column: any) => column.elements[0]);
+  expect(selectors).toHaveLength(2);
+  expect(selectors[0].options.map((option: any) => option.value)).toEqual(['traex:gpt-a', 'traex:deepseek', '@adaptive']);
+  expect(selectors[1].options.map((option: any) => option.value)).toEqual(['xhigh']);
   expect(rendered.match(/月已用/g)).toHaveLength(1);
   expect(rendered.match(/出 99.93K/g)).toHaveLength(1);
   expect(rendered).toContain('入 18.78M · 出 99.93K · 缓存 18,560,384 Token');
   expect(rendered.match(/命中 98.9%/g)).toHaveLength(1);
   expect(rendered).not.toContain('上游排队人数未提供');
-  expect(rendered).toContain('traex:deepseek@max');
+  expect(handleAgentPlanModelAction(ctx('traex:deepseek')).toast.type).toBe('success');
+  const stale = { ...ctx('xhigh'), value: selectors[1].value };
+  expect(handleAgentPlanModelAction(stale).toast.type).toBe('error');
+  const refreshed = sessionAgentPlanCardElements(dir, 'one', 'stream-card', { workingDir: 'repo', state: sessionModelStatus(dir, 'one') });
+  const effort = refreshed[1].elements.find((row: any) => row.tag === 'column_set').columns[1].elements[0];
+  expect(effort.options.map((option: any) => option.value)).toEqual(['high', 'max']);
+  expect(handleAgentPlanModelAction({ ...ctx('max'), value: effort.value }).toast.type).toBe('success');
   expect(handleAgentPlanModelAction(ctx('traex:deepseek@invalid')).toast.type).toBe('error');
-  expect(handleAgentPlanModelAction(ctx('traex:deepseek@max')).toast.type).toBe('success');
   expect(readSessionModel(dir, 'one')).toMatchObject({ model: 'deepseek', effort: 'max', routingMode: 'fixed' });
 });
 

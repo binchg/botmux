@@ -21,7 +21,11 @@ import { refreshSessionModelCards } from '../src/services/session-model-card-ref
 const live = (id: string, extra: any = {}) => ({ larkAppId: 'selected', workerPort: 9000,
   session: { sessionId: id, status: 'active', cliId: 'codex-app', rootMessageId: 'root' },
   streamCardId: 'card-' + id, streamCardNonce: 'nonce-' + id, ...extra });
-beforeEach(() => { f.sessions = []; f.prefs = {}; f.patch.mockClear(); f.needs.mockReset().mockReturnValue(true); f.statsNeeds.mockReset().mockReturnValue(false); });
+beforeEach(() => {
+  f.sessions = []; f.prefs = {}; f.patch.mockClear();
+  f.needs.mockReset().mockReturnValue(true); f.statsNeeds.mockReset().mockReturnValue(false);
+  plan.needs.mockReset().mockReturnValue(false);
+});
 
 it('模型不变时仍可补齐刚出现的真实统计', () => {
   f.sessions = [live('statistics')]; f.needs.mockReturnValue(false); f.statsNeeds.mockReturnValue(true);
@@ -42,6 +46,18 @@ it('Agent Plan 目录变化复用原补刷队列', () => {
   plan.needs.mockReturnValueOnce(true);
   expect(refreshSessionModelCards('selected')).toBe(1);
   expect(refreshSessionModelCards('selected')).toBe(0);
+});
+
+it('专属方舟卡只依据套餐变化补刷，手动设置只刷新被操作会话', () => {
+  f.sessions = [live('one'), live('two')];
+  f.prefs = { env: { ARK_AGENT_PLAN_STICK_TO_MODEL: '1', ARK_AGENT_PLAN_ROOT: '/scope',
+    ARK_AGENT_PLAN_APP_ID: 'cli_scope' } };
+  f.sessions.forEach(ds => { ds.larkAppId = 'cli_scope'; });
+  plan.needs.mockReturnValue(false);
+  expect(refreshSessionModelCards('cli_scope')).toBe(0);
+  plan.needs.mockReturnValue(true);
+  expect(refreshSessionModelCards('cli_scope', 'two')).toBe(1);
+  expect(f.patch.mock.calls[0][0].session.sessionId).toBe('two');
 });
 
 it('每批最多补三张，未变化时不发 PATCH', () => {
