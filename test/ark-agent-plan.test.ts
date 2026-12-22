@@ -3,10 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agentPlanLaunch } from '../src/services/agent-plan-provider.js';
-import { arkPlanQuotaLines } from '../src/services/ark-plan-usage.js';
+import { arkPlanQuotaLines, arkPlanTopicUsage } from '../src/services/ark-plan-usage.js';
 import { readMixedPolicy, type MixedRoute } from '../src/services/mixed-model-policy.js';
 import { MixedModelRouter, MixedProviderUnavailable } from '../src/services/mixed-model-router.js';
-import { readSessionModel, writeSessionModel } from '../src/services/session-model-store.js';
+import { readSessionExecutor, readSessionModel, writeSessionExecutor, writeSessionModel } from '../src/services/session-model-store.js';
 
 const temp: string[] = [];
 function setup() {
@@ -26,6 +26,36 @@ function setup() {
 afterEach(() => { for (const dir of temp.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
 describe('方舟 Agent Plan', () => {
+  it('按话题累计已关联线程，不重复计缓存，并按真实模型标注部分估价', () => {
+    const { root } = setup();
+    const one = '00000000-0000-0000-0000-000000000001';
+    const two = '00000000-0000-0000-0000-000000000002';
+    const three = '00000000-0000-0000-0000-000000000003';
+    const executor = 'deepseek-harness' as const;
+    for (const [id, model] of [[one, 'flash'], [two, 'unpriced'], [three, 'flash']]) {
+      const directory = join(root, 'dsh', 'sessions', 'cwd', id);
+      mkdirSync(directory, { recursive: true });
+      const rows = [
+        { type: 'tool/call', data: { callId: 'call' } },
+        { type: 'request/context', data: { contextWindow: 10000 } },
+        { type: 'assistant/message', data: { message: { source: { model } },
+          usage: { inputTokens: 960, cacheReadTokens: 40, outputTokens: 100 } } },
+      ];
+      writeFileSync(join(directory, 'session.v4.jsonl'), rows.map(x => JSON.stringify(x)).join('\n') + '\n');
+    }
+    for (const threadId of [one, two, one]) writeSessionExecutor(root, { sessionId: 'topic', threadId, executor });
+    const refs = readSessionExecutor(root, 'topic')?.planThreads ?? [];
+    expect(refs).toHaveLength(2);
+    const threads = new Map(refs.map(ref => [ref.threadId, ref.executor]));
+    const prices = { source: 'fixture', prices: [{ model: 'flash', source: 'fixture', inputPricePerMTok: 10,
+      outputPricePerMTok: 20, cacheReadPricePerMTok: 1, cacheCreationPricePerMTok: 0 }] };
+    const usage = arkPlanTopicUsage(root, threads, one, prices);
+    expect(usage.summary).toBe('话题 2.2K Token · 估 $0.01（部分） · 命中 4.0% · 工具 2次');
+    expect(usage.context).toBe('上下文 1.1K/11%');
+    expect(usage.breakdown).toBe('入 2K · 出 200');
+    expect(usage.cacheDetails).toBe('缓存 80 Token');
+  });
+
   it('机器人、候选和个人账号配置相互隔离', () => {
     const { env, root, writeRoutes, routes } = setup();
     expect(() => readMixedPolicy({ ...env, BOTMUX_LARK_APP_ID: 'cli_other' })).toThrow('scope_mismatch');

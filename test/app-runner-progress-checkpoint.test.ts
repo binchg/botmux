@@ -126,38 +126,26 @@ describe('App 输入信封', () => {
 });
 
 describe('方舟套餐运行回执', () => {
-  it('公司 Codex 静默时按实际工具结果转发简短回执', async () => {
+  it('公司 Codex 保留模型公开进展，工具完成与失败不生成计数消息', async () => {
     vi.useFakeTimers();
     const f = fixture();
     f.context.activeExecutor = 'agent-plan-codex';
-    const progress = createPlanProgress(f.turn, f.context.emitMarker);
     try {
-      progress.accepted();
-      await vi.advanceTimersByTimeAsync(4_999);
-      expect(f.context.emitMarker).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(1);
-      expect(f.context.emitMarker).toHaveBeenCalledWith('progress', expect.objectContaining({ content: '本轮已提交，等待模型回复。', complete: true }));
-      f.item('tool-0', 'mcpToolCall', { status: 'failed', output: 'private tool output' });
-      f.batch('tool', 8);
-      f.item('old', 'commandExecution', {}, { turnId: 'old' });
-      f.item('thought', 'reasoning', { text: 'private reasoning' });
-      await vi.advanceTimersByTimeAsync(8_000);
-      expect(f.context.emitMarker).toHaveBeenLastCalledWith('progress', expect.objectContaining({ content: '工具回执 8 项，其中失败 1 项。任务仍在执行。' }));
-      expect(JSON.stringify(vi.mocked(f.context.emitMarker).mock.calls)).not.toContain('private');
-      f.batch('next-tools', 8);
+      f.batch('completed', 35);
+      for (let n = 0; n < 9; n++) f.item(`failed-${n}`, 'mcpToolCall', { status: 'failed' });
+      await vi.advanceTimersByTimeAsync(25_000);
       f.item('public', 'agentMessage', { text: '已解决冲突。', phase: 'commentary' });
-      await vi.advanceTimersByTimeAsync(8_000);
-      expect(f.context.emitMarker).toHaveBeenCalledTimes(2);
+      expect(f.context.emitMarker).not.toHaveBeenCalled();
       expect(f.context.emitCompletedAssistantMessage).toHaveBeenCalledWith(f.turn, 'public', '已解决冲突。');
       expect(f.request).not.toHaveBeenCalled();
-    } finally { progress.close(); vi.useRealTimers(); }
+    } finally { vi.useRealTimers(); }
   });
 
   it('DeepSeek 静默时合并公开操作和实际失败，原生公开回复优先', async () => {
     vi.useFakeTimers();
     const f = fixture();
     f.context.activeExecutor = 'deepseek-harness';
-    const progress = createPlanProgress(f.turn, f.context.emitMarker, true);
+    const progress = createPlanProgress(f.turn, f.context.emitMarker);
     try {
       progress.accepted();
       f.batch('unknown');
@@ -200,7 +188,7 @@ describe('方舟套餐运行回执', () => {
   it('已完成与结构化回合不推送等待，工具先于准入回执到达时仍会保留', async () => {
     vi.useFakeTimers();
     const f = fixture();
-    f.context.activeExecutor = 'agent-plan-codex';
+    f.context.activeExecutor = 'deepseek-harness';
     const progress = createPlanProgress(f.turn, f.context.emitMarker);
     try {
       f.turn.structuredOutput = true;
@@ -210,10 +198,10 @@ describe('方舟套餐运行回执', () => {
       expect(f.context.emitMarker).not.toHaveBeenCalled();
       f.turn.structuredOutput = false;
       f.turn.turnId = undefined;
-      f.item('early-tool');
+      f.item('early-tool', 'mcpToolCall', { botmuxToolSummary: '核对工作区' });
       f.turn.turnId = 'turn';
       progress.accepted();
-      expect(f.context.emitMarker).toHaveBeenCalledWith('progress', expect.objectContaining({ content: '工具回执 1 项。任务仍在执行。' }));
+      expect(f.context.emitMarker).toHaveBeenCalledWith('progress', expect.objectContaining({ content: '已执行 · 核对工作区' }));
       f.batch('after', 8);
       f.turn.finished = true;
       await vi.advanceTimersByTimeAsync(30_000);

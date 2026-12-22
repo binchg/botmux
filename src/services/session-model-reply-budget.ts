@@ -1,15 +1,27 @@
-/** 每个用户轮次前两条＋最后一条；daemon 自动消息与显式 send 共用预算。
- * 重选/429 继续不是用户轮次，不重置。预算只保存随机轮次和计数，不保存正文。 */
+/** 方舟套餐只标注最终回复；其余已有回复的标注预算保留。 */
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
 import { withFileLockSync } from '../utils/file-lock.js';
 import { isAgentTeamMachineOutput } from './agent-team-output-filter.js';
+import { isAgentPlanExecutor } from './agent-plan-provider.js';
 import { withSessionModelDisplay, type SessionModelDisplay } from './session-model-display.js';
 
 interface Budget { epoch: string; count: number }
-const header = /^> \*\*(?:模型：)?((?:TraeX|方舟|网关|Codex) · [^\n]+)\*\*\n\n/u;
+const header = /^> \*\*(?:模型：)?((TraeX|方舟|网关|Codex(?:（方舟套餐）)?|DeepSeek Harness) · ([^\r\n]+))\*\*(?:\r?\n){2}/u;
+const planAliases: Record<string, string> = {
+  'gpt-6.2-sol': 'Sol', 'gpt-6.2-astra': 'Astra', 'deepseek-v4.1-flash-1214': 'Flash',
+};
+
+function planReplyTag(label: string, model?: string | null, effort?: string | null): string {
+  const safe = (value?: string | null) => value && /^[\w.-]{1,120}$/.test(value) ? value : undefined;
+  const modelId = safe(model);
+  const driver = label === 'DeepSeek Harness' ? 'DS' : 'Ark';
+  const alias = modelId && (Object.hasOwn(planAliases, modelId.toLowerCase()) ? planAliases[modelId.toLowerCase()] : modelId);
+  return [alias ? driver + alias : label === 'DeepSeek Harness' ? driver : 'ArkCodex', safe(effort)].filter(Boolean).join('-');
+}
+
 export function isTraexModelReply(content: string): boolean { return header.test(content); }
 function budgetPath(dir: string, id: string): string {
   if (!id || id.length > 200) throw new Error('invalid_session_id');
@@ -39,6 +51,16 @@ export function formatSessionModelReply(dir: string, id: string, content: string
   const match = header.exec(content);
   if (!display && !match) return content;
   const body = match ? content.slice(match[0].length) : content;
+  const planDriver = match?.[2] === 'Codex（方舟套餐）' || match?.[2] === 'DeepSeek Harness' ? match[2] : undefined;
+  if (planDriver || isAgentPlanExecutor(display?.executor)) {
+    if (!final || !body.trim()) return body;
+    const [stampedModel, stampedEffort] = match?.[3]?.split(' · ', 2) ?? [];
+    const driver = planDriver ?? (display?.executor === 'deepseek-harness' ? 'DeepSeek Harness' : 'Codex（方舟套餐）');
+    const tag = planReplyTag(driver, planDriver ? stampedModel : display?.model, planDriver ? stampedEffort : display?.effort);
+    const footer = `\n\n> **${tag}**`;
+    const text = body.trimEnd();
+    return text.endsWith(footer) ? text : text + footer;
+  }
   const labeled = display ? withSessionModelDisplay(body, display) : `> **${match![1]}**\n\n${body}`;
   const path = budgetPath(dir, id);
   return withFileLockSync(path, () => {

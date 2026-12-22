@@ -7,6 +7,8 @@ import { findCodexRolloutBySessionId } from './codex-transcript.js';
 import { readCodexSessionStatistics } from './codex-session-statistics.js';
 import { scanJsonlFromOffset } from './jsonl-cursor.js';
 import type { ModelExecutor } from './model-executor.js';
+import { matchReferencePrice, referenceCost, type PriceSnapshot, type PricedTokens } from './agent-plan-prices.js';
+import { readThreadReferenceCost } from './agent-plan-cost.js';
 
 const format = (value: number) => value.toLocaleString('en-US', { maximumFractionDigits: 4 });
 const quantity = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
@@ -58,7 +60,8 @@ export function readArkPlanQuota(root: string, env: NodeJS.ProcessEnv, now: numb
   return arkPlanQuotaLines(state.payload, identity, now);
 }
 
-interface Usage { input: number; output: number; cacheRead: number; calls: number; offset: number; inode: number }
+interface Usage { input: number; output: number; cacheRead: number; calls: number; offset: number; inode: number;
+  byModel: Map<string, PricedTokens>; tools: Set<string>; context?: number; contextWindow?: number }
 const dshStats = new Map<string, Usage>();
 function dshUsage(root: string, thread: string): Usage | undefined {
   try {
@@ -69,7 +72,7 @@ function dshUsage(root: string, thread: string): Usage | undefined {
     const stat = statSync(path);
     let usage = dshStats.get(path);
     if (!usage || usage.inode !== stat.ino || usage.offset > stat.size) {
-      usage = { inode: stat.ino, offset: 0, input: 0, output: 0, cacheRead: 0, calls: 0 };
+      usage = { inode: stat.ino, offset: 0, input: 0, output: 0, cacheRead: 0, calls: 0, byModel: new Map(), tools: new Set() };
       if (dshStats.size >= 128) dshStats.delete(dshStats.keys().next().value!);
       dshStats.set(path, usage);
     }
@@ -77,15 +80,29 @@ function dshUsage(root: string, thread: string): Usage | undefined {
     if (stat.size > target.offset) {
       const scan = scanJsonlFromOffset(path, target.offset, { endOffset: stat.size, onLine: line => {
         const row = JSON.parse(line);
+        if (row.type === 'tool/call' && typeof row.data?.callId === 'string') target.tools.add(row.data.callId);
+        if (row.type === 'request/context') target.contextWindow = quantity(row.data?.contextWindow);
         if (row.type !== 'assistant/message') return;
         const data = row.data?.usage;
         const input = quantity(data?.inputTokens), output = quantity(data?.outputTokens);
         if (input === undefined || output === undefined) return;
         const cacheRead = quantity(data.cacheReadTokens) ?? 0;
-        target.input += input + cacheRead + (quantity(data.cacheWriteTokens) ?? 0);
+        const created = quantity(data.cacheWriteTokens) ?? 0;
+        const fullInput = input + cacheRead + created;
+        target.context = fullInput + output;
+        target.input += fullInput;
         target.output += output;
         target.cacheRead += cacheRead;
         target.calls++;
+        const model = row.data?.message?.source?.model;
+        if (typeof model === 'string' && /^[\w./-]{1,120}$/.test(model)) {
+          const bucket = target.byModel.get(model) ?? { input: 0, output: 0, cached: 0, created: 0 };
+          bucket.input += fullInput;
+          bucket.output += output;
+          bucket.cached += cacheRead;
+          bucket.created += created;
+          target.byModel.set(model, bucket);
+        }
       } });
       if (scan) target.offset = scan.newOffset;
     }
@@ -97,28 +114,87 @@ const cacheHit = (cache: number | undefined, input: number) => cache !== undefin
   ? ` · 命中率 ${(cache / input * 100).toFixed(1)}%` : '';
 const compactCount = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 });
 
-interface UsageLines { summary: string; details?: string }
+interface UsageLines { summary: string; breakdown?: string; cacheDetails?: string; context?: string }
 
 function usageLines(input: number, output: number, cache: number | undefined, compact: boolean): UsageLines {
   const hit = cacheHit(cache, input);
   const details = `当前线程 Token · 输入 ${format(input)} · 输出 ${format(output)}${cache === undefined ? '' : ` · 缓存命中 ${format(cache)}`}`;
-  if (compact) return { summary: `入 ${compactCount.format(input)} · 出 ${compactCount.format(output)}${hit.replace('命中率', '命中')}`, details };
+  if (compact) return {
+    summary: `入 ${compactCount.format(input)} · 出 ${compactCount.format(output)}`,
+    cacheDetails: cache === undefined ? undefined : `缓存 ${format(cache)} Token`,
+  };
   return { summary: details + (cache === undefined ? ' · 缓存命中 —' : '') + hit };
 }
 
-export function arkPlanTokenLines(root: string, executor?: ModelExecutor, thread?: string, compact = false): UsageLines {
+export function arkPlanTokenLines(root: string, executor?: ModelExecutor, thread?: string): UsageLines {
   if (thread && /^[a-f0-9-]{36}$/i.test(thread)) {
     if (executor === 'deepseek-harness') {
       const usage = dshUsage(root, thread);
-      if (usage) return usageLines(usage.input, usage.output, usage.cacheRead, compact);
+      if (usage) return usageLines(usage.input, usage.output, usage.cacheRead, false);
     }
     if (executor === 'agent-plan-codex') {
       const path = findCodexRolloutBySessionId(thread, join(root, 'codex', 'sessions'));
       const stats = path && readCodexSessionStatistics(path);
       if (stats && stats.inputTokens !== undefined && stats.outputTokens !== undefined) {
-        return usageLines(stats.inputTokens, stats.outputTokens, stats.cachedTokens, compact);
+        return usageLines(stats.inputTokens, stats.outputTokens, stats.cachedTokens, false);
       }
     }
   }
-  return { summary: compact ? '' : '当前线程 Token · 暂未读取到用量' };
+  return { summary: '当前线程 Token · 暂未读取到用量' };
+}
+
+/** 合计此话题已关联且可读的方舟线程。费用只按实际模型、缓存和用量做参考估计。 */
+export function arkPlanTopicUsage(root: string, threads: ReadonlyMap<string, ModelExecutor>, active?: string, prices?: PriceSnapshot): UsageLines {
+  let input = 0, output = 0, cached = 0, counted = 0, read = 0, tools = 0, pricedTokens = 0, usd = 0;
+  let contextTokens: number | undefined, contextWindow: number | undefined;
+  let incomplete = false;
+  for (const [thread, executor] of threads) {
+    if (!/^[a-f0-9-]{36}$/i.test(thread)) continue;
+    if (executor === 'deepseek-harness') {
+      const usage = dshUsage(root, thread);
+      if (!usage) continue;
+      input += usage.input;
+      output += usage.output;
+      cached += usage.cacheRead;
+      counted++;
+      read++;
+      tools += usage.tools.size;
+      if (thread === active) { contextTokens = usage.context; contextWindow = usage.contextWindow; }
+      for (const [model, tokens] of usage.byModel) {
+        const price = prices && matchReferencePrice(model, prices.prices);
+        if (!price) continue;
+        pricedTokens += tokens.input + tokens.output;
+        usd += referenceCost(tokens, price.price);
+      }
+    } else if (executor === 'agent-plan-codex') {
+      const path = findCodexRolloutBySessionId(thread, join(root, 'codex', 'sessions'));
+      if (!path) continue;
+      const stats = readCodexSessionStatistics(path);
+      if (!stats || stats.inputTokens === undefined || stats.outputTokens === undefined) continue;
+      const cost = readThreadReferenceCost(path, prices);
+      input += cost?.usage.input ?? stats.inputTokens;
+      output += cost?.usage.output ?? stats.outputTokens;
+      read++;
+      tools += stats.tools;
+      if (thread === active) { contextTokens = stats.contextTokens; contextWindow = stats.contextWindowTokens; }
+      if (stats.cachedTokens !== undefined) { cached += cost?.usage.cached ?? stats.cachedTokens; counted++; }
+      if (!cost) continue;
+      incomplete ||= cost.incomplete;
+      pricedTokens += cost.pricedTokens;
+      usd += cost.totalUsd;
+    }
+  }
+  if (!read) return { summary: '' };
+  const total = input + output;
+  const usage = usageLines(input, output, counted === read ? cached : undefined, true);
+  const partial = incomplete || read < threads.size;
+  const amount = usd > 0 && usd < .01 ? usd.toFixed(4) : usd.toFixed(2);
+  const estimate = pricedTokens > 0 ? `估 $${amount}${pricedTokens < total || partial ? '（部分）' : ''}`
+    : total > 0 ? '费用待估' : undefined;
+  const hit = counted === read ? cacheHit(cached, input).replace(' · 命中率 ', '') : '';
+  const context = contextTokens === undefined || !contextWindow ? undefined
+    : `上下文 ${compactCount.format(contextTokens)}/${Math.round(contextTokens / contextWindow * 100)}%`;
+  return { summary: [`话题 ${compactCount.format(total)} Token${partial ? '（部分）' : ''}`, estimate,
+    hit && `命中 ${hit}`, tools > 0 ? `工具 ${tools}次` : undefined].filter(Boolean).join(' · '),
+    breakdown: usage.summary, cacheDetails: usage.cacheDetails, context };
 }

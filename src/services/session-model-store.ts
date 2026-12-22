@@ -79,9 +79,24 @@ export interface SessionExecutorState {
   threadId: string;
   handoff?: string;
   hookTrust?: 'always' | 'review';
+  planThreads?: Array<{ threadId: string; executor: ModelExecutor }>;
 }
 export const readSessionExecutor = (dir: string, id: string) => read<SessionExecutorState>(dir, id, 'executor');
-export const writeSessionExecutor = (dir: string, value: SessionExecutorState) => write(dir, value.sessionId, 'executor', value);
+export function writeSessionExecutor(dir: string, value: SessionExecutorState): void {
+  if (!isAgentPlanExecutor(value.executor)) {
+    write(dir, value.sessionId, 'executor', value);
+    return;
+  }
+  const prior = readSessionExecutor(dir, value.sessionId);
+  const history = Array.isArray(prior?.planThreads) ? prior.planThreads : [];
+  const refs = new Map<string, { threadId: string; executor: ModelExecutor }>();
+  for (const ref of [...history, prior, value]) {
+    if (ref && isAgentPlanExecutor(ref.executor) && /^[a-f0-9-]{36}$/i.test(ref.threadId)) {
+      refs.set(ref.threadId, { threadId: ref.threadId, executor: ref.executor });
+    }
+  }
+  write(dir, value.sessionId, 'executor', { ...value, planThreads: [...refs.values()] });
+}
 
 interface SuccessfulRoute { sessionId: string; threadId: string; executor: NonNullable<ModelSelection['executor']>; model: string; effort: string; usedAt?: number }
 /** 绑定最后一次成功的路径和线程；运行器重载后仍可恢复原选择。 */

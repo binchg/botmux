@@ -5,6 +5,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { promisify } from 'node:util';
 import { agentPlanProbeEnv } from './agent-plan-env.js';
+import { formatStatisticsDuration } from './codex-session-statistics.js';
 
 const exec = promisify(execFile);
 const month = 'monthly';
@@ -146,9 +147,9 @@ export function byteCloudPlanLines(snapshot: ByteCloudPlan | undefined, now: num
       && (!quota || item.limit !== quota.limit || item.spent !== quota.spent || item.start !== quota.start || item.reset !== quota.reset));
     const labels: Record<string, string> = { weekly: '周余', daily: '日余', five_hour: '5 小时余', '5h': '5 小时余', subscribe_window: '订阅余' };
     const details = otherWindows.map(item => `${labels[item.label] ?? '额度'} ${dollar(Math.max(0, item.limit - item.spent))}/${dollar(item.limit)} · ${time(item.reset)} 重置`);
-    if (quota) details.push([`月已用 ${dollar(quota.spent)}`, estimate !== undefined
+    if (quota) details.unshift([`月已用 ${dollar(quota.spent)}`, estimate !== undefined
       ? `日均 ${dollar(estimate)} · 月末估 ${dollar(estimate * (quota.reset - quota.start) / dayMs)}` : undefined].filter(Boolean).join(' · '));
-    return { headline: quota ? `月余 ${dollar(Math.max(0, quota.limit - quota.spent))}/${dollar(quota.limit)} · ${time(quota.reset)} 重置${stale ? ' · 旧值' : ''}` : '月余待同步', details };
+    return { headline: quota ? `月余 ${dollar(Math.max(0, quota.limit - quota.spent))}/${dollar(quota.limit)} · ${formatStatisticsDuration(quota.reset - now)}刷新${stale ? ' · 旧值' : ''}` : '月余待同步', details };
   }
   const other = snapshot.windows.filter(item => item !== quota && item.reset > now).map(item =>
     `${item.label === 'subscribe_window' ? '订阅周期' : item.label} · 已用 ${dollar(item.spent)} · 剩余 ${dollar(Math.max(0, item.limit - item.spent))} / ${dollar(item.limit)} · ${time(item.reset)} 重置`);

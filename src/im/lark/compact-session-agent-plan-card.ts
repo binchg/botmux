@@ -1,5 +1,6 @@
 /** 方舟会话首屏保留当前模型、实测用量和月余，选模与低频数据归到一个折叠区。 */
 import { seatModelFor } from '../../services/bytecloud-agent-plan.js';
+import { formatStatisticsDuration } from '../../services/codex-session-statistics.js';
 import type { SessionAgentPlanView } from '../../services/session-agent-plan.js';
 import type { sessionModelStatus } from '../../services/session-model-store.js';
 
@@ -10,26 +11,32 @@ const text = (content: string) => ({ tag: 'div', text: plain(content) });
 const shortName = (model: string) => ({
   'deepseek-v4.1-flash-1214': 'Flash', 'gpt-6.2-sol': 'Sol', 'gpt-6.2-astra': 'Astra',
 } as Record<string, string>)[model] ?? model;
+const effortName = new Map([['low', 'L'], ['medium', 'M'], ['high', 'H'], ['xhigh', 'XH'], ['max', 'MAX']]);
 
 function runningTime(state: PlanCardHeader['state']): string | undefined {
   const runtime = state.runtime;
   const started = runtime ? Date.parse(runtime.updatedAt) : NaN;
-  if (runtime?.phase !== 'running' || !state.runnerAlive || !Number.isFinite(started)) return;
-  const seconds = Math.max(0, Math.floor((Date.now() - started) / 1000));
-  return `运行 ${seconds >= 60 ? Math.floor(seconds / 60) + '分' : seconds + '秒'}`;
+  const live = runtime?.phase === 'running' && state.runnerAlive && Number.isFinite(started);
+  const duration = live ? Date.now() - started : runtime?.metrics?.elapsedMs;
+  if (duration === undefined || duration < 0) return;
+  return `${live ? '运行' : '上轮'} ${duration >= 60_000 ? formatStatisticsDuration(duration) : Math.floor(duration / 1000) + '秒'}`;
 }
 
 export function buildCompactAgentPlanCard(id: string, view: SessionAgentPlanView, header: PlanCardHeader): any[] {
   const { state, workingDir } = header;
   const current = view.current && state.runtime?.selection;
   const desired = state.desired?.revision !== state.runtime?.revision ? state.desired : undefined;
-  const model = current ? `${shortName(current.model)} ${current.effort}` : '模型待回执';
+  const model = current ? [/^gpt-\d/.test(current.model) ? current.model.slice(4) : shortName(current.model),
+    effortName.get(current.effort) ?? current.effort, current.serviceTier === 'priority' ? 'F✓' : undefined].filter(Boolean).join(' ') : '模型待回执';
   const pending = desired ? `${shortName(desired.model)} ${desired.effort} 待生效` : undefined;
   const mode = view.adaptive ? '自动降级开' : undefined;
   const count = view.rows.reduce((sum, row) => sum + (row.botQueued ?? 0), 0);
-  const activity = [runningTime(state), view.tokens, count > 0 ? `本地排队 ${count}` : undefined].filter(Boolean).join(' · ');
+  const created = 'createdAt' in view && view.createdAt ? Date.parse(view.createdAt) : NaN;
   const first = [`📁 ${workingDir}`, model, pending, mode].filter(Boolean).join(' · ');
-  const summary = text([first, activity, view.quotaLine].filter(Boolean).join('\n'));
+  const time = [Number.isFinite(created) ? `创建 ${formatStatisticsDuration(Date.now() - created)}` : undefined,
+    runningTime(state), count > 0 ? `排队 ${count}` : undefined].filter(Boolean).join(' · ');
+  const usage = [view.tokens, 'context' in view ? view.context : undefined].filter(Boolean).join(' · ');
+  const summary = text([first, view.quotaLine, time, usage].filter(Boolean).join('\n'));
 
   const order = 'modelOrder' in view ? view.modelOrder : undefined;
   const rank = (name: string) => {
@@ -42,8 +49,10 @@ export function buildCompactAgentPlanCard(id: string, view: SessionAgentPlanView
     const factor = seatModelFor(view.factors, row.model.model)?.factor;
     return [name, factor, row.blocked ? '冷却' : undefined].filter(Boolean).join(' ');
   });
-  const details = [rates.join(' › '), 'tokenDetails' in view ? view.tokenDetails : undefined,
-    ...(view.companyLines ?? []), ...view.cost, view.speed].filter(Boolean);
+  const cache = 'cacheDetails' in view ? view.cacheDetails : undefined;
+  const breakdown = ['tokenBreakdown' in view ? view.tokenBreakdown : undefined, cache]
+    .filter(Boolean).join(' · ');
+  const details = [rates.join(' › '), breakdown, ...(view.companyLines ?? []), ...view.cost, view.speed].filter(Boolean);
   const elements: any[] = details.length ? [text(details.join('\n'))] : [];
   if (view.fresh && view.rootId && view.canSwitch !== false) {
     const choices = rows.filter(row => row.catalog?.quota.state !== 'exhausted' && !row.blocked);
@@ -59,6 +68,6 @@ export function buildCompactAgentPlanCard(id: string, view: SessionAgentPlanView
     }] }] });
   }
   return elements.length ? [summary, { tag: 'collapsible_panel', expanded: false,
-    header: { title: plain('模型设置 / 用量'), icon: { tag: 'standard_icon', token: 'down-small-ccm_outlined', size: '16px 16px' },
+    header: { title: plain('倍率 / 设置'), icon: { tag: 'standard_icon', token: 'down-small-ccm_outlined', size: '16px 16px' },
       icon_position: 'right', icon_expanded_angle: -180 }, elements }] : [summary];
 }

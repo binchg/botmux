@@ -1,13 +1,15 @@
 /** 机器人隔离的 Agent Plan 快照；目录后台读取，卡片同步复用，沿用原补刷队列。 */
 import { byteCloudPlanLines, byteCloudPriorityLines, readByteCloudPlan, seatModelFor } from './bytecloud-agent-plan.js';
 import { sessionPlanSpeed } from './session-plan-speed.js';
-import { agentPlanRoot } from './agent-plan-provider.js';
-import { arkPlanTokenLines, readArkPlanQuota } from './ark-plan-usage.js';
+import { agentPlanExecutors, agentPlanRoot, isAgentPlanExecutor } from './agent-plan-provider.js';
+import { arkPlanTokenLines, arkPlanTopicUsage, readArkPlanQuota } from './ark-plan-usage.js';
+import { planReturnThread } from './agent-plan-context.js';
+import type { ModelExecutor } from './model-executor.js';
 import { getBot } from '../bot-registry.js';
 import { config } from '../config.js';
 import { expandHomePath } from '../utils/working-dir.js';
 import { getSession, listSessions } from './session-store.js';
-import { sessionModelStatus } from './session-model-store.js';
+import { readSessionExecutor, sessionModelStatus } from './session-model-store.js';
 import { readMixedPolicy } from './mixed-model-policy.js';
 import { MixedModelRouter } from './mixed-model-router.js';
 import { readTraexAdaptivePolicy } from './traex-adaptive-model.js';
@@ -119,14 +121,29 @@ export function sessionAgentPlanView(dir: string, id: string, now = Date.now()) 
   const company = companyEnabled ? readByteCloudPlan(appId, scopedEnv, now) : undefined;
   const companyLines = companyEnabled ? byteCloudPlanLines(company, now, compact) : undefined;
   const priority = companyEnabled && !compact ? byteCloudPriorityLines(scopedEnv, company?.models) : undefined;
-  const speed = sessionPlanSpeed(state.runtime?.metrics, state.runtime?.selection?.executor);
+  const speed = sessionPlanSpeed(state.runtime?.metrics, state.runtime?.selection?.executor, compact);
   const health = policy && env.MIXED_MODEL_HEALTH_FILE
     ? new MixedModelRouter(policy, env.MIXED_MODEL_HEALTH_FILE).read() : {};
   if (root && policy) {
     const running = state.runtime?.selection;
     const current = running && policy.routes.some(route => agentPlanRouteKey(running) === `${route.executor}:${route.model}`) ? running : undefined;
     const choices = agentPlanModels([], policy, health, [], current, now);
-    const usage = arkPlanTokenLines(root, current?.executor, state.runtime?.threadId, compact);
+    const thread = state.runtime?.threadId;
+    const threads = new Map<string, ModelExecutor>();
+    if (compact) {
+      const binding = readSessionExecutor(dir, id);
+      if (Array.isArray(binding?.planThreads)) {
+        for (const ref of binding.planThreads) if (ref && isAgentPlanExecutor(ref.executor)) threads.set(ref.threadId, ref.executor);
+      }
+      if (binding && isAgentPlanExecutor(binding.executor)) threads.set(binding.threadId, binding.executor);
+      for (const executor of agentPlanExecutors) {
+        const prior = planReturnThread(root, id, executor, expandHomePath(session.workingDir ?? cwd));
+        if (prior) threads.set(prior, executor);
+      }
+      if (thread && current && isAgentPlanExecutor(current.executor)) threads.set(thread, current.executor);
+    }
+    const usage = compact ? arkPlanTopicUsage(root, threads, thread, pricesFor(`${dir}:${appId}`, scopedEnv, now))
+      : arkPlanTokenLines(root, current?.executor, thread);
     const currentId = current ? agentPlanRouteKey(current) : '';
     const quota = readArkPlanQuota(root, scopedEnv, now);
     const queues = botQueueCounts(dir, appId);
@@ -136,7 +153,8 @@ export function sessionAgentPlanView(dir: string, id: string, now = Date.now()) 
       quotaLine: companyLines?.headline ?? quota[0] ?? '方舟套餐 AFP · 暂无有效授权快照',
       billing: policy.explicitFallbackOnly ? [] : ['方舟 Agent Plan · 两个驱动共用套餐额度'],
       cost: companyLines ? [] : quota.slice(1), companyLines: companyLines?.details, priority, speed,
-      factors: company?.models, canSwitch: true, tokens: usage.summary, tokenDetails: usage.details,
+      factors: company?.models, canSwitch: true, tokens: usage.summary, tokenBreakdown: usage.breakdown,
+      cacheDetails: usage.cacheDetails, context: usage.context, createdAt: session.createdAt,
       modelOrder: policy.modelOrder ?? policy.routes.map(route => route.model),
       currentId, current: choices.rows.find(row => row.id === currentId),
       adaptive: policy.explicitFallbackOnly ? state.desired?.explicitAutoFallback === true && state.desired.routingMode === 'adaptive'

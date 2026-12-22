@@ -38,6 +38,23 @@ describe('shared model reply budget', () => {
     expect(isTraexModelReply(formatSessionModelReply(dir, 's', stamped('second')))).toBe(true);
   });
 
+  it.each([
+    ['agent-plan-codex', 'gpt-6.2-sol', 'xhigh', 'ArkSol-xhigh'],
+    ['agent-plan-codex', 'gpt-6.2-astra', 'high', 'ArkAstra-high'],
+    ['deepseek-harness', 'deepseek-v4.1-flash-1214', 'max', 'DSFlash-max'],
+  ] as const)('方舟 %s %s 的模型短码只显示一次，在最终正文之后', (executor, model, effort, tag) => {
+    const dir = temp();
+    const plan = sessionModelDisplay({ sessionId: 'test', pid: process.pid, protocol: 4, phase: 'running', mixed: {},
+      updatedAt: new Date().toISOString(), selection: { executor, model, effort } });
+    const progress = withSessionModelDisplay('已确认分支。', plan);
+    expect(isTraexModelReply(progress)).toBe(true);
+    expect(formatSessionModelReply(dir, 's', progress)).toBe('已确认分支。');
+    expect(formatSessionModelReply(dir, 's', '继续核对。', false, plan)).toBe('继续核对。');
+    const final = formatSessionModelReply(dir, 's', withSessionModelDisplay('验证完成。', plan), true);
+    expect(final).toBe(`验证完成。\n\n> **${tag}**`);
+    expect(formatSessionModelReply(dir, 's', final, true, plan)).toBe(final);
+  });
+
   it('serializes reservations across processes and stores no message body', async () => {
     const dir = temp(); beginSessionModelReplyEpoch(dir, 's');
     const modulePath = resolve('src/services/session-model-reply-budget.ts');

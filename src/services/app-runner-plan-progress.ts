@@ -8,18 +8,16 @@ type Emit = (kind: string, payload: unknown) => void;
 type ToolSummary = { description: string; failed: boolean };
 
 class PlanProgress {
-  private acceptedTimer?: ReturnType<typeof setTimeout>;
   private receiptTimer?: ReturnType<typeof setTimeout>;
   private readonly completed = new Set<string>();
   private readonly published = new Set<string>();
   private readonly summaries = new Map<string, ToolSummary>();
   private reported = 0;
-  private failures = 0;
   private visibleReply = false;
   private lastNotice = 0;
   private epoch: number;
 
-  constructor(private readonly turn: ActiveTurn, private readonly emit: Emit, private readonly semantic: boolean) {
+  constructor(private readonly turn: ActiveTurn, private readonly emit: Emit) {
     this.epoch = turn.guidanceEpoch;
   }
 
@@ -36,15 +34,7 @@ class PlanProgress {
   }
 
   accepted(): void {
-    if (!this.live() || !this.turn.turnId) return;
-    if (this.completed.size) this.maybeReportTools();
-    if (this.semantic) return;
-    this.acceptedTimer = setTimeout(() => {
-      if (this.live() && !this.visibleReply && !this.completed.size && !this.turn.finalText.trim()) {
-        this.notify('本轮已提交，等待模型回复。');
-      }
-    }, initialGraceMs);
-    this.acceptedTimer.unref();
+    if (this.live()) this.maybeReportTools();
   }
 
   observe(msg: JsonObject): void {
@@ -67,8 +57,7 @@ class PlanProgress {
     if (!toolType.test(item?.type ?? '') || !item.id || this.completed.has(String(item.id))) return;
     this.completed.add(String(item.id));
     const failed = item.status === 'failed' || item.success === false || (typeof item.exitCode === 'number' && item.exitCode !== 0);
-    if (failed) this.failures++;
-    if (this.semantic && typeof item.botmuxToolSummary === 'string' && item.botmuxToolSummary.trim()) {
+    if (typeof item.botmuxToolSummary === 'string' && item.botmuxToolSummary.trim()) {
       const description = item.botmuxToolSummary;
       const key = `${failed}:${description}`;
       if (!this.published.has(key)) this.summaries.set(key, { description, failed });
@@ -78,22 +67,18 @@ class PlanProgress {
 
   private maybeReportTools(): void {
     const due = this.visibleReply || this.reported ? this.completed.size - this.reported >= 8 : this.completed.size > 0;
-    if (!this.turn.turnId || !due || this.receiptTimer || (this.semantic && !this.summaries.size)) return;
+    if (!this.turn.turnId || !due || this.receiptTimer || !this.summaries.size) return;
     const publish = () => {
       this.receiptTimer = undefined;
       if (!this.live() || this.reported >= this.completed.size) return;
       this.reported = this.completed.size;
-      if (this.semantic) {
-        const newest = [...this.summaries].reverse();
-        const failure = newest.find(([, summary]) => summary.failed);
-        const selected = failure ? [failure, ...newest.filter(([, summary]) => !summary.failed)].slice(0, 2) : newest.slice(0, 2);
-        for (const [key] of selected) this.published.add(key);
-        this.summaries.clear();
-        if (selected.length) this.notify(selected.map(([, { description, failed }]) =>
-          `${failed ? '工具失败' : '已执行'} · ${description}`).join('\n'));
-        return;
-      }
-      this.notify(`工具回执 ${this.reported} 项${this.failures ? `，其中失败 ${this.failures} 项` : ''}。任务仍在执行。`);
+      const newest = [...this.summaries].reverse();
+      const failure = newest.find(([, summary]) => summary.failed);
+      const selected = failure ? [failure, ...newest.filter(([, summary]) => !summary.failed)].slice(0, 2) : newest.slice(0, 2);
+      for (const [key] of selected) this.published.add(key);
+      this.summaries.clear();
+      if (selected.length) this.notify(selected.map(([, { description, failed }]) =>
+        `${failed ? '工具失败' : '已执行'} · ${description}`).join('\n'));
     };
     const delay = Math.max(this.turn.startedAtMs + initialGraceMs, this.lastNotice + 8_000) - Date.now();
     if (delay <= 0) publish();
@@ -104,14 +89,13 @@ class PlanProgress {
   }
 
   close(): void {
-    if (this.acceptedTimer) clearTimeout(this.acceptedTimer);
     if (this.receiptTimer) clearTimeout(this.receiptTimer);
-    this.acceptedTimer = this.receiptTimer = undefined;
+    this.receiptTimer = undefined;
   }
 }
 
-export function createPlanProgress(turn: ActiveTurn, emit: Emit, semantic = false): PlanProgress {
-  const progress = new PlanProgress(turn, emit, semantic);
+export function createPlanProgress(turn: ActiveTurn, emit: Emit): PlanProgress {
+  const progress = new PlanProgress(turn, emit);
   states.set(turn, progress);
   return progress;
 }

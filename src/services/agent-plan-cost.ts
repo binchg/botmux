@@ -8,7 +8,7 @@ interface CostCursor {
   model: string; last?: PricedTokens; buckets: Map<string, PricedTokens>;
   incomplete: boolean;
 }
-export interface ThreadCost { totalUsd: number; monthUsd: number; tokens: number; pricedTokens: number; approximate: string[]; incomplete: boolean }
+export interface ThreadCost { totalUsd: number; monthUsd: number; tokens: number; usage: PricedTokens; pricedTokens: number; approximate: string[]; incomplete: boolean }
 const files = new Map<string, CostCursor>();
 const keys = ['input', 'output', 'cached', 'created'] as const;
 const zero = (): PricedTokens => ({ input: 0, output: 0, cached: 0, created: 0 });
@@ -42,7 +42,7 @@ function fold(cursor: CostCursor, row: any): void {
 }
 
 /** 首次有界内存扫描，之后仅解析追加完整行；截断或原地改写重建本线程快照。 */
-export function readThreadReferenceCost(path: string, snapshot: PriceSnapshot, now = Date.now()): ThreadCost | undefined {
+export function readThreadReferenceCost(path: string, snapshot?: PriceSnapshot, now = Date.now()): ThreadCost | undefined {
   try {
     const stat = statSync(path);
     let cursor = files.get(path);
@@ -63,11 +63,12 @@ export function readThreadReferenceCost(path: string, snapshot: PriceSnapshot, n
       cursor.anchor = jsonlFrontierAnchor(path, cursor.offset);
     }
     const month = new Date(now + 8 * 3600000).toISOString().slice(0, 7);
-    const total: ThreadCost = { totalUsd: 0, monthUsd: 0, tokens: 0, pricedTokens: 0, approximate: [], incomplete: cursor.incomplete };
+    const total: ThreadCost = { totalUsd: 0, monthUsd: 0, tokens: 0, usage: zero(), pricedTokens: 0, approximate: [], incomplete: cursor.incomplete };
     for (const [key, usage] of cursor.buckets) {
       const [period, model] = JSON.parse(key);
       total.tokens += usage.input + usage.output;
-      const match = matchReferencePrice(model, snapshot.prices);
+      for (const name of keys) total.usage[name] += usage[name];
+      const match = snapshot && matchReferencePrice(model, snapshot.prices);
       if (!match) continue;
       total.pricedTokens += usage.input + usage.output;
       const dollars = referenceCost(usage, match.price);
