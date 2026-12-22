@@ -130,7 +130,8 @@ export function sessionAgentPlanView(dir: string, id: string, now = Date.now()) 
     for (const row of choices.rows) row.botQueued = queues.get(row.id) ?? 0;
     const active = listSessions().filter(row => row.larkAppId === appId && row.status === 'active' && !row.adoptedFrom).length;
     return { appId, rootId: session.rootMessageId, settings, ...choices, fresh: true, planSource: '方舟套餐', traexRows: [],
-      quotaLine: companyLines?.headline ?? quota[0] ?? '方舟套餐 AFP · 暂无有效授权快照', billing: ['方舟 Agent Plan · 两个驱动共用套餐额度'],
+      quotaLine: companyLines?.headline ?? quota[0] ?? '方舟套餐 AFP · 暂无有效授权快照',
+      billing: policy.explicitFallbackOnly ? [] : ['方舟 Agent Plan · 两个驱动共用套餐额度'],
       cost: companyLines ? [] : quota.slice(1), companyLines: companyLines?.details, priority, speed,
       factors: company?.models, canSwitch: true, tokens: arkPlanTokenLine(root, current?.executor, state.runtime?.threadId),
       currentId, current: choices.rows.find(row => row.id === currentId),

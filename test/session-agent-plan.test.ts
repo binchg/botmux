@@ -55,6 +55,21 @@ it('只给显式启用的机器人展示，目录请求不阻塞首张卡', asyn
   expect(f.fetch).toHaveBeenCalledTimes(1);
 });
 
+it('专属套餐省略固定说明，同时保留额度和当前模型', () => {
+  f.sessions.one.larkAppId = 'cli_target';
+  writeFileSync(join(dir, 'session-card-customization.json'), JSON.stringify({ bots: { cli_target: { agentPlan: { monthlyUsd: 1500 } } } }));
+  const routes = join(dir, 'routes.json');
+  writeFileSync(routes, JSON.stringify({ version: 1, routes: [{ executor: 'deepseek-harness', model: 'flash', policyModel: 'flash', effort: 'max' }] }));
+  vi.stubEnv('ARK_AGENT_PLAN_ROOT', dir);
+  vi.stubEnv('ARK_AGENT_PLAN_APP_ID', 'cli_target');
+  vi.stubEnv('ARK_AGENT_PLAN_STICK_TO_MODEL', '1');
+  vi.stubEnv('MIXED_MODEL_ROUTES_FILE', routes);
+  writeSessionModelRuntime(dir, { sessionId: 'one', pid: process.pid, phase: 'running',
+    selection: { executor: 'deepseek-harness', model: 'flash', effort: 'max', routingMode: 'fixed' }, threadId: 'plan-thread' });
+  expect(sessionAgentPlanView(dir, 'one')).toMatchObject({ billing: [], quotaLine: '方舟套餐 AFP · 暂无有效授权快照',
+    current: { id: 'deepseek-harness:flash' }, queue: '上游排队人数未提供' });
+});
+
 it('只有真实可见内容变化才刷新，失败保留旧数据且禁止切换', async () => {
   rememberAgentPlanCard(dir, 'one', 'card', sessionAgentPlanView(dir, 'one'));
   await settled();
