@@ -12,7 +12,7 @@ const acp = new AppServerClient(process.execPath, cwd, process.env,
 const write = (message: JsonObject) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
 const notify = (method: string, params: JsonObject) => write({ method, params });
 const sessions = new Map<string, { model: string; effort?: string; instructions?: string }>();
-let active: { threadId: string; id: string; text: string; itemId: string } | undefined;
+let active: { threadId: string; id: string; text: string; itemId: string; messageId?: string } | undefined;
 
 function completeMessage(turn: NonNullable<typeof active>, phase: string): void {
   if (!turn.text) return;
@@ -28,6 +28,8 @@ acp.onNotification(({ method, params }) => {
   const update = params.update;
   const ids = { threadId: turn.threadId, turnId: turn.id };
   if (update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text') {
+    if (turn.messageId && update.messageId && turn.messageId !== update.messageId) completeMessage(turn, 'commentary');
+    if (typeof update.messageId === 'string') turn.messageId = update.messageId;
     if (!turn.text) notify('item/started', { ...ids, item: { type: 'agentMessage', id: turn.itemId } });
     turn.text += update.content.text;
     notify('item/agentMessage/delta', { ...ids, itemId: turn.itemId, delta: update.content.text });
@@ -37,7 +39,7 @@ acp.onNotification(({ method, params }) => {
     notify('item/started', { ...ids, item: { type: 'mcpToolCall', id: update.toolCallId } });
   }
   if (update?.sessionUpdate === 'tool_call_update' && ['completed', 'failed'].includes(update.status)) {
-    notify('item/completed', { ...ids, item: { type: 'mcpToolCall', id: update.toolCallId } });
+    notify('item/completed', { ...ids, item: { type: 'mcpToolCall', id: update.toolCallId, status: update.status } });
   }
 });
 // 审批型工具保留 ACP 审批边界，客户端没有用户同意时返回取消。

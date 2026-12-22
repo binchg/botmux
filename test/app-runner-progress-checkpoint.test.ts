@@ -3,6 +3,7 @@ import { makeTurn } from '../src/services/app-runner-protocol.js';
 import { handleAppNotification, type NotificationContext } from '../src/services/app-runner-events.js';
 import { normalizeAppReplyReminder } from '../src/services/app-runner-progress-checkpoint.js';
 import { AppRunnerInput } from '../src/services/app-runner-input.js';
+import { createPlanProgress } from '../src/services/app-runner-plan-progress.js';
 
 /** 用真实事件入口验证工具计数、阶段消息和同轮追问之间的边界。 */
 function fixture() {
@@ -120,5 +121,58 @@ describe('App 输入信封', () => {
     expect(handle.mock.calls[0][0]).toContain(body);
     expect(handle.mock.calls[0][0]).not.toContain('回复必须 botmux send');
     expect(normalizeAppReplyReminder('普通输入')).toBe('普通输入');
+  });
+});
+
+describe('方舟套餐运行回执', () => {
+  it.each(['deepseek-harness', 'agent-plan-codex'] as const)('%s 静默时按实际工具结果转发简短回执', async executor => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.context.activeExecutor = executor;
+    const progress = createPlanProgress(f.turn, f.context.emitMarker);
+    try {
+      progress.accepted();
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(f.context.emitMarker).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(f.context.emitMarker).toHaveBeenCalledWith('progress', expect.objectContaining({ content: '本轮已提交，等待模型回复。', complete: true }));
+      f.item('tool-0', 'mcpToolCall', { status: 'failed', output: 'private tool output' });
+      f.batch('tool', 8);
+      f.item('old', 'commandExecution', {}, { turnId: 'old' });
+      f.item('thought', 'reasoning', { text: 'private reasoning' });
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect(f.context.emitMarker).toHaveBeenLastCalledWith('progress', expect.objectContaining({ content: '工具回执 8 项，其中失败 1 项。任务仍在执行。' }));
+      expect(JSON.stringify(vi.mocked(f.context.emitMarker).mock.calls)).not.toContain('private');
+      f.batch('next-tools', 8);
+      f.item('public', 'agentMessage', { text: '已解决冲突。', phase: 'commentary' });
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect(f.context.emitMarker).toHaveBeenCalledTimes(2);
+      expect(f.context.emitCompletedAssistantMessage).toHaveBeenCalledWith(f.turn, 'public', '已解决冲突。');
+      expect(f.request).not.toHaveBeenCalled();
+    } finally { progress.close(); vi.useRealTimers(); }
+  });
+
+  it('已完成与结构化回合不推送等待，工具先于准入回执到达时仍会保留', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.context.activeExecutor = 'deepseek-harness';
+    const progress = createPlanProgress(f.turn, f.context.emitMarker);
+    try {
+      f.turn.structuredOutput = true;
+      progress.accepted();
+      f.batch();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(f.context.emitMarker).not.toHaveBeenCalled();
+      f.turn.structuredOutput = false;
+      f.turn.turnId = undefined;
+      f.item('early-tool');
+      f.turn.turnId = 'turn';
+      progress.accepted();
+      expect(f.context.emitMarker).toHaveBeenCalledWith('progress', expect.objectContaining({ content: '工具回执 1 项。任务仍在执行。' }));
+      f.batch('after', 8);
+      f.turn.finished = true;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(f.context.emitMarker).toHaveBeenCalledTimes(1);
+    } finally { progress.close(); vi.useRealTimers(); }
   });
 });

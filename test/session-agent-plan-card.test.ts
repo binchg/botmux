@@ -51,6 +51,21 @@ it('上下箭头展开候选和模型下拉，精简卡定制保留内部控件'
   expect(JSON.stringify(retained)).toContain('traex:deepseek');
 });
 
+it('方舟套餐摘要合并段落，保留额度数字、当前模型和原选项', () => {
+  const view = { ...f.view, explicitFallbackOnly: true, planSource: '方舟套餐', adaptive: false,
+    billing: ['方舟 Agent Plan · 两个驱动共用套餐额度'], cost: ['本线程参考 $1.50'],
+    quotaLine: '已用 $2.07 · 剩余 $481.81 / $483.87 · 01/01 00:00 重置',
+    queue: '上游排队人数未提供' };
+  const elements = buildAgentPlanElements('one', view);
+  expect(elements).toHaveLength(2);
+  expect(elements[0].text.content.split('\n')).toEqual([
+    view.billing[0], view.cost[0], view.quotaLine, `当前模型 · ${view.current.label} · ${view.queue}`,
+    '固定当前模型 · 可手动切换或开启自动降级',
+  ]);
+  expect(elements[1].tag).toBe('collapsible_panel');
+  expect(JSON.stringify(elements[1])).toContain('session_agent_model_set');
+});
+
 it('旧目录保留可见状态但不提供模型切换控件', () => {
   f.view.fresh = false;
   expect(JSON.stringify(buildAgentPlanElements('one', f.view))).not.toContain('select_static');

@@ -8,6 +8,8 @@ import { sessionCardStatistics } from '../../services/session-card-statistics.js
 import { sessionCardTaskLocation } from '../../services/session-card-task-context.js';
 import { sessionCardCodexQuota } from '../../services/session-card-codex-quota.js';
 import { sessionAgentPlanCardElements } from './session-agent-plan-card.js';
+import { getBot } from '../../bot-registry.js';
+import { stableAgentPlanRoot } from '../../services/agent-plan-provider.js';
 
 const text = (content: string) => ({ tag: 'div', text: { tag: 'lark_md', content } });
 const safe = (value?: string) => value?.replace(/[^\w.:-]/g, '') || '未知';
@@ -22,12 +24,20 @@ export function compactCodexModel(value: { model?: string; effort?: string; serv
 }
 
 /** 按目录、额度、时长和统计排布摘要，窄屏保留完整文字。 */
-export function codexSessionCardRows(workingDir: string, model: string, statistics: string[], quota?: string, locale?: Locale) {
+export function codexSessionCardRows(workingDir: string, model: string, statistics: string[], quota?: string, locale?: Locale, compact = false) {
   const rows = [`📁 ${workingDir} · ${model}`, ...(quota ? [quota] : []), ...statistics];
+  if (compact) return [{ tag: 'div', text: { tag: 'plain_text', content: rows.map(line => line === '— — — —'
+    ? '上下文 — · 用量 — · 缓存 — · 工具 —' : line).join('\n') } }];
   return rows.map((content, index) => ({ tag: 'div', text: {
     tag: 'plain_text', content,
     ...(locale !== 'en' && statistics.length && index === rows.length - 1 ? { text_size: 'notation' } : {}),
   } }));
+}
+
+function compactPlanCard(appId?: string): boolean {
+  if (!appId) return false;
+  try { return !!stableAgentPlanRoot({ ...getBot(appId).config.env, BOTMUX_LARK_APP_ID: appId }); }
+  catch { return false; }
 }
 
 /** 实际回执与待生效配置分别展示；即时卡中的模型信息按窗口限频。 */
@@ -47,7 +57,7 @@ export function sessionModelCardElements(sessionId: string, cliId?: string, loca
       ? ` → ${compactCodexModel(state.desired)}${en ? ' next' : ' 待生效'}` : '';
     const quota = snapshotKey ? sessionCardCodexQuota(config.session.dataDir, sessionId, locale ?? 'zh', snapshotKey) : undefined;
     const lines = sessionCardStatistics(config.session.dataDir, sessionId, state, locale, snapshotKey);
-    return [...codexSessionCardRows(workingDir, status + pending, lines, quota, locale),
+    return [...codexSessionCardRows(workingDir, status + pending, lines, quota, locale, compactPlanCard(session?.larkAppId)),
       ...sessionAgentPlanCardElements(config.session.dataDir, sessionId, snapshotKey)];
   } catch { return [text(en ? 'Model status unavailable' : '模型状态暂不可用')]; }
 }

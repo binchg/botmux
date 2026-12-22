@@ -13,6 +13,7 @@ import { MixedProviderUnavailable } from './mixed-model-router.js';
 import { waitForMixedTurn } from './mixed-model-admission.js';
 import { preparePlanTurnContext } from './agent-plan-context.js';
 import { isAgentPlanExecutor, stableAgentPlanRoot } from './agent-plan-provider.js';
+import { createPlanProgress } from './app-runner-plan-progress.js';
 
 function isModelNotFound(message?: string): boolean {
   if (!message) return false;
@@ -111,6 +112,7 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
   };
   const outputSchema = agentTeamOutputSchema(content);
   const turn = makeTurn(!!outputSchema);
+  const progress = stablePlan && !outputSchema ? createPlanProgress(turn, emitMarker) : undefined;
   turn.modelRuntime = selectedRuntime;
   context.activeTurn = turn;
   let queueReader: TraexQueueReader | undefined;
@@ -203,6 +205,7 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
       ...(outputSchema ? { outputSchema } : {}),
     });
     turn.turnId = result.turn?.id ?? turn.turnId;
+    progress?.accepted();
     turn.modelSwitchCheck?.();
     context.pendingHandoff = ''; persistExecutor();
     modelReceipt('running', turn.turnId, turn.adaptiveActivityAt ? undefined : 'requested');
@@ -283,6 +286,7 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
     modelReceipt('failed', turn.turnId);
     throw error;
   } finally {
+    progress?.close();
     turn.adaptiveCheck = undefined;
     if (queueTimer) clearInterval(queueTimer);
     queueReader?.close();

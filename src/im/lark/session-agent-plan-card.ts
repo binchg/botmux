@@ -41,10 +41,11 @@ export function buildAgentPlanElements(id: string, view: SessionAgentPlanView): 
     }
   }
   if (view.canSwitch !== false) details.push(text('模型设置在本会话下一轮生效。'));
-  return [...view.billing.map(text), ...view.cost.map(text), text(view.quotaLine),
-    text(`当前模型 · ${view.planSource ? view.current?.label ?? '等待首轮回执' : agentPlanModelStatus(view.current)} · ${view.queue}`),
-    text(stable && !view.adaptive ? '本会话保持当前模型。需要时可手动切换或开启自动降级。'
-      : view.next ? `下一降级参考：${view.next.label}\n${agentPlanModelStatus(view.next)}${view.adaptive ? '' : ' · 固定模式暂不自动降级'}` : '下一降级参考：暂无可用候选'),
+  const summary = [...view.billing, ...view.cost, view.quotaLine,
+    `当前模型 · ${view.planSource ? view.current?.label ?? '等待首轮回执' : agentPlanModelStatus(view.current)} · ${view.queue}`,
+    stable && !view.adaptive ? '固定当前模型 · 可手动切换或开启自动降级'
+      : view.next ? `下一降级参考：${view.next.label}\n${agentPlanModelStatus(view.next)}${view.adaptive ? '' : ' · 固定模式暂不自动降级'}` : '下一降级参考：暂无可用候选'];
+  return [...(stable && view.planSource ? [text(summary.join('\n'))] : summary.map(text)),
     { tag: 'collapsible_panel', expanded: false,
       header: { title: { tag: 'plain_text', content: `模型与额度 · 全部 ${view.planSource ? view.rows.length : view.traexRows.length} 个 ${view.planSource ?? 'TraeX'} / 切换模型` },
         icon: { tag: 'standard_icon', token: 'down-small-ccm_outlined', size: '16px 16px' }, icon_position: 'right', icon_expanded_angle: -180 },
