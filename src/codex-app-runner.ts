@@ -19,7 +19,7 @@ import { TraexAdmission } from './services/traex-admission.js';
 import { runWithTraexFallback } from './services/traex-executor-fallback.js';
 import { createModelAppClient, executorModels, modelExecutorEnv, type ModelExecutor } from './services/model-executor.js';
 import { agentPlanRoot, agentPlanShell, isAgentPlanExecutor } from './services/agent-plan-provider.js';
-import { readMixedPolicy, mixedModels } from './services/mixed-model-policy.js';
+import { readMixedPolicy, mixedModels, retainedPlanRoute } from './services/mixed-model-policy.js';
 import { MixedModelRouter } from './services/mixed-model-router.js';
 import { fetchTraexCatalog } from './services/traex-model-catalog.js';
 import { readSessionModelDisplay, sessionModelDisplay, withSessionModelDisplay } from './services/session-model-display.js';
@@ -79,7 +79,9 @@ const priorExecutor = readSessionExecutor(config.session.dataDir, args.sessionId
 const blockPersonal = process.env.ARK_AGENT_PLAN_DENY_PERSONAL_CODEX === '1';
 const acceptedExecutor = !planRoot && !(blockPersonal && priorExecutor?.executor === 'codex-app') || isAgentPlanExecutor(priorExecutor?.executor);
 const savedExecutor = acceptedExecutor ? priorExecutor : undefined;
-const planDefault = planRoot ? mixedPolicy!.routes.find(route => route.automatic !== false)! : undefined;
+const planSelection = mixedPolicy?.explicitFallbackOnly
+  ? retainedPlanRoute(mixedPolicy, readSessionModel(config.session.dataDir, args.sessionId)) : undefined;
+const planDefault = planSelection ?? (planRoot ? mixedPolicy!.routes.find(route => route.automatic !== false)! : undefined);
 let activeExecutor: ModelExecutor = savedExecutor?.executor ?? planDefault?.executor
   ?? (blockPersonal || process.env.TRAEX_APP_SERVER_DEFAULT === '1' || !mixedPolicy && process.env.TRAEX_ADAPTIVE_MODELS ? 'traex' : 'codex-app');
 let activeHookTrust = readGlobalConfig().hookTrust ?? savedExecutor?.hookTrust ?? readSessionModel(config.session.dataDir, args.sessionId)?.hookTrust ?? 'review';
@@ -446,7 +448,8 @@ async function main(): Promise<void> {
   let startupError: unknown;
   try {
     const previous = readSessionModelRuntime(config.session.dataDir, args.sessionId)?.selection;
-    const model = planRoot ? mixedPolicy?.routes.find(route => route.executor === activeExecutor && route.model === previous?.model)?.model
+    const model = planSelection?.executor === activeExecutor ? planSelection.model
+      : planRoot ? mixedPolicy?.routes.find(route => route.executor === activeExecutor && route.model === previous?.model)?.model
       ?? mixedPolicy?.routes.find(route => route.executor === activeExecutor)?.model : previous?.model;
     await ensureThread(model ?? defaultThreadModel);
     persistExecutor();
@@ -456,9 +459,10 @@ async function main(): Promise<void> {
     startupError = error;
     writeLine(`[codex-app] ${asError(error).message}`);
   }
+  const readySelection = planSelection?.executor === activeExecutor ? { executor: activeExecutor, model: planSelection.model, effort: planSelection.effort, serviceTier: 'default' } : undefined;
   writeSessionModelRuntime(config.session.dataDir, { sessionId: args.sessionId, pid: process.pid, threadId, phase: startupError ? 'failed' : 'ready',
-    selection: defaultThreadModel && defaultThreadEffort ? { executor: activeExecutor, hookTrust: activeHookTrust, model: defaultThreadModel,
-      effort: defaultThreadEffort, serviceTier: defaultServiceTier } : undefined });
+    selection: readySelection ?? (defaultThreadModel && defaultThreadEffort ? { executor: activeExecutor, hookTrust: activeHookTrust, model: defaultThreadModel,
+      effort: defaultThreadEffort, serviceTier: defaultServiceTier } : undefined) });
   if (startupError) {
     writeLine(args.locale === 'zh'
       ? '原会话暂时无法恢复，已保留原绑定；修复后可重试，未创建替代会话。'

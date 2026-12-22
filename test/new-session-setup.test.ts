@@ -1,23 +1,33 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { config } from '../src/config.js';
 import { buildNewSessionSetupCard, pendingNewSessionModelSetup } from '../src/im/lark/new-session-setup.js';
 import { handleNewSessionSetupAction } from '../src/im/lark/new-session-setup-action.js';
-import { readSessionModel } from '../src/services/session-model-store.js';
+import { readSessionModel, rememberSuccessfulRoute, writeSessionModel, writeSessionModelRuntime } from '../src/services/session-model-store.js';
 import { readCodexAppModelSetup } from '../src/services/codex-app-threads.js';
 import { announcePendingRepoSession } from '../src/core/session-activity.js';
 import { commitRepoSelection } from '../src/im/lark/card-action-repo-selection.js';
 import { rememberSessionStartPreferences, readSessionStartPreferences } from '../src/services/session-start-preferences.js';
 import { getBot } from '../src/bot-registry.js';
+import { listSessions } from '../src/services/session-store.js';
+import { getActiveSessionsRegistry } from '../src/core/worker-pool.js';
+import { updateMessage } from '../src/im/lark/client.js';
+import type { Session } from '../src/types.js';
 vi.mock('../src/services/codex-app-threads.js', () => ({ readCodexAppModelSetup: vi.fn() }));
-vi.mock('../src/bot-registry.js', () => ({ getBot: vi.fn(() => ({ config: { cliId: 'codex-app', requireWorkingDirSelection: true, workingDirPresets: [tmpdir()] } })) }));
-vi.mock('../src/services/session-store.js', () => ({ listSessions: () => [] }));
-vi.mock('../src/core/session-activity.js', () => ({ announcePendingRepoSession: vi.fn() }));
+vi.mock('../src/bot-registry.js', () => ({ getBot: vi.fn(() => ({ config: { cliId: 'codex-app', requireWorkingDirSelection: true, workingDirPresets: [tmpdir()] } })),
+  findOncallChat: vi.fn(), effectiveDefaultWorkingDir: (cfg: { defaultWorkingDir?: string }) => cfg.defaultWorkingDir }));
+vi.mock('../src/services/session-store.js', () => ({ listSessions: vi.fn(() => []), updateSession: vi.fn() }));
+vi.mock('../src/core/dashboard-rows.js', () => ({ composeRowFromActive: vi.fn(() => ({})) }));
+vi.mock('../src/core/worker-pool.js', () => ({ getActiveSessionsRegistry: vi.fn() }));
+vi.mock('../src/core/session-activity.js', async original => {
+  const actual = await original<typeof import('../src/core/session-activity.js')>();
+  return { ...actual, announcePendingRepoSession: vi.fn(actual.announcePendingRepoSession) };
+});
 vi.mock('../src/core/session-manager.js', () => ({ getSessionWorkingDir: () => tmpdir() }));
 vi.mock('../src/im/lark/card-action-repo-selection.js', () => ({ commitRepoSelection: vi.fn(async ({ ds }, path) => { ds.pendingRepo = false; ds.session.workingDir = path; }) }));
-vi.mock('../src/im/lark/client.js', () => ({ deleteMessage: vi.fn(async () => {}) }));
+vi.mock('../src/im/lark/client.js', () => ({ deleteMessage: vi.fn(async () => {}), updateMessage: vi.fn(async () => {}) }));
 vi.mock('../src/i18n/index.js', () => ({ localeForBot: () => 'zh', t: (key: string) => key }));
 const models = [
   { model: 'model-a', defaultReasoningEffort: 'medium', supportedReasoningEfforts: [{ reasoningEffort: 'medium' }, { reasoningEffort: 'high' }], serviceTiers: [{ id: 'priority' }] },
@@ -29,7 +39,7 @@ const context = (d: any, actionType: string, extra: any = {}): any => ({ ds: d, 
 beforeEach(() => { vi.clearAllMocks(); dir = mkdtempSync(join(tmpdir(), 'new-session-setup-')); config.session.dataDir = dir;
   vi.mocked(readCodexAppModelSetup).mockResolvedValue({ models, defaults: { model: 'model-a', model_reasoning_effort: 'medium', service_tier: 'default' } });
 });
-afterEach(() => { config.session.dataDir = originalDir; rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.useRealTimers(); config.session.dataDir = originalDir; rmSync(dir, { recursive: true, force: true }); });
 describe('model before working-directory session setup', () => {
   it('starts with model/effort/Fast, keeps current defaults, buffers prompt and never starts CLI', async () => {
     const d = ds(); const card = await buildNewSessionSetupCard(d, [], 'root', tmpdir());
@@ -113,5 +123,100 @@ describe('model before working-directory session setup', () => {
   it('does not gate another bot that has not enabled explicit new-session choices', async () => {
     vi.mocked(getBot).mockReturnValueOnce({ config: { cliId: 'codex-app' } } as any);
     const d = ds(); expect(pendingNewSessionModelSetup(d)).toBe(false);
+  });
+});
+
+describe('套餐新话题的模型按钮和一分钟时限', () => {
+  function plan() {
+    const appId = 'cli_plan';
+    const file = join(dir, 'routes.json');
+    const routes = [{ executor: 'deepseek-harness', model: 'flash', policyModel: 'flash', effort: 'none' },
+      { executor: 'agent-plan-codex', model: 'sol', policyModel: 'sol', effort: 'xhigh' },
+      { executor: 'agent-plan-codex', model: 'astra', policyModel: 'astra', effort: 'xhigh' }];
+    writeFileSync(file, JSON.stringify({ version: 1, modelOrder: ['flash', 'sol', 'astra'], strictModelOrder: true, routes }));
+    vi.mocked(getBot).mockReturnValue({ config: { cliId: 'codex-app', requireWorkingDirSelection: true, defaultWorkingDir: dir,
+      env: { ARK_AGENT_PLAN_ROOT: dir, ARK_AGENT_PLAN_APP_ID: appId, ARK_AGENT_PLAN_STICK_TO_MODEL: '1', MIXED_MODEL_ROUTES_FILE: file } } } as any);
+    const d = ds(); d.larkAppId = appId; d.session.larkAppId = appId; d.session.rootMessageId = 'root';
+    const activeSessions = new Map([['root::cli_plan', d]]);
+    vi.mocked(getActiveSessionsRegistry).mockReturnValue(activeSessions);
+    const click = (option?: string) => handleNewSessionSetupAction(context(d, 'new_session_quick_start', {
+      action: { option }, activeSessions, larkAppId: appId, sKey: 'root::cli_plan',
+    }));
+    const used = (sessionId: string, model: string) => {
+      writeSessionModelRuntime(dir, { sessionId, pid: process.pid, phase: 'completed', threadId: `thread-${sessionId}`,
+        selection: { executor: 'agent-plan-codex', model, effort: 'xhigh' } });
+      rememberSuccessfulRoute(dir, sessionId);
+    };
+    return { d, activeSessions, click, used, appId };
+  }
+
+  it('一键使用同一人的最近成功模型，不受新保存配置或其他人的会话影响', async () => {
+    vi.useFakeTimers();
+    const { d, click, used, appId } = plan();
+    const history = (sessionId: string, ownerOpenId: string, larkAppId = appId) => ({ sessionId, ownerOpenId, larkAppId, status: 'closed' }) as Session;
+    vi.mocked(listSessions).mockReturnValueOnce([history('a', 'owner'), history('b', 'owner'), history('c', 'other'), history('e', 'owner', 'cli_other')]);
+    used('a', 'sol'); await vi.advanceTimersByTimeAsync(5);
+    used('b', 'astra'); await vi.advanceTimersByTimeAsync(5);
+    used('a', 'sol'); await vi.advanceTimersByTimeAsync(5);
+    used('c', 'astra'); used('e', 'astra');
+    writeSessionModel(dir, 'a', { executor: 'agent-plan-codex', model: 'astra', effort: 'xhigh', routingMode: 'fixed' });
+    expect(await buildNewSessionSetupCard(d, [], 'root', dir)).toContain('最近使用 · sol');
+    expect(readCodexAppModelSetup).not.toHaveBeenCalled();
+    expect(d.session.pendingRepoSelection.planStart.deadline).toBeUndefined();
+    const [result] = await Promise.all([click(), click('agent-plan-codex:astra')]);
+    expect(result.card.data.header.title.content).toBe('已确认模型并开始');
+    expect(commitRepoSelection).toHaveBeenCalledTimes(1);
+    expect(readSessionModel(dir, 'new-session')).toMatchObject({ executor: 'agent-plan-codex', model: 'sol', routingMode: 'fixed' });
+  });
+
+  it('卡片送达后等满一分钟，恢复挂起的会话后也只按默认模型启动一次', async () => {
+    vi.useFakeTimers();
+    const { d, activeSessions } = plan();
+    expect(await buildNewSessionSetupCard(d, [], 'root', dir)).toContain('套餐默认 · flash');
+    d.repoCardMessageId = 'posted-card';
+    announcePendingRepoSession(d);
+    expect(d.session.pendingRepoSelection.planStart.deadline - Date.now()).toBe(60_000);
+    await vi.dynamicImportSettled();
+    const restored = { ...d, session: structuredClone(d.session) };
+    activeSessions.set('root::cli_plan', restored);
+    const { announceSessionRow } = await import('../src/core/session-activity.js');
+    announceSessionRow(restored);
+    await vi.dynamicImportSettled();
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(commitRepoSelection).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(commitRepoSelection).toHaveBeenCalledTimes(1);
+    expect(commitRepoSelection).toHaveBeenCalledWith(expect.objectContaining({ ds: restored }), dir, dir, { suppressConfirmReply: true });
+    expect(readSessionModel(dir, 'new-session')).toMatchObject({ executor: 'deepseek-harness', model: 'flash', routingMode: 'fixed' });
+    expect(updateMessage).toHaveBeenCalledWith('cli_plan', 'posted-card', expect.stringContaining('已按默认模型开始'));
+  });
+
+  it('送达后可手动改选套餐模型，已启动的卡片超时不会重发首轮', async () => {
+    vi.useFakeTimers();
+    const { d, click } = plan();
+    await buildNewSessionSetupCard(d, [], 'root', dir);
+    d.repoCardMessageId = 'posted-card';
+    announcePendingRepoSession(d);
+    await vi.dynamicImportSettled();
+    expect((await click('agent-plan-codex:astra')).toast.type).toBe('success');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(readSessionModel(dir, 'new-session')).toMatchObject({ model: 'astra', routingMode: 'fixed' });
+    expect(commitRepoSelection).toHaveBeenCalledTimes(1);
+    expect(updateMessage).not.toHaveBeenCalled();
+  });
+
+  it('旧版完成回执也能用于推荐，显式 /repo 不会在默认目录自动开跑', async () => {
+    const { d, appId } = plan();
+    d.session.title = '/repo other-worktree';
+    vi.mocked(listSessions).mockReturnValueOnce([{ sessionId: 'legacy', ownerOpenId: 'owner', larkAppId: appId, status: 'closed' } as Session]);
+    writeSessionModelRuntime(dir, { sessionId: 'legacy', pid: process.pid, phase: 'completed', threadId: 'legacy-thread',
+      selection: { executor: 'agent-plan-codex', model: 'sol', effort: 'xhigh' } });
+    const card = await buildNewSessionSetupCard(d, [], 'root', dir);
+    expect(card).toContain('最近使用 · sol');
+    expect(card).toContain('确认模型并选择目录');
+    d.repoCardMessageId = 'posted-card';
+    announcePendingRepoSession(d);
+    expect(d.session.pendingRepoSelection.planStart.deadline).toBeUndefined();
+    expect(commitRepoSelection).not.toHaveBeenCalled();
   });
 });

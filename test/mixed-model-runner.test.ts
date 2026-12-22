@@ -4,7 +4,7 @@ import { copyFileSync, chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, 
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect, it, vi } from 'vitest';
-import { sessionModelStatus } from '../src/services/session-model-store.js';
+import { sessionModelStatus, writeSessionModel } from '../src/services/session-model-store.js';
 
 it('实际队列到方舟429再到Codex，后续追问复用线程且不把方舟环境带给Codex', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'mixed-runner-'));
@@ -50,3 +50,49 @@ it('实际队列到方舟429再到Codex，后续追问复用线程且不把方�
     rmSync(dir, { recursive: true, force: true });
   }
 }, 25000);
+
+it('新套餐会话直接用已确认的模型初始化，不先启动默认 Harness', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'plan-runner-start-'));
+  const bin = join(dir, 'codex-fixture');
+  const policy = join(dir, 'policy.json');
+  mkdirSync(join(dir, 'codex'));
+  writeFileSync(join(dir, 'api-key'), 'fixture-agent-plan-key', { mode: 0o600 });
+  writeFileSync(policy, JSON.stringify({ version: 1, routes: [
+    { executor: 'deepseek-harness', model: 'flash', policyModel: 'flash', effort: 'none' },
+    { executor: 'agent-plan-codex', model: 'sol', policyModel: 'sol', effort: 'xhigh' },
+    { executor: 'agent-plan-codex', model: 'astra', policyModel: 'astra', effort: 'xhigh' },
+  ] }));
+  // 未安装 Harness。假服务端记录正式运行器提交的 thread/start 参数。
+  writeFileSync(bin, `#!/usr/bin/env node
+const fs = require('node:fs');
+require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+  const request = JSON.parse(line);
+  if (!request.id) return;
+  let result = {};
+  if (request.method === 'config/read') result = { config: { model: 'sol', model_provider: 'ark-agent-plan', model_reasoning_effort: 'xhigh' } };
+  if (request.method === 'thread/start') {
+    fs.writeFileSync(process.env.HOME + '/args.json', JSON.stringify(request.params));
+    result = { thread: { id: 'approved-thread' }, model: request.params.model };
+  }
+  console.log(JSON.stringify({ id: request.id, result }));
+});
+`, { mode: 0o700 });
+  writeSessionModel(dir, 'new-plan', { executor: 'agent-plan-codex', model: 'astra', effort: 'xhigh', serviceTier: 'default', routingMode: 'fixed' });
+  const runner = spawn(process.execPath, ['--import', 'tsx', resolve('src/codex-app-runner.ts'), '--session-id', 'new-plan', '--cwd', dir], {
+    env: { ...process.env, HOME: dir, SESSION_DATA_DIR: dir, ARK_AGENT_PLAN_ROOT: dir, ARK_AGENT_PLAN_APP_ID: 'cli_plan',
+      BOTMUX_LARK_APP_ID: 'cli_plan', ARK_AGENT_PLAN_STICK_TO_MODEL: '1', ARK_AGENT_PLAN_CODEX_BIN: bin,
+      ARK_AGENT_PLAN_CONNECTOR_ENDPOINT: '', MIXED_MODEL_ROUTES_FILE: policy }, stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let output = '';
+  runner.stderr.on('data', data => { output += data; });
+  const exited = new Promise<void>(resolve => runner.once('exit', () => resolve()));
+  try {
+    await vi.waitFor(() => expect(sessionModelStatus(dir, 'new-plan').runtime, output).toMatchObject({
+      phase: 'ready', threadId: 'approved-thread', selection: { executor: 'agent-plan-codex', model: 'astra' },
+    }), { timeout: 10000 });
+    expect(JSON.parse(readFileSync(join(dir, 'args.json'), 'utf8'))).toMatchObject({ model: 'astra', modelProvider: 'ark-agent-plan' });
+  } finally {
+    runner.kill(); await exited;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 15000);

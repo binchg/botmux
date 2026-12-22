@@ -56,6 +56,9 @@ export function announceSessionRow(ds: DaemonSession): void {
     type: 'session.spawned',
     body: { session: composeRowFromActive(ds) },
   });
+  if (ds.session.pendingRepoSelection?.planStart?.deadline) {
+    void import('../im/lark/plan-topic-start.js').then(({ armPlanTopicStart }) => armPlanTopicStart(ds));
+  }
 }
 
 /** Announce a repo-selection-pending session to dashboard SSE subscribers.
@@ -70,6 +73,8 @@ export function announceSessionRow(ds: DaemonSession): void {
 export function announcePendingRepoSession(ds: DaemonSession): void {
   if (!ds.pendingRepo) return;
   ds.session.pendingRepoSelection = { ...ds.session.pendingRepoSelection, prompt: ds.pendingPrompt, rawInput: ds.pendingRawInput, cardMessageId: ds.repoCardMessageId, attachments: ds.pendingAttachments, mentions: ds.pendingMentions, sender: ds.pendingSender, followUps: ds.pendingFollowUps };
+  const setup = ds.session.pendingRepoSelection.planStart;
+  if (ds.repoCardMessageId && setup?.workingDir && !setup.deadline) setup.deadline = Date.now() + 60_000;
   sessionStore.updateSession(ds.session);
   announceSessionRow(ds);
 }

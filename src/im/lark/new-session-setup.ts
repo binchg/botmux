@@ -12,6 +12,8 @@ import { sessionWorkingDirChoices } from '../../services/session-working-dir-cho
 import type { ProjectInfo } from '../../services/project-scanner.js';
 import { buildRepoSelectCard } from './card-builder.js';
 import { localeForBot } from '../../i18n/index.js';
+import { mixedModels } from '../../services/mixed-model-policy.js';
+import { planTopicPolicy, preparePlanTopic, renderPlanTopicCard } from './plan-topic-start.js';
 
 export function requiresNewSessionModelSetup(ds: DaemonSession): boolean {
   return !!getBot(ds.larkAppId).config.requireWorkingDirSelection
@@ -96,6 +98,8 @@ export function buildNewSessionModelCard(ds: DaemonSession, rootId: string, mode
 }
 
 export async function newSessionModelCatalog(ds: DaemonSession) {
+  const scoped = planTopicPolicy(ds);
+  if (scoped) return { models: mixedModels(scoped), defaults: {} as Awaited<ReturnType<typeof readCodexAppModelSetup>>['defaults'] };
   return readCodexAppModelSetup({ codexBin: ds.initConfig?.cliPathOverride ?? getBot(ds.larkAppId).config.cliPathOverride, cwd: ds.workingDir ?? ds.session.workingDir ?? process.env.HOME ?? process.cwd() });
 }
 
@@ -105,6 +109,12 @@ export async function buildNewSessionSetupCard(ds: DaemonSession, projects: Proj
   ds.session.pendingRepoSelection = { ...ds.session.pendingRepoSelection, modelSetupPending: true };
   announcePendingRepoSession(ds);
   try {
+    const scoped = planTopicPolicy(ds);
+    if (scoped) {
+      preparePlanTopic(ds, scoped);
+      announcePendingRepoSession(ds);
+      return JSON.stringify(renderPlanTopicCard(ds, rootId, scoped));
+    }
     const { models, defaults } = await newSessionModelCatalog(ds);
     if (!readSessionModel(config.session.dataDir, ds.session.sessionId)) {
       const previous = readSessionStartPreferences(config.session.dataDir, ds.larkAppId)?.selection;

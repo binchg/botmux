@@ -1,9 +1,10 @@
 import type { ModelExecutor } from './model-executor.js';
 /** 会话独立的期望配置和运行回执；不改 Codex 全局配置，不保存对话正文。 */
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
+import { isAgentPlanExecutor } from './agent-plan-provider.js';
 
 export interface ModelSelection {
   executor?: ModelExecutor;
@@ -82,14 +83,15 @@ export interface SessionExecutorState {
 export const readSessionExecutor = (dir: string, id: string) => read<SessionExecutorState>(dir, id, 'executor');
 export const writeSessionExecutor = (dir: string, value: SessionExecutorState) => write(dir, value.sessionId, 'executor', value);
 
-interface SuccessfulRoute { sessionId: string; threadId: string; executor: NonNullable<ModelSelection['executor']>; model: string; effort: string }
+interface SuccessfulRoute { sessionId: string; threadId: string; executor: NonNullable<ModelSelection['executor']>; model: string; effort: string; usedAt?: number }
 /** 绑定最后一次成功的路径和线程；运行器重载后仍可恢复原选择。 */
 export function rememberSuccessfulRoute(dir: string, sessionId: string): void {
   const runtime = readSessionModelRuntime(dir, sessionId), selection = runtime?.selection;
   if (runtime?.phase !== 'completed' || !runtime.threadId || !selection?.executor) return;
-  const next: SuccessfulRoute = { sessionId, threadId: runtime.threadId, executor: selection.executor, model: selection.model, effort: selection.effort };
+  const next: SuccessfulRoute = { sessionId, threadId: runtime.threadId, executor: selection.executor, model: selection.model, effort: selection.effort,
+    ...(isAgentPlanExecutor(selection.executor) ? { usedAt: Date.parse(runtime.updatedAt) } : {}) };
   const prior = read<SuccessfulRoute>(dir, sessionId, 'successful-route');
-  if (prior?.threadId === next.threadId && prior.executor === next.executor && prior.model === next.model && prior.effort === next.effort) return;
+  if (prior?.threadId === next.threadId && prior.executor === next.executor && prior.model === next.model && prior.effort === next.effort && prior.usedAt === next.usedAt) return;
   write(dir, sessionId, 'successful-route', next);
 }
 
@@ -98,4 +100,19 @@ export function readSuccessfulRoute(dir: string, sessionId: string): SuccessfulR
   const prior = read<SuccessfulRoute>(dir, sessionId, 'successful-route');
   const binding = readSessionExecutor(dir, sessionId);
   return prior && prior.executor === binding?.executor && prior.threadId === binding.threadId ? prior : undefined;
+}
+
+/** 最近一次成功使用的套餐路线。选过但未执行的配置不会覆盖它。 */
+export function readLastUsedPlanModel(dir: string, sessionId: string) {
+  try {
+    const prior = read<SuccessfulRoute>(dir, sessionId, 'successful-route');
+    const latest = readSessionModelRuntime(dir, sessionId);
+    const selection = latest?.selection;
+    const completed = latest?.phase === 'completed' && latest.threadId && selection && isAgentPlanExecutor(selection.executor)
+      ? { sessionId, threadId: latest.threadId, executor: selection.executor, model: selection.model,
+        effort: selection.effort, usedAt: Date.parse(latest.updatedAt) } : undefined;
+    if (!prior || !isAgentPlanExecutor(prior.executor)) return completed;
+    const usedAt = prior.usedAt ?? statSync(filename(dir, sessionId, 'successful-route')).mtimeMs;
+    return completed && completed.usedAt >= usedAt ? completed : { ...prior, usedAt };
+  } catch { return; }
 }

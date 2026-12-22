@@ -8,6 +8,7 @@ import { buildNewSessionDirectoryCard, buildNewSessionModelCard, buildNewSession
 import { deleteMessage } from './client.js';
 import { validateWorkingDir } from '../../core/working-dir.js';
 import { commitRepoSelection } from './card-action-repo-selection.js';
+import { planTopicPolicy, renderPlanTopicCard, startPlanTopic } from './plan-topic-start.js';
 
 export async function handleNewSessionSetupAction(ctx: SessionCardContext): Promise<any> {
   const { actionType, ds, value, action, rootId, activeSessions, sKey, cardMessageId, larkAppId, operatorOpenId, sessionReply, lastRepoScan } = ctx;
@@ -28,11 +29,21 @@ export async function handleNewSessionSetupAction(ctx: SessionCardContext): Prom
   }
   if (!pendingNewSessionModelSetup(ds)) return error('模型已确认，请在下一步选择工作目录');
   if (actionType === 'new_session_model_retry') {
+    const pending = ds.session.pendingRepoSelection;
+    if (pending?.planStart?.deadline && Date.now() >= pending.planStart.deadline) pending.planStart = undefined;
     const card = await buildNewSessionSetupCard(ds, lastRepoScan.get(ds.chatId) ?? [], rootId, getSessionWorkingDir(ds));
     if (!stillActive()) return error('会话已关闭或更新');
     return { card: { type: 'raw', data: JSON.parse(card) } };
   }
   try {
+    const scoped = planTopicPolicy(ds);
+    if (scoped && ds.session.pendingRepoSelection?.planStart && actionType === 'new_session_quick_start') {
+      const option = action?.option;
+      if (option !== undefined && typeof option !== 'string') return error('无效的套餐模型选项');
+      const receipt = await startPlanTopic(ds, activeSessions, option);
+      return receipt ? { toast: { type: 'success', content: '已确认套餐模型并启动会话' }, card: { type: 'raw', data: receipt } }
+        : error('此创建卡片已过期');
+    }
     const { models } = await newSessionModelCatalog(ds);
     if (!stillActive() || !pendingNewSessionModelSetup(ds)) return error('此创建卡片已过期');
     const previous = readSessionModel(config.session.dataDir, id);
@@ -51,13 +62,14 @@ export async function handleNewSessionSetupAction(ctx: SessionCardContext): Prom
       if (!['model', 'effort', 'serviceTier'].includes(value.field) || typeof action?.option !== 'string') return error('无效的模型选项');
       const patch: Record<string, string> = { [value.field]: action.option };
       if (value.field === 'model') {
-        const target = models.find(m => (m.configName ?? m.model) === action.option);
+        const target = models.find(m => (scoped ? m.id : m.configName ?? m.model) === action.option);
         if (!target) return error('该模型当前不可用');
         patch.effort = target.supportedReasoningEfforts.some(e => e.reasoningEffort === previous?.effort) ? previous!.effort : target.defaultReasoningEffort;
         patch.serviceTier = previous?.serviceTier === 'priority' && target.serviceTiers?.some(t => t.id === 'priority') ? 'priority' : 'default';
       }
       writeSessionModel(config.session.dataDir, id, validateModelSelection(patch, models, previous));
-      return { toast: { type: 'success', content: '已保存本次会话配置' }, card: { type: 'raw', data: JSON.parse(buildNewSessionModelCard(ds, rootId, models, true)) } };
+      const card = scoped ? renderPlanTopicCard(ds, rootId, scoped, action.option) : JSON.parse(buildNewSessionModelCard(ds, rootId, models, true));
+      return { toast: { type: 'success', content: '已保存本次会话配置' }, card: { type: 'raw', data: card } };
     }
     if (!previous) return error('请先选择模型');
     validateModelSelection(previousSelection(previous), models);
