@@ -60,7 +60,7 @@ export function readArkPlanQuota(root: string, env: NodeJS.ProcessEnv, now: numb
   return arkPlanQuotaLines(state.payload, identity, now);
 }
 
-interface Usage { input: number; output: number; cacheRead: number; calls: number; offset: number; inode: number;
+interface Usage { input: number; output: number; cacheRead: number; cacheWrite: number; calls: number; offset: number; inode: number;
   byModel: Map<string, PricedTokens>; tools: Set<string>; context?: number; contextWindow?: number;
   runningMs: number; turnStarted?: number }
 const dshStats = new Map<string, Usage>();
@@ -73,7 +73,7 @@ function dshUsage(root: string, thread: string): Usage | undefined {
     const stat = statSync(path);
     let usage = dshStats.get(path);
     if (!usage || usage.inode !== stat.ino || usage.offset > stat.size) {
-      usage = { inode: stat.ino, offset: 0, input: 0, output: 0, cacheRead: 0, calls: 0,
+      usage = { inode: stat.ino, offset: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, calls: 0,
         byModel: new Map(), tools: new Set(), runningMs: 0 };
       if (dshStats.size >= 128) dshStats.delete(dshStats.keys().next().value!);
       dshStats.set(path, usage);
@@ -101,6 +101,7 @@ function dshUsage(root: string, thread: string): Usage | undefined {
         target.input += fullInput;
         target.output += output;
         target.cacheRead += cacheRead;
+        target.cacheWrite += created;
         target.calls++;
         const model = row.data?.message?.source?.model;
         if (typeof model === 'string' && /^[\w./-]{1,120}$/.test(model)) {
@@ -154,7 +155,7 @@ export function arkPlanTokenLines(root: string, executor?: ModelExecutor, thread
 /** 合计此话题已关联且可读的方舟线程。费用只按实际模型、缓存和用量做参考估计。 */
 export function arkPlanTopicUsage(root: string, threads: ReadonlyMap<string, ModelExecutor>, active?: string, prices?: PriceSnapshot,
   running = false, now = Date.now()): UsageLines {
-  let input = 0, output = 0, cached = 0, counted = 0, read = 0, tools = 0, pricedTokens = 0, usd = 0;
+  let input = 0, output = 0, cached = 0, writes = 0, counted = 0, read = 0, tools = 0, pricedTokens = 0, usd = 0;
   let runningMs = 0;
   let contextTokens: number | undefined, contextWindow: number | undefined;
   let incomplete = false;
@@ -166,6 +167,7 @@ export function arkPlanTopicUsage(root: string, threads: ReadonlyMap<string, Mod
       input += usage.input;
       output += usage.output;
       cached += usage.cacheRead;
+      writes += usage.cacheWrite;
       counted++;
       read++;
       tools += usage.tools.size;
@@ -195,6 +197,7 @@ export function arkPlanTopicUsage(root: string, threads: ReadonlyMap<string, Mod
       if (thread === active) { contextTokens = stats.contextTokens; contextWindow = stats.contextWindowTokens; }
       if (stats.cachedTokens !== undefined) { cached += cost?.usage.cached ?? stats.cachedTokens; counted++; }
       if (!cost) continue;
+      writes += cost.usage.created;
       incomplete ||= cost.incomplete;
       pricedTokens += cost.pricedTokens;
       usd += cost.totalUsd;
@@ -214,5 +217,7 @@ export function arkPlanTopicUsage(root: string, threads: ReadonlyMap<string, Mod
   const runtimeSeconds = seconds >= 60 ? seconds - seconds % 60 : seconds || undefined;
   return { summary: [`话题 ${compactCount.format(total)} Token${partial ? '（部分）' : ''}`, estimate,
     hit && `命中 ${hit}`, tools > 0 ? `工具 ${tools}次` : undefined].filter(Boolean).join(' · '),
-    breakdown: usage.summary, cacheDetails: usage.cacheDetails, context, runtimeSeconds };
+    breakdown: usage.summary,
+    cacheDetails: [usage.cacheDetails, writes > 0 ? `写缓存 ${format(writes)} Token` : undefined].filter(Boolean).join(' · '),
+    context, runtimeSeconds };
 }

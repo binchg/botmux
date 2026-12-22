@@ -60,6 +60,18 @@ it('日志原地改写重建累计，部分尾行不计，未定价不得冒充�
   expect(threadCostLines(cost, snapshot)[0]).toContain('暂不可计算');
 });
 
+it('优先读取当前 Codex 原生写缓存量，已包含在输入中，只按写缓存单价计费', () => {
+  const event = token(1000000, 600000, 0);
+  const original = event.payload.info.total_token_usage;
+  const updated = { ...event, payload: { ...event.payload, info: {
+    total_token_usage: { ...original, cache_write_input_tokens: 300000 },
+  } } };
+  const result = readThreadReferenceCost(file([context('gpt-a'), updated]), snapshot)!;
+  expect(result.tokens).toBe(1000000);
+  expect(result.usage.created).toBe(300000);
+  expect(result.totalUsd).toBeCloseTo(5.35);
+});
+
 it('模型切换后累计计数重置，仅计算服务端本次用量并抵抗重复回执', () => {
   const reset: any = token(100, 50, 0, 10);
   reset.payload.info.last_token_usage = reset.payload.info.total_token_usage;

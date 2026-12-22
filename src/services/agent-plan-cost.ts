@@ -21,7 +21,8 @@ function fold(cursor: CostCursor, row: any): void {
   const read = (u: any): PricedTokens | undefined => {
     if (!u || ![u.input_tokens, u.output_tokens].every(n => typeof n === 'number' && Number.isFinite(n) && n >= 0)) return;
     const n = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0;
-    return { input: u.input_tokens, output: u.output_tokens, cached: n(u.cached_input_tokens), created: n(u.cache_creation_input_tokens) };
+    return { input: u.input_tokens, output: u.output_tokens, cached: n(u.cached_input_tokens),
+      created: n(u.cache_write_input_tokens ?? u.cache_creation_input_tokens) };
   };
   const current = read(p.info.total_token_usage);
   if (!current) { cursor.incomplete = true; return; }
