@@ -27,12 +27,15 @@ export function handleAgentPlanModelAction(context: SessionCardContext): any {
       writeSessionModel(dir, id, validateModelSelection({ routingMode: 'fixed' }, view.rows.map(row => row.model), previous));
     } else {
       if (!view.fresh) return error('目录刷新中，请稍后重试');
-      const route = stable && typeof value.route_id === 'string' ? value.route_id : undefined;
-      const row = view.rows.find(row => row.id === (route ?? option));
+      const [routeId, combinedEffort, extra] = stable ? option.split('@') : [option];
+      if (combinedEffort !== undefined && (!combinedEffort || extra !== undefined)) return error('无效的模型档位');
+      const oldRoute = stable && typeof value.route_id === 'string' ? value.route_id : undefined;
+      const row = view.rows.find(row => row.id === (oldRoute ?? routeId));
       if (!row || row.blocked || row.catalog?.quota.state === 'exhausted') return error('该模型当前不可用');
       const model = row.model;
-      const effort = route ? option : stable || !model.supportedReasoningEfforts.some(e => e.reasoningEffort === previous.effort)
+      const preferred = stable || !model.supportedReasoningEfforts.some(e => e.reasoningEffort === previous.effort)
         ? model.defaultReasoningEffort : previous.effort;
+      const effort = combinedEffort ?? (oldRoute ? option : preferred);
       writeSessionModel(dir, id, validateModelSelection({ model: row.id, effort, serviceTier: 'default', routingMode: 'fixed' }, view.rows.map(row => row.model), previous));
     }
     if (sessionModelStatus(dir, id).status === 'pending_runner_reload' && ds.worker && !ds.worker.killed) {

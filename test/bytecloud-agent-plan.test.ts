@@ -22,6 +22,16 @@ describe('员工 Agent Plan', () => {
     expect(byteCloudPlanLines(undefined, now).headline).toContain('等待');
   });
 
+  it('精简模式同账期只展示一次，保留独立周期余额和预测', () => {
+    const monthly = { label: 'monthly', spent: 2.15, limit: 483.87, start, reset: end };
+    const plan = { observedAt: now, windows: [monthly, { ...monthly, label: 'subscribe_window' },
+      { ...monthly, label: 'daily', limit: 10, reset: now + 3600000 }],
+      models: {}, limits: { tpm: 1000000, tokenWindows: [] }, groupLimits: { rpm: 2000, tokenWindows: [] } };
+    const compact = byteCloudPlanLines(plan, now, true);
+    expect(compact.headline).toContain('月余 $481.72/$483.87');
+    expect(compact.details).toEqual([expect.stringContaining('日余 $7.85/$10.00'), expect.stringContaining('月末估')]);
+  });
+
   it('优先级与官方倍率按真实 ID 对应，备选单列且没有凭空补倍率', () => {
     const models = parseSeatModels([{ VirtualModelID: 'gpt-6.2-sol', DisplayFactor: '7.5x' },
       { VirtualModelID: 'deepseek-v4.1-flash-1214', DisplayFactor: '0.6x' },

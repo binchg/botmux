@@ -51,14 +51,16 @@ export function sessionModelCardElements(sessionId: string, cliId?: string, loca
     const session = getSession(sessionId);
     const workingDir = sessionCardTaskLocation(config.session.dataDir, sessionId, state, snapshotKey)
       ?? session?.workingDir ?? (en ? 'Unknown directory' : '目录未知');
+    const compact = compactPlanCard(session?.larkAppId);
+    const plan = sessionAgentPlanCardElements(config.session.dataDir, sessionId, snapshotKey, compact ? { workingDir, state } : undefined);
+    if (compact && plan.length) return plan;
     const status = sessionModelCardStatus(config.session.dataDir, sessionId, state, snapshotKey)
       ?? (current ? `${state.runnerAlive ? '' : (en ? 'last ' : '上次 ')}${compactCodexModel(current)}` : (en ? 'awaiting receipt' : '待回执'));
     const pending = state.desired && state.desired.revision !== state.runtime?.revision
       ? ` → ${compactCodexModel(state.desired)}${en ? ' next' : ' 待生效'}` : '';
     const quota = snapshotKey ? sessionCardCodexQuota(config.session.dataDir, sessionId, locale ?? 'zh', snapshotKey) : undefined;
     const lines = sessionCardStatistics(config.session.dataDir, sessionId, state, locale, snapshotKey);
-    return [...codexSessionCardRows(workingDir, status + pending, lines, quota, locale, compactPlanCard(session?.larkAppId)),
-      ...sessionAgentPlanCardElements(config.session.dataDir, sessionId, snapshotKey)];
+    return [...codexSessionCardRows(workingDir, status + pending, lines, quota, locale, compact), ...plan];
   } catch { return [text(en ? 'Model status unavailable' : '模型状态暂不可用')]; }
 }
 

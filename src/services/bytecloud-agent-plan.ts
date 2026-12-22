@@ -134,16 +134,26 @@ export function readByteCloudPlan(appId: string, env: NodeJS.ProcessEnv, now: nu
 }
 
 /** 账期用量是官方累计。线性外推只使用当前窗口里的真实已使用金额和有效持续天数。 */
-export function byteCloudPlanLines(snapshot: ByteCloudPlan | undefined, now: number): { headline: string; details: string[] } {
-  if (!snapshot) return { headline: '公司 Agent Plan · 等待本人席位数据', details: [] };
+export function byteCloudPlanLines(snapshot: ByteCloudPlan | undefined, now: number, compact = false): { headline: string; details: string[] } {
+  if (!snapshot) return { headline: compact ? '月余待同步' : '公司 Agent Plan · 等待本人席位数据', details: [] };
   const quota = snapshot.windows.find(item => item.label === month && item.reset > now);
   const stale = now - snapshot.observedAt >= 120_000;
+  const elapsed = quota ? (snapshot.observedAt - quota.start) / dayMs : 0;
+  const estimate = quota && !stale && elapsed >= 1 && quota.spent > 0 ? quota.spent / elapsed : undefined;
+  if (compact) {
+    // 同一金额、起止时间的订阅周期和月额度是同一笔回执，只显示一次。
+    const otherWindows = snapshot.windows.filter(item => item.reset > now && item !== quota
+      && (!quota || item.limit !== quota.limit || item.spent !== quota.spent || item.start !== quota.start || item.reset !== quota.reset));
+    const labels: Record<string, string> = { weekly: '周余', daily: '日余', five_hour: '5 小时余', '5h': '5 小时余', subscribe_window: '订阅余' };
+    const details = otherWindows.map(item => `${labels[item.label] ?? '额度'} ${dollar(Math.max(0, item.limit - item.spent))}/${dollar(item.limit)} · ${time(item.reset)} 重置`);
+    if (quota) details.push([`月已用 ${dollar(quota.spent)}`, estimate !== undefined
+      ? `日均 ${dollar(estimate)} · 月末估 ${dollar(estimate * (quota.reset - quota.start) / dayMs)}` : undefined].filter(Boolean).join(' · '));
+    return { headline: quota ? `月余 ${dollar(Math.max(0, quota.limit - quota.spent))}/${dollar(quota.limit)} · ${time(quota.reset)} 重置${stale ? ' · 旧值' : ''}` : '月余待同步', details };
+  }
   const other = snapshot.windows.filter(item => item !== quota && item.reset > now).map(item =>
     `${item.label === 'subscribe_window' ? '订阅周期' : item.label} · 已用 ${dollar(item.spent)} · 剩余 ${dollar(Math.max(0, item.limit - item.spent))} / ${dollar(item.limit)} · ${time(item.reset)} 重置`);
   const cap = [snapshot.limits.rpm && `席位 ${num(snapshot.limits.rpm)} RPM`, snapshot.limits.tpm && `${num(snapshot.limits.tpm)} TPM`, ...snapshot.limits.tokenWindows].filter(Boolean);
   const group = [snapshot.groupLimits.rpm && `${num(snapshot.groupLimits.rpm)} RPM`, snapshot.groupLimits.tpm && `${num(snapshot.groupLimits.tpm)} TPM`, ...snapshot.groupLimits.tokenWindows].filter(Boolean);
-  const elapsed = quota ? (snapshot.observedAt - quota.start) / dayMs : 0;
-  const estimate = quota && !stale && elapsed >= 1 && quota.spent > 0 ? quota.spent / elapsed : undefined;
   const details = [`官方席位快照 · 北京时间 ${time(snapshot.observedAt)}${stale ? ' · 上次成功读取' : ''}`,
     ...other, ...(cap.length ? [cap.join(' · ')] : []), ...(group.length ? [`团队共享上限 · ${group.join(' · ')}`] : []),
     ...(estimate && quota ? [`线性估算 · 日均 ${dollar(estimate)} · 账期结束预计 ${dollar(estimate * (quota.reset - quota.start) / dayMs)}`] : [])];

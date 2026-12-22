@@ -9,8 +9,8 @@ vi.mock('../src/im/lark/event-dispatcher.js', () => ({ canOperate: f.allowed }))
 vi.mock('../src/bot-registry.js', () => ({ getBot: () => ({ config: {}, resolvedAllowedUsers: [] }), getAllBots: () => [] }));
 vi.mock('../src/i18n/index.js', async original => ({ ...await original<object>(), localeForBot: () => 'zh' }));
 import { config } from '../src/config.js';
-import { readSessionModel, writeSessionModel, writeSessionModelRuntime } from '../src/services/session-model-store.js';
-import { buildAgentPlanElements } from '../src/im/lark/session-agent-plan-card.js';
+import { readSessionModel, sessionModelStatus, writeSessionModel, writeSessionModelRuntime } from '../src/services/session-model-store.js';
+import { buildAgentPlanElements, sessionAgentPlanCardElements } from '../src/im/lark/session-agent-plan-card.js';
 import { handleAgentPlanModelAction } from '../src/im/lark/session-agent-plan-action.js';
 import { checkCardActionPermission } from '../src/im/lark/card-action-permissions.js';
 import { CARD_ACTION_UNHANDLED } from '../src/im/lark/card-action-context.js';
@@ -72,6 +72,26 @@ it('旧目录保留可见状态但不提供模型切换控件', () => {
   const result = handleAgentPlanModelAction(ctx());
   expect(result.toast.type).toBe('error');
   expect(readSessionModel(dir, 'one')?.model).toBe('gpt-a');
+});
+
+it('精简卡首屏去重，合并选模与档位并写入原会话', () => {
+  Object.assign(f.view, { explicitFallbackOnly: true, planSource: '方舟套餐', adaptive: false,
+    quotaLine: '月余 $481.72/$483.87 · 01/01 重置', tokens: '入 18.78M · 出 99.93K · 命中 98.9%',
+    queue: '上游排队人数未提供', companyLines: ['日均 $0.10 · 月末估 $3.10'] });
+  const elements = sessionAgentPlanCardElements(dir, 'one', 'stream-card', { workingDir: 'repo', state: sessionModelStatus(dir, 'one') });
+  expect(elements[0].text.content.split('\n')).toEqual([
+    '📁 repo · gpt-a xhigh', expect.stringMatching(/^运行 \d+秒 · 入 18\.78M/), f.view.quotaLine,
+  ]);
+  const panel = elements[1];
+  expect(panel).toMatchObject({ tag: 'collapsible_panel', expanded: false });
+  const rendered = JSON.stringify(elements);
+  expect(rendered.match(/select_static/g)).toHaveLength(1);
+  expect(rendered.match(/月余/g)).toHaveLength(1);
+  expect(rendered).not.toContain('上游排队人数未提供');
+  expect(rendered).toContain('traex:deepseek@max');
+  expect(handleAgentPlanModelAction(ctx('traex:deepseek@invalid')).toast.type).toBe('error');
+  expect(handleAgentPlanModelAction(ctx('traex:deepseek@max')).toast.type).toBe('success');
+  expect(readSessionModel(dir, 'one')).toMatchObject({ model: 'deepseek', effort: 'max', routingMode: 'fixed' });
 });
 
 it('手动选新目录中的 DeepSeek 调整推理档位，下轮生效且保留其它会话', () => {

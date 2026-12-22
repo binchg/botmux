@@ -95,23 +95,30 @@ function dshUsage(root: string, thread: string): Usage | undefined {
 
 const cacheHit = (cache: number | undefined, input: number) => cache !== undefined && input > 0 && cache <= input
   ? ` · 命中率 ${(cache / input * 100).toFixed(1)}%` : '';
+const compactCount = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 });
 
-export function arkPlanTokenLine(root: string, executor?: ModelExecutor, thread?: string): string {
+interface UsageLines { summary: string; details?: string }
+
+function usageLines(input: number, output: number, cache: number | undefined, compact: boolean): UsageLines {
+  const hit = cacheHit(cache, input);
+  const details = `当前线程 Token · 输入 ${format(input)} · 输出 ${format(output)}${cache === undefined ? '' : ` · 缓存命中 ${format(cache)}`}`;
+  if (compact) return { summary: `入 ${compactCount.format(input)} · 出 ${compactCount.format(output)}${hit.replace('命中率', '命中')}`, details };
+  return { summary: details + (cache === undefined ? ' · 缓存命中 —' : '') + hit };
+}
+
+export function arkPlanTokenLines(root: string, executor?: ModelExecutor, thread?: string, compact = false): UsageLines {
   if (thread && /^[a-f0-9-]{36}$/i.test(thread)) {
     if (executor === 'deepseek-harness') {
       const usage = dshUsage(root, thread);
-      if (usage) return `当前线程 Token · 输入 ${format(usage.input)} · 输出 ${format(usage.output)} · 缓存命中 ${format(usage.cacheRead)}`
-        + cacheHit(usage.cacheRead, usage.input);
+      if (usage) return usageLines(usage.input, usage.output, usage.cacheRead, compact);
     }
     if (executor === 'agent-plan-codex') {
       const path = findCodexRolloutBySessionId(thread, join(root, 'codex', 'sessions'));
       const stats = path && readCodexSessionStatistics(path);
       if (stats && stats.inputTokens !== undefined && stats.outputTokens !== undefined) {
-        const cache = stats.cachedTokens === undefined ? '—' : format(stats.cachedTokens);
-        return `当前线程 Token · 输入 ${format(stats.inputTokens)} · 输出 ${format(stats.outputTokens)} · 缓存命中 ${cache}`
-          + cacheHit(stats.cachedTokens, stats.inputTokens);
+        return usageLines(stats.inputTokens, stats.outputTokens, stats.cachedTokens, compact);
       }
     }
   }
-  return '当前线程 Token · 暂未读取到用量';
+  return { summary: compact ? '' : '当前线程 Token · 暂未读取到用量' };
 }

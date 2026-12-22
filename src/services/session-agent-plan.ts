@@ -2,7 +2,7 @@
 import { byteCloudPlanLines, byteCloudPriorityLines, readByteCloudPlan, seatModelFor } from './bytecloud-agent-plan.js';
 import { sessionPlanSpeed } from './session-plan-speed.js';
 import { agentPlanRoot } from './agent-plan-provider.js';
-import { arkPlanTokenLine, readArkPlanQuota } from './ark-plan-usage.js';
+import { arkPlanTokenLines, readArkPlanQuota } from './ark-plan-usage.js';
 import { getBot } from '../bot-registry.js';
 import { config } from '../config.js';
 import { expandHomePath } from '../utils/working-dir.js';
@@ -114,16 +114,19 @@ export function sessionAgentPlanView(dir: string, id: string, now = Date.now()) 
   const env = { ...process.env, ...bot.env }, cwd = expandHomePath(bot.workingDir ?? config.daemon.workingDir);
   const scopedEnv = { ...env, BOTMUX_LARK_APP_ID: appId };
   const root = agentPlanRoot(scopedEnv), state = sessionModelStatus(dir, id);
+  const policy = readMixedPolicy(scopedEnv);
+  const compact = !!policy?.explicitFallbackOnly;
   const company = companyEnabled ? readByteCloudPlan(appId, scopedEnv, now) : undefined;
-  const companyLines = companyEnabled ? byteCloudPlanLines(company, now) : undefined;
-  const priority = companyEnabled ? byteCloudPriorityLines(scopedEnv, company?.models) : undefined;
+  const companyLines = companyEnabled ? byteCloudPlanLines(company, now, compact) : undefined;
+  const priority = companyEnabled && !compact ? byteCloudPriorityLines(scopedEnv, company?.models) : undefined;
   const speed = sessionPlanSpeed(state.runtime?.metrics, state.runtime?.selection?.executor);
-  const policy = readMixedPolicy(scopedEnv), health = policy && env.MIXED_MODEL_HEALTH_FILE
+  const health = policy && env.MIXED_MODEL_HEALTH_FILE
     ? new MixedModelRouter(policy, env.MIXED_MODEL_HEALTH_FILE).read() : {};
   if (root && policy) {
     const running = state.runtime?.selection;
     const current = running && policy.routes.some(route => agentPlanRouteKey(running) === `${route.executor}:${route.model}`) ? running : undefined;
     const choices = agentPlanModels([], policy, health, [], current, now);
+    const usage = arkPlanTokenLines(root, current?.executor, state.runtime?.threadId, compact);
     const currentId = current ? agentPlanRouteKey(current) : '';
     const quota = readArkPlanQuota(root, scopedEnv, now);
     const queues = botQueueCounts(dir, appId);
@@ -133,7 +136,8 @@ export function sessionAgentPlanView(dir: string, id: string, now = Date.now()) 
       quotaLine: companyLines?.headline ?? quota[0] ?? '方舟套餐 AFP · 暂无有效授权快照',
       billing: policy.explicitFallbackOnly ? [] : ['方舟 Agent Plan · 两个驱动共用套餐额度'],
       cost: companyLines ? [] : quota.slice(1), companyLines: companyLines?.details, priority, speed,
-      factors: company?.models, canSwitch: true, tokens: arkPlanTokenLine(root, current?.executor, state.runtime?.threadId),
+      factors: company?.models, canSwitch: true, tokens: usage.summary, tokenDetails: usage.details,
+      modelOrder: policy.modelOrder ?? policy.routes.map(route => route.model),
       currentId, current: choices.rows.find(row => row.id === currentId),
       adaptive: policy.explicitFallbackOnly ? state.desired?.explicitAutoFallback === true && state.desired.routingMode === 'adaptive'
         : state.desired?.routingMode !== 'fixed' || !current, canAutomate: true, explicitFallbackOnly: policy.explicitFallbackOnly,

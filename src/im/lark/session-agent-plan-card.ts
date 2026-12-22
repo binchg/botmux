@@ -2,6 +2,7 @@
 import { seatModelFor } from '../../services/bytecloud-agent-plan.js';
 import { agentPlanModelStatus } from '../../services/agent-plan-models.js';
 import { rememberAgentPlanCard, sessionAgentPlanView, type SessionAgentPlanView } from '../../services/session-agent-plan.js';
+import { buildCompactAgentPlanCard, type PlanCardHeader } from './compact-session-agent-plan-card.js';
 
 const text = (content: string) => ({ tag: 'div', text: { tag: 'plain_text', content } });
 
@@ -53,11 +54,12 @@ export function buildAgentPlanElements(id: string, view: SessionAgentPlanView): 
 }
 
 /** 仅在已有即时卡上追加面板，故障不阻止原有正文和模型信息投递。 */
-export function sessionAgentPlanCardElements(dir: string, id: string, card?: string): any[] {
+export function sessionAgentPlanCardElements(dir: string, id: string, card?: string, header?: PlanCardHeader): any[] {
   if (!card) return [];
   try {
     const view = sessionAgentPlanView(dir, id);
     rememberAgentPlanCard(dir, id, card, view);
+    if (header && view && 'explicitFallbackOnly' in view && view.explicitFallbackOnly) return buildCompactAgentPlanCard(id, view, header);
     return view ? buildAgentPlanElements(id, view) : [];
   } catch { return []; }
 }

@@ -112,7 +112,7 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
   };
   const outputSchema = agentTeamOutputSchema(content);
   const turn = makeTurn(!!outputSchema);
-  const progress = stablePlan && !outputSchema ? createPlanProgress(turn, emitMarker) : undefined;
+  const progress = stablePlan && !outputSchema ? createPlanProgress(turn, emitMarker, activeExecutor === 'deepseek-harness') : undefined;
   turn.modelRuntime = selectedRuntime;
   context.activeTurn = turn;
   let queueReader: TraexQueueReader | undefined;
