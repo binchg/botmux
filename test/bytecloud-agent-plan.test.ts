@@ -28,8 +28,8 @@ describe('员工 Agent Plan', () => {
       { ...monthly, label: 'daily', limit: 10, reset: now + 3600000 }],
       models: {}, limits: { tpm: 1000000, tokenWindows: [] }, groupLimits: { rpm: 2000, tokenWindows: [] } };
     const compact = byteCloudPlanLines(plan, now, true);
-    expect(compact.headline).toContain('月余 $481.72/$483.87');
-    expect(compact.details).toEqual([expect.stringContaining('月末估'), expect.stringContaining('日余 $7.85/$10.00')]);
+    expect(compact.headline).toContain('月已用 $2.15 · 剩余 $481.72 · 总额 $483.87');
+    expect(compact.details).toEqual([expect.stringMatching(/^日均 .*月末估/), expect.stringContaining('日余 $7.85/$10.00')]);
   });
 
   it('优先级与官方倍率按真实 ID 对应，备选单列且没有凭空补倍率', () => {

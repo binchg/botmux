@@ -136,7 +136,7 @@ export function readByteCloudPlan(appId: string, env: NodeJS.ProcessEnv, now: nu
 
 /** 账期用量是官方累计。线性外推只使用当前窗口里的真实已使用金额和有效持续天数。 */
 export function byteCloudPlanLines(snapshot: ByteCloudPlan | undefined, now: number, compact = false): { headline: string; details: string[] } {
-  if (!snapshot) return { headline: compact ? '月余待同步' : '公司 Agent Plan · 等待本人席位数据', details: [] };
+  if (!snapshot) return { headline: compact ? '月额度待同步' : '公司 Agent Plan · 等待本人席位数据', details: [] };
   const quota = snapshot.windows.find(item => item.label === month && item.reset > now);
   const stale = now - snapshot.observedAt >= 120_000;
   const elapsed = quota ? (snapshot.observedAt - quota.start) / dayMs : 0;
@@ -147,9 +147,15 @@ export function byteCloudPlanLines(snapshot: ByteCloudPlan | undefined, now: num
       && (!quota || item.limit !== quota.limit || item.spent !== quota.spent || item.start !== quota.start || item.reset !== quota.reset));
     const labels: Record<string, string> = { weekly: '周余', daily: '日余', five_hour: '5 小时余', '5h': '5 小时余', subscribe_window: '订阅余' };
     const details = otherWindows.map(item => `${labels[item.label] ?? '额度'} ${dollar(Math.max(0, item.limit - item.spent))}/${dollar(item.limit)} · ${time(item.reset)} 重置`);
-    if (quota) details.unshift([`月已用 ${dollar(quota.spent)}`, estimate !== undefined
-      ? `日均 ${dollar(estimate)} · 月末估 ${dollar(estimate * (quota.reset - quota.start) / dayMs)}` : undefined].filter(Boolean).join(' · '));
-    return { headline: quota ? `月余 ${dollar(Math.max(0, quota.limit - quota.spent))}/${dollar(quota.limit)} · ${formatStatisticsDuration(quota.reset - now)}刷新${stale ? ' · 旧值' : ''}` : '月余待同步', details };
+    if (quota && estimate !== undefined) details.unshift(
+      `日均 ${dollar(estimate)} · 月末估 ${dollar(estimate * (quota.reset - quota.start) / dayMs)}`);
+    const headline = quota ? [
+      `月已用 ${dollar(quota.spent)}`,
+      `剩余 ${dollar(Math.max(0, quota.limit - quota.spent))}`,
+      `总额 ${dollar(quota.limit)}`,
+      `${formatStatisticsDuration(quota.reset - now)}刷新${stale ? ' · 旧值' : ''}`,
+    ].join(' · ') : '月额度待同步';
+    return { headline, details };
   }
   const other = snapshot.windows.filter(item => item !== quota && item.reset > now).map(item =>
     `${item.label === 'subscribe_window' ? '订阅周期' : item.label} · 已用 ${dollar(item.spent)} · 剩余 ${dollar(Math.max(0, item.limit - item.spent))} / ${dollar(item.limit)} · ${time(item.reset)} 重置`);
