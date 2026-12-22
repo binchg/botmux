@@ -6,7 +6,7 @@ import { withFileLock } from '../utils/file-lock.js';
 import { readSessionModel, writeSessionModel, readSuccessfulRoute, rememberSuccessfulRoute, readSessionModelRuntime } from './session-model-store.js';
 import { isAgentPlanExecutor } from './agent-plan-provider.js';
 import { TraexAdmissionStopped } from './traex-admission.js';
-import { mixedRouteId, rankMixedRoutes, reserveMixedFallbacks, retainedPlanRoute, type MixedPolicy, type MixedRoute } from './mixed-model-policy.js';
+import { mixedRouteEfforts, mixedRouteId, mixedRouteWithEffort, rankMixedRoutes, reserveMixedFallbacks, retainedPlanRoute, type MixedPolicy, type MixedRoute } from './mixed-model-policy.js';
 import type { TraexCatalogModel } from './traex-model-catalog.js';
 
 export interface MixedHealth {
@@ -59,13 +59,19 @@ export class MixedModelRouter {
         effort: route.effort, serviceTier: 'default', routingMode: 'fixed', hookTrust: initial?.hookTrust });
     }
     if (initial?.routingMode === 'fixed') {
-      if (this.policy.routes.some(route => isAgentPlanExecutor(route.executor))
-        && !this.policy.routes.some(route => route.executor === initial.executor && route.model === initial.model && route.effort === initial.effort)) {
-        throw new Error('原模型不在 Agent Plan 套餐中。发送“恢复自动选模”或在面板选择套餐模型。');
+      if (this.policy.routes.some(route => isAgentPlanExecutor(route.executor))) {
+        const route = this.policy.routes.find(row => row.executor === initial?.executor && row.model === initial?.model);
+        // 旧版 Harness 没有传推理档位，none 代表未设置。保持原模型并补齐新默认档。
+        if (route?.executor === 'deepseek-harness' && initial.effort === 'none' && !mixedRouteEfforts(route).includes('none')) {
+          initial = writeSessionModel(dataDir, sessionId, { ...initial, effort: route.effort });
+        }
+        if (!route) throw new Error('原模型不在 Agent Plan 套餐中。请在面板选择套餐模型。');
+        if (!mixedRouteEfforts(route).includes(initial.effort)) throw new Error('原推理档位已不可用，请在面板重新选择。');
       }
       if (initial.executor !== 'gateway' && this.policy.gatewayOnlyModels?.includes(initial.model)) {
+        const { model, effort } = initial;
         const gateway = this.policy.routes.find(route => route.executor === 'gateway'
-          && route.policyModel === initial.model && route.effort === initial.effort);
+          && route.policyModel === model && route.effort === effort);
         if (!gateway) throw new Error(`${initial.model} 仅通过受管网关提供，当前该档位暂不可用。请改选可用模型或恢复自动选模。`);
         signal.throwIfAborted();
         writeSessionModel(dataDir, sessionId, { ...initial, executor: 'gateway', model: gateway.model, serviceTier: 'default' });
@@ -96,16 +102,18 @@ export class MixedModelRouter {
     const recent = this.policy.keepSessionRoute ? readSuccessfulRoute(dataDir, sessionId) : undefined;
     const candidates = async function* (router: MixedModelRouter) {
       const same = recent && router.policy.routes.find(route => route.executor === recent.executor
-        && route.model === recent.model && route.effort === recent.effort);
+        && route.model === recent.model && mixedRouteEfforts(route).includes(recent.effort));
       // 同一线程已成功时直接追问，避免每一轮重新请求目录或因他人冷却切走。
-      if (same) yield same;
+      if (same) yield mixedRouteWithEffort(same, recent?.effort);
       let catalog: TraexCatalogModel[] = [];
       try { if (router.policy.routes.some(route => route.executor === 'traex')) catalog = await options.catalog(); } catch { /* 目录不可用不能阻断其他已配置通道。 */ }
       const ranked = rankMixedRoutes(router.policy, catalog, router.read()).filter(route => !attempted.has(mixedRouteId(route)));
       const available = router.policy.executorOrder && !router.policy.strictModelOrder ? reserveMixedFallbacks(ranked, router.policy.maxAttempts - attempted.size) : ranked;
       yield* available;
     };
-    for await (const route of candidates(this)) {
+    for await (const candidate of candidates(this)) {
+      const route = this.policy.explicitFallbackOnly && candidate.executor === initial?.executor && candidate.model === initial?.model
+        ? mixedRouteWithEffort(candidate, initial.effort) : candidate;
       if (attempted.size >= this.policy.maxAttempts) break;
       signal.throwIfAborted();
       if (attempted.size && !options.safe()) throw new Error('本轮已经出现工具或正文输出，不再切换通道。');

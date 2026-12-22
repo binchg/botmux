@@ -27,11 +27,13 @@ export function handleAgentPlanModelAction(context: SessionCardContext): any {
       writeSessionModel(dir, id, validateModelSelection({ routingMode: 'fixed' }, view.rows.map(row => row.model), previous));
     } else {
       if (!view.fresh) return error('目录刷新中，请稍后重试');
-      const row = view.rows.find(row => row.id === option);
+      const route = stable && typeof value.route_id === 'string' ? value.route_id : undefined;
+      const row = view.rows.find(row => row.id === (route ?? option));
       if (!row || row.blocked || row.catalog?.quota.state === 'exhausted') return error('该模型当前不可用');
       const model = row.model;
-      const effort = model.supportedReasoningEfforts.some(e => e.reasoningEffort === previous.effort) ? previous.effort : model.defaultReasoningEffort;
-      writeSessionModel(dir, id, validateModelSelection({ model: option, effort, serviceTier: 'default', routingMode: 'fixed' }, view.rows.map(row => row.model), previous));
+      const effort = route ? option : stable || !model.supportedReasoningEfforts.some(e => e.reasoningEffort === previous.effort)
+        ? model.defaultReasoningEffort : previous.effort;
+      writeSessionModel(dir, id, validateModelSelection({ model: row.id, effort, serviceTier: 'default', routingMode: 'fixed' }, view.rows.map(row => row.model), previous));
     }
     if (sessionModelStatus(dir, id).status === 'pending_runner_reload' && ds.worker && !ds.worker.killed) {
       try { ds.worker.send({ type: 'reload_app_runner_when_idle' }); } catch { /* 配置已保存，后续仍可按待重载状态恢复。 */ }

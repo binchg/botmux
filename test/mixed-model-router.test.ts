@@ -160,6 +160,21 @@ it('套餐默认保留模型，即使旧配置是 adaptive 且当前模型冷却
   expect(validateModelSelection({ routingMode: 'fixed' }, models, current)).not.toHaveProperty('explicitAutoFallback');
 });
 
+it('固定套餐模型接受该模型的非默认档位，并补齐旧 Harness 未配置的档位', async () => {
+  const { options } = fixture();
+  const routes = [{ executor: 'deepseek-harness', model: 'flash', policyModel: 'flash', effort: 'max', efforts: ['low', 'high', 'max'] }] satisfies MixedPolicy['routes'];
+  const router = new MixedModelRouter({ ...policy, routes, explicitFallbackOnly: true }, join(options.dataDir, 'plan-effort-health.json'));
+  const selection = { executor: 'deepseek-harness', model: 'flash', routingMode: 'fixed' } as const;
+  for (const effort of ['none', 'low']) {
+    writeSessionModel(options.dataDir, options.sessionId, { ...selection, effort });
+    await router.run(options);
+    expect(readSessionModel(options.dataDir, options.sessionId)?.effort).toBe(effort === 'none' ? 'max' : effort);
+  }
+  writeSessionModel(options.dataDir, options.sessionId, { ...selection, effort: 'ultra' });
+  await expect(router.run(options)).rejects.toThrow('原推理档位已不可用');
+  expect(options.run).toHaveBeenCalledTimes(2);
+});
+
 it.each(['tool', 'ordinary', 'fixed', 'cancel', 'revision'])('%s 边界不自动切换或重放', async kind => {
   const { router, options } = fixture(), controller = new AbortController(); options.signal = controller.signal;
   options.safe = () => kind !== 'tool';

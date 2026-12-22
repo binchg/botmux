@@ -34,12 +34,14 @@ export function validateModelSelection(input: unknown, models: AvailableSessionM
   if (!available) throw new Error('unsupported_model');
   if (available.executor) executor = available.executor;
   const changedExecutor = (executor ?? 'codex-app') !== (previous?.executor ?? 'codex-app');
-  const effort = body.effort ?? previous?.effort ?? available.defaultReasoningEffort;
+  const selectedModel = available.configName ?? available.model;
+  const changedPlanModel = isAgentPlanExecutor(executor) && (changedExecutor || selectedModel !== previous?.model);
+  const effort = body.effort ?? (changedPlanModel ? available.defaultReasoningEffort : previous?.effort ?? available.defaultReasoningEffort);
   if (typeof effort !== 'string' || !available.supportedReasoningEfforts.some(e => e.reasoningEffort === effort)) throw new Error('unsupported_reasoning_effort');
   const serviceTier = body.serviceTier ?? (changedExecutor ? 'default' : previous?.serviceTier);
   if (serviceTier !== undefined && serviceTier !== 'default' && (typeof serviceTier !== 'string' || !available.serviceTiers?.some(t => t.id === serviceTier))) throw new Error('unsupported_service_tier');
   // 老版本自动写入的 adaptive 没有开关回执，不能当成用户主动授权。
   const explicitAutoFallback = isAgentPlanExecutor(executor) && routingMode === 'adaptive'
     && (explicitRouting && body.routingMode === 'adaptive' || previous?.explicitAutoFallback === true);
-  return { model: available.configName ?? available.model, effort, ...(executor ? { executor } : {}), ...(serviceTier !== undefined ? { serviceTier } : {}), ...(hookTrust ? { hookTrust } : {}), ...(routingMode ? { routingMode: routingMode as 'fixed' | 'adaptive' } : {}), ...(explicitAutoFallback ? { explicitAutoFallback: true } : {}) };
+  return { model: selectedModel, effort, ...(executor ? { executor } : {}), ...(serviceTier !== undefined ? { serviceTier } : {}), ...(hookTrust ? { hookTrust } : {}), ...(routingMode ? { routingMode: routingMode as 'fixed' | 'adaptive' } : {}), ...(explicitAutoFallback ? { explicitAutoFallback: true } : {}) };
 }

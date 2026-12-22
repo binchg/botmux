@@ -2,8 +2,8 @@
 import { config } from '../../config.js';
 import { effectiveDefaultWorkingDir, findOncallChat, getBot } from '../../bot-registry.js';
 import { stableAgentPlanRoot } from '../../services/agent-plan-provider.js';
-import { mixedRouteId, readMixedPolicy, retainedPlanRoute, type MixedPolicy } from '../../services/mixed-model-policy.js';
-import { readLastUsedPlanModel, writeSessionModel } from '../../services/session-model-store.js';
+import { mixedRouteEfforts, mixedRouteId, readMixedPolicy, retainedPlanRoute, type MixedPolicy } from '../../services/mixed-model-policy.js';
+import { readLastUsedPlanModel, readSessionModel, writeSessionModel } from '../../services/session-model-store.js';
 import { listSessions } from '../../services/session-store.js';
 import { sessionAnchorId, sessionKey, type DaemonSession } from '../../core/types.js';
 import { getActiveSessionsRegistry } from '../../core/worker-pool.js';
@@ -46,7 +46,7 @@ export function preparePlanTopic(ds: DaemonSession, policy: MixedPolicy) {
   const directory = preferred && !/^\/repo\s+\S/u.test(ds.session.title ?? '') ? validateWorkingDir(preferred) : undefined;
   writeSessionModel(config.session.dataDir, ds.session.sessionId, { executor: route.executor, model: route.model,
     effort: route.effort, routingMode: 'fixed', serviceTier: 'default' });
-  ds.session.pendingRepoSelection = { ...pending, planStart: { routeId: mixedRouteId(route), recent: !!recent,
+  ds.session.pendingRepoSelection = { ...pending, planStart: { routeId: mixedRouteId(route), effort: route.effort, recent: !!recent,
     workingDir: directory?.ok ? directory.resolvedPath : undefined } };
 }
 
@@ -55,28 +55,32 @@ function card(title: string, elements: unknown[], template = 'blue') {
   return { config: { wide_screen_mode: true }, header: { template, title: plain(title) }, elements };
 }
 
-export function renderPlanTopicCard(ds: DaemonSession, rootId: string, policy: MixedPolicy, selectedId?: string) {
+export function renderPlanTopicCard(ds: DaemonSession, rootId: string, policy: MixedPolicy) {
   const pending = ds.session.pendingRepoSelection?.planStart;
-  const selected = policy.routes.find(route => mixedRouteId(route) === (selectedId ?? pending?.routeId));
+  const chosen = !pending?.workingDir ? readSessionModel(config.session.dataDir, ds.session.sessionId) : undefined;
+  const selectedId = chosen?.executor ? mixedRouteId({ executor: chosen.executor, model: chosen.model }) : pending?.routeId;
+  const selected = policy.routes.find(route => mixedRouteId(route) === selectedId);
+  const selectedEffort = chosen?.effort ?? pending?.effort ?? selected?.effort;
   const base = { root_id: rootId, session_id: ds.session.sessionId, cli_id: 'codex-app' };
   const label = (route: MixedPolicy['routes'][number]) => route.displayName ?? route.model;
-  const options = policy.routes.map(route => ({ text: plain(label(route)), value: mixedRouteId(route) }));
   const quick = { ...base, action: 'new_session_quick_start' };
   const ready = !!pending?.workingDir && !!selected;
   return card('新话题 · 选择模型', [
-    { tag: 'div', text: plain(selected ? `${selectedId && selectedId !== pending?.routeId ? '当前选择' : pending?.recent ? '最近使用' : '套餐默认'} · ${label(selected)}` : '请从当前套餐选择可用模型') },
-    { tag: 'div', text: plain(ready ? '1 分钟内可直接开始或更换模型。超时后用默认选项开始。' : '请确认模型后选择可用的工作目录。') },
-    { tag: 'action', actions: [
-      { tag: 'button', type: 'primary', text: plain(ready ? `用 ${label(selected!)} 开始` : '确认模型并选择目录'),
-        value: ready ? quick : { ...base, action: 'new_session_model_next' } },
-      { tag: 'select_static', placeholder: plain(ready ? '用其他套餐模型开始' : '选择套餐模型'),
-        ...(selected ? { initial_option: mixedRouteId(selected) } : {}), options,
-        value: ready ? quick : { ...base, action: 'new_session_model_set', field: 'model' } },
-    ] },
+    { tag: 'div', text: plain(selected ? `${chosen && (selectedId !== pending?.routeId || selectedEffort !== pending?.effort) ? '当前选择' : pending?.recent ? '最近使用' : '套餐默认'} · ${label(selected)} · ${selectedEffort}` : '请从当前套餐选择可用模型') },
+    { tag: 'div', text: plain(ready ? '可选任一模型的推理档位直接开始。1 分钟后按当前默认选项开始。' : '请确认模型和推理档位，再选择可用的工作目录。') },
+    { tag: 'action', actions: [{ tag: 'button', type: 'primary', text: plain(ready ? `用 ${label(selected!)} · ${selectedEffort} 开始` : '确认模型并选择目录'),
+      value: ready ? quick : { ...base, action: 'new_session_model_next' } }] },
+    ...policy.routes.flatMap(route => {
+      const id = mixedRouteId(route);
+      return [{ tag: 'div', text: plain(`${label(route)} · 默认 ${route.effort}`) },
+        { tag: 'action', actions: [{ tag: 'select_static', placeholder: plain(ready ? '选择推理档位并开始' : '选择推理档位'),
+          options: mixedRouteEfforts(route).map(effort => ({ text: plain(effort === route.effort ? `${effort}（默认）` : effort), value: effort })),
+          value: ready ? { ...quick, route_id: id } : { ...base, action: 'new_session_model_set', field: 'effort', route_id: id } }] }];
+    }),
   ]);
 }
 
-export async function startPlanTopic(ds: DaemonSession, activeSessions: Map<string, DaemonSession>, option?: string) {
+export async function startPlanTopic(ds: DaemonSession, activeSessions: Map<string, DaemonSession>, option?: string, explicitEffort?: string) {
   const state = ds.session.pendingRepoSelection;
   const setup = state?.planStart;
   const rootId = sessionAnchorId(ds);
@@ -86,12 +90,14 @@ export async function startPlanTopic(ds: DaemonSession, activeSessions: Map<stri
   const policy = planTopicPolicy(ds);
   const route = policy?.routes.find(item => mixedRouteId(item) === (automatic ? setup.routeId : option ?? setup.routeId));
   if (!route) throw new Error('该套餐模型当前不可用，请重新选择');
+  const effort = automatic || !option ? setup.effort ?? route.effort : explicitEffort ?? route.effort;
+  if (!mixedRouteEfforts(route).includes(effort)) throw new Error('该推理档位不可用，请重新选择');
   const directory = setup.workingDir ? validateWorkingDir(setup.workingDir) : undefined;
   if (!directory?.ok) throw new Error('工作目录不可用，请重新选择目录');
 
   // 手动和定时共用一个同步认领点，模型落盘之后才提交首轮启动。
   writeSessionModel(config.session.dataDir, ds.session.sessionId, { executor: route.executor, model: route.model,
-    effort: route.effort, serviceTier: 'default', routingMode: 'fixed' });
+    effort, serviceTier: 'default', routingMode: 'fixed' });
   state.modelConfirmed = true;
   state.modelSetupPending = false;
   const timer = timers.get(ds);
@@ -101,7 +107,7 @@ export async function startPlanTopic(ds: DaemonSession, activeSessions: Map<stri
     directory.resolvedPath, directory.resolvedPath, { suppressConfirmReply: true });
   if (activeSessions.get(sessionKey(rootId, ds.larkAppId)) !== ds || ds.session.status !== 'active') return;
   return card(automatic ? '已按默认模型开始' : '已确认模型并开始',
-    [{ tag: 'div', text: plain(route.displayName ?? route.model) }], 'green');
+    [{ tag: 'div', text: plain(`${route.displayName ?? route.model} · ${effort}`) }], 'green');
 }
 
 export function armPlanTopicStart(ds: DaemonSession): void {

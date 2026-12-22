@@ -30,6 +30,15 @@ export function buildAgentPlanElements(id: string, view: SessionAgentPlanView): 
       ...(options.some(option => option.value === selected) ? { initial_option: selected } : {}), options,
       value: { action: 'session_agent_model_set', root_id: view.rootId, session_id: id, cli_id: 'codex-app' } },
     ] }] });
+    if (stable) for (const row of choices) {
+      const levels = row.model.supportedReasoningEfforts;
+      if (levels.length < 2) continue;
+      details.push({ tag: 'column_set', columns: [{ tag: 'column', width: 'weighted', weight: 1, elements: [{
+        tag: 'select_static', placeholder: { tag: 'plain_text', content: `${row.model.displayName ?? row.model.model} · 推理档位` },
+        options: levels.map(({ reasoningEffort: effort }) => ({ text: { tag: 'plain_text', content: effort === row.model.defaultReasoningEffort ? `${effort}（默认）` : effort }, value: effort })),
+        value: { action: 'session_agent_model_set', root_id: view.rootId, session_id: id, cli_id: 'codex-app', route_id: row.id },
+      }] }] });
+    }
   }
   if (view.canSwitch !== false) details.push(text('模型设置在本会话下一轮生效。'));
   return [...view.billing.map(text), ...view.cost.map(text), text(view.quotaLine),

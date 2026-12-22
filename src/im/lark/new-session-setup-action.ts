@@ -40,7 +40,9 @@ export async function handleNewSessionSetupAction(ctx: SessionCardContext): Prom
     if (scoped && ds.session.pendingRepoSelection?.planStart && actionType === 'new_session_quick_start') {
       const option = action?.option;
       if (option !== undefined && typeof option !== 'string') return error('无效的套餐模型选项');
-      const receipt = await startPlanTopic(ds, activeSessions, option);
+      const route = typeof value.route_id === 'string' ? value.route_id : undefined;
+      if (route && !option) return error('请选择推理档位');
+      const receipt = await startPlanTopic(ds, activeSessions, route ?? option, route ? option : undefined);
       return receipt ? { toast: { type: 'success', content: '已确认套餐模型并启动会话' }, card: { type: 'raw', data: receipt } }
         : error('此创建卡片已过期');
     }
@@ -61,6 +63,7 @@ export async function handleNewSessionSetupAction(ctx: SessionCardContext): Prom
     if (actionType === 'new_session_model_set') {
       if (!['model', 'effort', 'serviceTier'].includes(value.field) || typeof action?.option !== 'string') return error('无效的模型选项');
       const patch: Record<string, string> = { [value.field]: action.option };
+      if (scoped && value.field === 'effort' && typeof value.route_id === 'string') patch.model = value.route_id;
       if (value.field === 'model') {
         const target = models.find(m => (scoped ? m.id : m.configName ?? m.model) === action.option);
         if (!target) return error('该模型当前不可用');
@@ -68,7 +71,7 @@ export async function handleNewSessionSetupAction(ctx: SessionCardContext): Prom
         patch.serviceTier = previous?.serviceTier === 'priority' && target.serviceTiers?.some(t => t.id === 'priority') ? 'priority' : 'default';
       }
       writeSessionModel(config.session.dataDir, id, validateModelSelection(patch, models, previous));
-      const card = scoped ? renderPlanTopicCard(ds, rootId, scoped, action.option) : JSON.parse(buildNewSessionModelCard(ds, rootId, models, true));
+      const card = scoped ? renderPlanTopicCard(ds, rootId, scoped) : JSON.parse(buildNewSessionModelCard(ds, rootId, models, true));
       return { toast: { type: 'success', content: '已保存本次会话配置' }, card: { type: 'raw', data: card } };
     }
     if (!previous) return error('请先选择模型');

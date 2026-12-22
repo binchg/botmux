@@ -130,17 +130,18 @@ describe('套餐新话题的模型按钮和一分钟时限', () => {
   function plan() {
     const appId = 'cli_plan';
     const file = join(dir, 'routes.json');
-    const routes = [{ executor: 'deepseek-harness', model: 'flash', policyModel: 'flash', effort: 'none' },
-      { executor: 'agent-plan-codex', model: 'sol', policyModel: 'sol', effort: 'xhigh' },
-      { executor: 'agent-plan-codex', model: 'astra', policyModel: 'astra', effort: 'xhigh' }];
+    const codexEfforts = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+    const routes = [{ executor: 'deepseek-harness', model: 'flash', policyModel: 'flash', effort: 'max', efforts: ['low', 'high', 'max'] },
+      { executor: 'agent-plan-codex', model: 'sol', policyModel: 'sol', effort: 'xhigh', efforts: codexEfforts },
+      { executor: 'agent-plan-codex', model: 'astra', policyModel: 'astra', effort: 'high', efforts: codexEfforts }];
     writeFileSync(file, JSON.stringify({ version: 1, modelOrder: ['flash', 'sol', 'astra'], strictModelOrder: true, routes }));
     vi.mocked(getBot).mockReturnValue({ config: { cliId: 'codex-app', requireWorkingDirSelection: true, defaultWorkingDir: dir,
       env: { ARK_AGENT_PLAN_ROOT: dir, ARK_AGENT_PLAN_APP_ID: appId, ARK_AGENT_PLAN_STICK_TO_MODEL: '1', MIXED_MODEL_ROUTES_FILE: file } } } as any);
     const d = ds(); d.larkAppId = appId; d.session.larkAppId = appId; d.session.rootMessageId = 'root';
     const activeSessions = new Map([['root::cli_plan', d]]);
     vi.mocked(getActiveSessionsRegistry).mockReturnValue(activeSessions);
-    const click = (option?: string) => handleNewSessionSetupAction(context(d, 'new_session_quick_start', {
-      action: { option }, activeSessions, larkAppId: appId, sKey: 'root::cli_plan',
+    const click = (option?: string, route?: string) => handleNewSessionSetupAction(context(d, 'new_session_quick_start', {
+      action: { option }, value: { route_id: route }, activeSessions, larkAppId: appId, sKey: 'root::cli_plan',
     }));
     const used = (sessionId: string, model: string) => {
       writeSessionModelRuntime(dir, { sessionId, pid: process.pid, phase: 'completed', threadId: `thread-${sessionId}`,
@@ -187,20 +188,23 @@ describe('套餐新话题的模型按钮和一分钟时限', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(commitRepoSelection).toHaveBeenCalledTimes(1);
     expect(commitRepoSelection).toHaveBeenCalledWith(expect.objectContaining({ ds: restored }), dir, dir, { suppressConfirmReply: true });
-    expect(readSessionModel(dir, 'new-session')).toMatchObject({ executor: 'deepseek-harness', model: 'flash', routingMode: 'fixed' });
+    expect(readSessionModel(dir, 'new-session')).toMatchObject({ executor: 'deepseek-harness', model: 'flash', effort: 'max', routingMode: 'fixed' });
     expect(updateMessage).toHaveBeenCalledWith('cli_plan', 'posted-card', expect.stringContaining('已按默认模型开始'));
   });
 
   it('送达后可手动改选套餐模型，已启动的卡片超时不会重发首轮', async () => {
     vi.useFakeTimers();
     const { d, click } = plan();
-    await buildNewSessionSetupCard(d, [], 'root', dir);
+    const card = JSON.parse(await buildNewSessionSetupCard(d, [], 'root', dir));
+    const groups = card.elements.flatMap((row: any) => row.actions ?? []).filter((action: any) => action.tag === 'select_static');
+    expect(groups.map((group: any) => group.options.length)).toEqual([3, 6, 6]);
     d.repoCardMessageId = 'posted-card';
     announcePendingRepoSession(d);
     await vi.dynamicImportSettled();
-    expect((await click('agent-plan-codex:astra')).toast.type).toBe('success');
+    expect((await click('ultra', 'deepseek-harness:flash')).toast.type).toBe('error');
+    expect((await click('ultra', 'agent-plan-codex:astra')).toast.type).toBe('success');
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(readSessionModel(dir, 'new-session')).toMatchObject({ model: 'astra', routingMode: 'fixed' });
+    expect(readSessionModel(dir, 'new-session')).toMatchObject({ model: 'astra', effort: 'ultra', routingMode: 'fixed' });
     expect(commitRepoSelection).toHaveBeenCalledTimes(1);
     expect(updateMessage).not.toHaveBeenCalled();
   });

@@ -51,7 +51,7 @@ export interface Session {
   workingDir?: string;
   /** Durable first-run directory gate; absent on existing sessions. */
   workingDirLastUsedAt?: string;
-  pendingRepoSelection?: { modelSetupPending?: boolean; modelConfirmed?: boolean; planStart?: { routeId: string; recent: boolean; workingDir?: string; deadline?: number }; prompt?: string; rawInput?: string; cardMessageId?: string; attachments?: LarkAttachment[]; mentions?: LarkMention[]; sender?: import('./im/lark/identity-cache.js').ResolvedSender; followUps?: string[] };
+  pendingRepoSelection?: { modelSetupPending?: boolean; modelConfirmed?: boolean; planStart?: { routeId: string; effort?: string; recent: boolean; workingDir?: string; deadline?: number }; prompt?: string; rawInput?: string; cardMessageId?: string; attachments?: LarkAttachment[]; mentions?: LarkMention[]; sender?: import('./im/lark/identity-cache.js').ResolvedSender; followUps?: string[] };
   /** 自助切换的持久请求；旧运行器完成前不修改实际目录。 */
   pendingWorkingDir?: string;
   /** 下次启动前目标失效时保留错误，不静默回退旧目录。 */

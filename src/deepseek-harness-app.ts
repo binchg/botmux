@@ -11,7 +11,7 @@ const acp = new AppServerClient(process.execPath, cwd, process.env,
   [process.argv[2], '--profile', 'acp', '--patch', process.argv[3]], false);
 const write = (message: JsonObject) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
 const notify = (method: string, params: JsonObject) => write({ method, params });
-const sessions = new Map<string, { model: string; instructions?: string }>();
+const sessions = new Map<string, { model: string; effort?: string; instructions?: string }>();
 let active: { threadId: string; id: string; text: string; itemId: string } | undefined;
 
 function completeMessage(turn: NonNullable<typeof active>, phase: string): void {
@@ -52,6 +52,16 @@ async function selectModel(sessionId: string, requested: string): Promise<void> 
   const response = await acp.request('session/set_config_option', { sessionId, configId: 'model', value });
   if (!response.configOptions?.some((option: JsonObject) => option.id === 'model' && option.currentValue === value)) {
     throw new Error('deepseek_harness_plan_model_mismatch');
+  }
+}
+
+/** 以官方 ACP 的选择回执为准，未确认的档位不提交首轮任务。 */
+async function selectEffort(sessionId: string, effort: string): Promise<void> {
+  if (!['low', 'high', 'max'].includes(effort)) throw new Error('deepseek_harness_effort_unsupported');
+  const configId = 'reasoning_effort';
+  const response = await acp.request('session/set_config_option', { sessionId, configId, value: effort });
+  if (!response.configOptions?.some((option: JsonObject) => option.id === configId && option.currentValue === effort)) {
+    throw new Error('deepseek_harness_effort_mismatch');
   }
 }
 
@@ -117,8 +127,15 @@ async function dispatch(method: string, params: JsonObject): Promise<JsonObject>
       const threadId = params.threadId, session = sessions.get(threadId);
       if (!session || active || params.outputSchema) throw new Error('deepseek_harness_turn_unavailable');
       const requested = params.model || session.model;
-      if (requested !== session.model) await selectModel(threadId, requested);
-      session.model = requested;
+      if (requested !== session.model) {
+        await selectModel(threadId, requested);
+        session.model = requested;
+        session.effort = undefined;
+      }
+      if (params.effort && params.effort !== 'none' && params.effort !== session.effort) {
+        await selectEffort(threadId, params.effort);
+        session.effort = params.effort;
+      }
       const prompt = (params.input as JsonObject[]).map(input => {
         if (input.type === 'text') return { type: 'text', text: input.text };
         const image = input.type === 'image' && /^data:(image\/[^;]+);base64,(.+)$/.exec(input.url);

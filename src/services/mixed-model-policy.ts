@@ -13,6 +13,7 @@ export interface MixedRoute {
   model: string;
   policyModel: string;
   effort: string;
+  efforts?: string[];
   displayName?: string;
   automatic?: boolean;
 }
@@ -22,12 +23,19 @@ export interface MixedPolicy {
   executorOrder?: ModelExecutor[]; keepSessionRoute?: boolean; strictModelOrder?: boolean; explicitFallbackOnly?: boolean;
 }
 const executors = ['traex', 'codex-app', 'ark', 'gateway'];
+const sharedEfforts = ['none', 'low', 'medium', 'high', 'xhigh'];
+const planEfforts = [...sharedEfforts, 'max', 'ultra'];
 export const mixedRouteId = (route: Pick<MixedRoute, 'executor' | 'model'>) => `${route.executor}:${route.model}`;
+export const mixedRouteEfforts = (route: MixedRoute) => route.efforts ?? [route.effort];
+
+export function mixedRouteWithEffort(route: MixedRoute, effort?: string): MixedRoute {
+  return effort && effort !== route.effort && mixedRouteEfforts(route).includes(effort) ? { ...route, effort } : route;
+}
 
 /** 固定会话保留已选模型。新会话按套餐顺序选首项，当前负载只用于显式降级。 */
 export function retainedPlanRoute(policy: MixedPolicy, selection?: ModelSelection): MixedRoute | undefined {
-  return policy.routes.find(route => route.executor === selection?.executor && route.model === selection?.model && route.effort === selection?.effort)
-    ?? rankMixedRoutes(policy, [], {})[0];
+  const match = policy.routes.find(route => route.executor === selection?.executor && route.model === selection?.model);
+  return match ? mixedRouteWithEffort(match, selection?.effort) : rankMixedRoutes(policy, [], {})[0];
 }
 
 /** 缺少开关时完全不介入；非法配置拒绝运行，不静默回退到全局配置。 */
@@ -47,7 +55,9 @@ export function readMixedPolicy(env = process.env): MixedPolicy | undefined {
     || routes.some(route => !allowed.includes(route.executor) || blockPersonal && route.executor === 'codex-app'
       || !/^[\w.-]{1,120}$/.test(route.model) || !/^[\w.-]{1,120}$/.test(route.policyModel)
       || (route.automatic !== undefined && typeof route.automatic !== 'boolean')
-      || !['xhigh', 'high', 'medium', 'low', 'none'].includes(route.effort))
+      || !(plan ? planEfforts : sharedEfforts).includes(route.effort)
+      || (route.efforts !== undefined && (!plan || !Array.isArray(route.efforts) || !route.efforts.includes(route.effort)
+        || new Set(route.efforts).size !== route.efforts.length || route.efforts.some(effort => !planEfforts.includes(effort)))))
     || new Set(routes.map(mixedRouteId)).size !== routes.length) throw new Error('invalid_mixed_policy');
   if (plan && (!routes.some(route => route.automatic !== false) || routes.some(route => !isAgentPlanExecutor(route.executor)))) {
     throw new Error('agent_plan_approved_routes_required');
@@ -116,5 +126,5 @@ export function reserveMixedFallbacks(ranked: MixedRoute[], slots: number): Mixe
 export function mixedModels(policy: MixedPolicy): AvailableSessionModel[] {
   return policy.routes.map(route => ({ model: route.model, id: mixedRouteId(route), executor: route.executor,
     displayName: route.displayName, defaultReasoningEffort: route.effort,
-    supportedReasoningEfforts: [{ reasoningEffort: route.effort }], serviceTiers: [{ id: 'default' }] }));
+    supportedReasoningEfforts: mixedRouteEfforts(route).map(reasoningEffort => ({ reasoningEffort })), serviceTiers: [{ id: 'default' }] }));
 }
