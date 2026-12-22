@@ -1,5 +1,6 @@
 import type { ModelExecutor } from './model-executor.js';
 import type { ModelSelection } from './session-model-store.js';
+import { isAgentPlanExecutor } from './agent-plan-provider.js';
 
 export interface AvailableSessionModel {
   model: string;
@@ -16,7 +17,7 @@ export function normalizeSessionExecutor(value: unknown): ModelExecutor {
   if (value === 'traex' || value === 'ark' || value === 'gateway' || value === 'agent-plan-codex' || value === 'deepseek-harness') return value;
   throw new Error('unsupported_executor');
 }
-export function validateModelSelection(input: unknown, models: AvailableSessionModel[], previous?: ModelSelection): ModelSelection {
+export function validateModelSelection(input: unknown, models: AvailableSessionModel[], previous?: ModelSelection, explicitRouting = true): ModelSelection {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('model_selection_required');
   const body = input as Record<string, unknown>;
   if (Object.keys(body).some(k => !['model', 'effort', 'serviceTier', 'executor', 'hookTrust', 'routingMode'].includes(k))) throw new Error('unknown_model_option');
@@ -37,5 +38,8 @@ export function validateModelSelection(input: unknown, models: AvailableSessionM
   if (typeof effort !== 'string' || !available.supportedReasoningEfforts.some(e => e.reasoningEffort === effort)) throw new Error('unsupported_reasoning_effort');
   const serviceTier = body.serviceTier ?? (changedExecutor ? 'default' : previous?.serviceTier);
   if (serviceTier !== undefined && serviceTier !== 'default' && (typeof serviceTier !== 'string' || !available.serviceTiers?.some(t => t.id === serviceTier))) throw new Error('unsupported_service_tier');
-  return { model: available.configName ?? available.model, effort, ...(executor ? { executor } : {}), ...(serviceTier !== undefined ? { serviceTier } : {}), ...(hookTrust ? { hookTrust } : {}), ...(routingMode ? { routingMode: routingMode as 'fixed' | 'adaptive' } : {}) };
+  // 老版本自动写入的 adaptive 没有开关回执，不能当成用户主动授权。
+  const explicitAutoFallback = isAgentPlanExecutor(executor) && routingMode === 'adaptive'
+    && (explicitRouting && body.routingMode === 'adaptive' || previous?.explicitAutoFallback === true);
+  return { model: available.configName ?? available.model, effort, ...(executor ? { executor } : {}), ...(serviceTier !== undefined ? { serviceTier } : {}), ...(hookTrust ? { hookTrust } : {}), ...(routingMode ? { routingMode: routingMode as 'fixed' | 'adaptive' } : {}), ...(explicitAutoFallback ? { explicitAutoFallback: true } : {}) };
 }

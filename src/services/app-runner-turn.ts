@@ -11,6 +11,8 @@ import { TraexQueueWait } from './traex-queue-wait.js';
 import { agentTeamOutputSchema } from './agent-team-result-schema.js';
 import { MixedProviderUnavailable } from './mixed-model-router.js';
 import { waitForMixedTurn } from './mixed-model-admission.js';
+import { preparePlanTurnContext } from './agent-plan-context.js';
+import { isAgentPlanExecutor, stableAgentPlanRoot } from './agent-plan-provider.js';
 
 function isModelNotFound(message?: string): boolean {
   if (!message) return false;
@@ -63,6 +65,7 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
   const hookTrustIssue = await currentHookTrustIssue();
   if (hookTrustIssue) throw new Error(hookTrustIssue);
   const { client, activeExecutor, activeHookTrust, defaultThreadModel, defaultThreadEffort, defaultServiceTier } = context;
+  const stablePlan = isAgentPlanExecutor(activeExecutor) && !!stableAgentPlanRoot();
   const traex = activeExecutor === 'traex' ? adaptiveRouter : undefined;
   const mixed = context.mixedEnabled && requested?.routingMode !== 'fixed';
   const adaptive = requested?.routingMode === 'fixed' || mixed ? undefined : traex;
@@ -189,9 +192,10 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
     }
     writeLine();
 
+    const packet = preparePlanTurnContext(activeExecutor, args.sessionId, tid, sharedContextPrefix(), handoff);
     const result = await client.request('turn/start', {
       threadId: tid,
-      input: userTextInput(sharedContextPrefix() + handoff + content),
+      input: userTextInput(packet.text + content),
       cwd: args.cwd,
       approvalPolicy: 'never',
       sandboxPolicy: { type: 'dangerFullAccess' },
@@ -225,12 +229,12 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
     await turn.steerChain;
     queuePendingSteersAsNextTurns(turn);
     if (mixedRejection && !turn.userInterrupted && !turn.modelSwitchPending && context.safeToDegrade?.()) throw mixedRejection;
-    if (mixed && turn.providerError && !turn.userInterrupted && !turn.criticalHookFailure
+    if ((mixed || stablePlan) && turn.providerError && !turn.userInterrupted && !turn.criticalHookFailure
       && !turn.modelSwitchPending && context.safeToDegrade?.()
       && /\b(?:401|403|404|429|502|503|504)\b|quota.{0,30}(?:exhaust|exceed)|overload|rate.limit|too many requests/i.test(turn.providerError)) {
       throw new MixedProviderUnavailable('上游明确拒绝准入或临时不可用');
     }
-    if (mixed && turn.providerError) {
+    if ((mixed || stablePlan) && turn.providerError) {
       turn.rateLimitError = undefined;
       turn.finalText ||= `上游执行失败：${turn.providerError}`;
     }
@@ -247,7 +251,10 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
       turn.adaptiveNextModel = next ?? 'reselect';
     }
 
-    modelReceipt(turn.turnFailed || turn.rateLimitError || turn.quotaExhaustedError || turn.authRotationError || turn.criticalHookFailure ? 'failed' : 'completed', turn.turnId);
+    const failed = !!(turn.turnFailed || turn.rateLimitError || turn.quotaExhaustedError || turn.authRotationError
+      || turn.criticalHookFailure || (stablePlan && turn.providerError));
+    modelReceipt(failed ? 'failed' : 'completed', turn.turnId);
+    if (!failed && !turn.userInterrupted && !turn.modelSwitchPending) packet.confirm();
 
     const finalText = (turn.finalText || turn.allAgentText).trim();
     // 已执行的工具、助手输出或追问都不能随原请求重放。

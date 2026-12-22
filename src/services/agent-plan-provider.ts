@@ -23,6 +23,11 @@ export function agentPlanRoot(env = process.env): string | undefined {
   return root;
 }
 
+/** 仅选定的套餐机器人启用保留模型和轻量上下文。 */
+export function stableAgentPlanRoot(env = process.env): string | undefined {
+  return env.ARK_AGENT_PLAN_STICK_TO_MODEL === '1' ? agentPlanRoot(env) : undefined;
+}
+
 export function executorLabel(executor?: ModelExecutor): string {
   switch (executor) {
     case 'agent-plan-codex': return 'Codex（方舟套餐）';

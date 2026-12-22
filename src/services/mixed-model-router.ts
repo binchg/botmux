@@ -3,10 +3,10 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
 import { withFileLock } from '../utils/file-lock.js';
-import { readSessionModel, writeSessionModel, readSuccessfulRoute, rememberSuccessfulRoute } from './session-model-store.js';
+import { readSessionModel, writeSessionModel, readSuccessfulRoute, rememberSuccessfulRoute, readSessionModelRuntime } from './session-model-store.js';
 import { isAgentPlanExecutor } from './agent-plan-provider.js';
 import { TraexAdmissionStopped } from './traex-admission.js';
-import { mixedRouteId, rankMixedRoutes, reserveMixedFallbacks, type MixedPolicy, type MixedRoute } from './mixed-model-policy.js';
+import { mixedRouteId, rankMixedRoutes, reserveMixedFallbacks, retainedPlanRoute, type MixedPolicy, type MixedRoute } from './mixed-model-policy.js';
 import type { TraexCatalogModel } from './traex-model-catalog.js';
 
 export interface MixedHealth {
@@ -49,7 +49,15 @@ export class MixedModelRouter {
     completed?: () => boolean;
   }): Promise<void> {
     const { dataDir, sessionId, signal } = options;
-    const initial = readSessionModel(dataDir, sessionId);
+    let initial = readSessionModel(dataDir, sessionId);
+    if (this.policy.explicitFallbackOnly && initial?.routingMode !== 'fixed' && !initial?.explicitAutoFallback) {
+      signal.throwIfAborted();
+      const previous = initial ?? readSuccessfulRoute(dataDir, sessionId) ?? readSessionModelRuntime(dataDir, sessionId)?.selection;
+      const route = retainedPlanRoute(this.policy, previous);
+      if (!route) throw new Error('没有已配置的公司套餐模型。');
+      initial = writeSessionModel(dataDir, sessionId, { executor: route.executor, model: route.model,
+        effort: route.effort, serviceTier: 'default', routingMode: 'fixed', hookTrust: initial?.hookTrust });
+    }
     if (initial?.routingMode === 'fixed') {
       if (this.policy.routes.some(route => isAgentPlanExecutor(route.executor))
         && !this.policy.routes.some(route => route.executor === initial.executor && route.model === initial.model && route.effort === initial.effort)) {
@@ -62,8 +70,23 @@ export class MixedModelRouter {
         signal.throwIfAborted();
         writeSessionModel(dataDir, sessionId, { ...initial, executor: 'gateway', model: gateway.model, serviceTier: 'default' });
       }
-      await options.run();
+      const observedRoute = this.policy.explicitFallbackOnly ? retainedPlanRoute(this.policy, initial) : undefined;
+      const started = Date.now();
+      try { await options.run(); }
+      catch (error) {
+        if (this.policy.explicitFallbackOnly && error instanceof MixedProviderUnavailable) {
+          if (observedRoute) await this.record(observedRoute, { blockedUntil: Date.now() + this.policy.cooldownMs,
+            elapsedMs: Date.now() - started, reason: error.reason, position: error.position });
+          throw new Error(`${error.message}。本会话保留 ${initial.model}，可稍后重试，或发送“开启自动降级”。`, { cause: error });
+        }
+        throw error;
+      }
       if (this.policy.keepSessionRoute) rememberSuccessfulRoute(dataDir, sessionId);
+      if (observedRoute) {
+        const completed = options.completed?.() ?? true;
+        await this.record(observedRoute, { ...(completed ? { blockedUntil: 0, position: undefined } : {}), elapsedMs: Date.now() - started,
+          reason: completed ? 'completed' : 'turn_failed_without_replay', ...options.metrics?.() });
+      }
       return;
     }
     signal.throwIfAborted();
@@ -88,7 +111,8 @@ export class MixedModelRouter {
       if (attempted.size && !options.safe()) throw new Error('本轮已经出现工具或正文输出，不再切换通道。');
       if (readSessionModel(dataDir, sessionId)?.revision !== expectedRevision) throw new Error('mixed_selection_changed');
       const request = writeSessionModel(dataDir, sessionId, { executor: route.executor, model: route.model,
-        effort: route.effort, serviceTier: 'default', routingMode: 'adaptive', hookTrust: initial?.hookTrust });
+        effort: route.effort, serviceTier: 'default', routingMode: 'adaptive', hookTrust: initial?.hookTrust,
+        ...(initial?.explicitAutoFallback ? { explicitAutoFallback: true } : {}) });
       expectedRevision = request.revision;
       attempted.add(mixedRouteId(route));
       if (initial?.revision !== request.revision || attempted.size > 1) {

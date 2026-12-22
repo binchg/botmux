@@ -15,11 +15,16 @@ export function handleAgentPlanModelAction(context: SessionCardContext): any {
   try {
     const view = sessionAgentPlanView(dir, id), option = action?.option;
     if (!view || view.appId !== ds.larkAppId) return error('本机器人未开启此面板');
-    const previous = readSessionModel(dir, id) ?? readSessionModelRuntime(dir, id)?.selection;
+    const stable = 'explicitFallbackOnly' in view && view.explicitFallbackOnly;
+    const defaultModel = stable ? view.rows[0]?.model : undefined;
+    const previous = readSessionModel(dir, id) ?? readSessionModelRuntime(dir, id)?.selection
+      ?? (defaultModel && { model: defaultModel.model, executor: defaultModel.executor, effort: defaultModel.defaultReasoningEffort });
     if (!previous || typeof option !== 'string') return error('无效的模型选择');
     if (option === '@adaptive') {
       if (!view.canAutomate) return error('未配置自动选模');
-      writeSessionModel(dir, id, { ...previous, routingMode: 'adaptive' });
+      writeSessionModel(dir, id, { ...previous, routingMode: 'adaptive', ...(stable ? { explicitAutoFallback: true } : {}) });
+    } else if (option === '@sticky' && stable) {
+      writeSessionModel(dir, id, validateModelSelection({ routingMode: 'fixed' }, view.rows.map(row => row.model), previous));
     } else {
       if (!view.fresh) return error('目录刷新中，请稍后重试');
       const row = view.rows.find(row => row.id === option);

@@ -134,7 +134,8 @@ export function sessionAgentPlanView(dir: string, id: string, now = Date.now()) 
       cost: companyLines ? [] : quota.slice(1), companyLines: companyLines?.details, priority, speed,
       factors: company?.models, canSwitch: true, tokens: arkPlanTokenLine(root, current?.executor, state.runtime?.threadId),
       currentId, current: choices.rows.find(row => row.id === currentId),
-      adaptive: state.desired?.routingMode !== 'fixed' || !current, canAutomate: true,
+      adaptive: policy.explicitFallbackOnly ? state.desired?.explicitAutoFallback === true && state.desired.routingMode === 'adaptive'
+        : state.desired?.routingMode !== 'fixed' || !current, canAutomate: true, explicitFallbackOnly: policy.explicitFallbackOnly,
       queue: '上游排队人数未提供', catalogLabel: `套餐候选 · 本机器人活跃会话 ${active} 个`,
     };
   }

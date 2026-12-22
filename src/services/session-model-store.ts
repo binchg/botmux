@@ -12,6 +12,7 @@ export interface ModelSelection {
   effort: string;
   serviceTier?: string;
   routingMode?: 'fixed' | 'adaptive';
+  explicitAutoFallback?: true;
 }
 export interface SessionModelRequest extends ModelSelection {
   sessionId: string;
@@ -51,7 +52,7 @@ export const readSessionModel = (dir: string, id: string) => read<SessionModelRe
 export const readSessionModelRuntime = (dir: string, id: string) => read<SessionModelRuntime>(dir, id, 'runtime');
 export function writeSessionModel(dir: string, sessionId: string, selection: ModelSelection): SessionModelRequest {
   const previous = readSessionModel(dir, sessionId);
-  if (previous && previous.model === selection.model && previous.effort === selection.effort && previous.serviceTier === selection.serviceTier && previous.executor === selection.executor && previous.hookTrust === selection.hookTrust && previous.routingMode === selection.routingMode) return previous;
+  if (previous && previous.model === selection.model && previous.effort === selection.effort && previous.serviceTier === selection.serviceTier && previous.executor === selection.executor && previous.hookTrust === selection.hookTrust && previous.routingMode === selection.routingMode && previous.explicitAutoFallback === selection.explicitAutoFallback) return previous;
   const value = { ...selection, sessionId, revision: randomUUID(), updatedAt: new Date().toISOString() };
   write(dir, sessionId, 'desired', value);
   return value;

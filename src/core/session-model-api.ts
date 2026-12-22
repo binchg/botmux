@@ -6,8 +6,7 @@ import * as sessions from '../services/session-store.js';
 import { config } from '../config.js';
 import { listCodexAppModels } from '../services/codex-app-threads.js';
 import { executorModels } from '../services/model-executor.js';
-import { mixedModels, readMixedPolicy } from '../services/mixed-model-policy.js';
-import { rankMixedRoutes, mixedRouteId } from '../services/mixed-model-policy.js';
+import { mixedModels, readMixedPolicy, rankMixedRoutes, mixedRouteId, retainedPlanRoute } from '../services/mixed-model-policy.js';
 import { MixedModelRouter } from '../services/mixed-model-router.js';
 import { fetchTraexCatalog } from '../services/traex-model-catalog.js';
 import { normalizeSessionExecutor, validateModelSelection } from '../services/session-model-selection.js';
@@ -78,12 +77,19 @@ export function registerSessionModelApi(appId: string): void {
       const health = new MixedModelRouter(policy, path).read();
       const ranked = rankMixedRoutes(policy, catalog, health);
       const recent = policy.keepSessionRoute ? readSuccessfulRoute(config.session.dataDir, params.sessionId) : undefined;
-      jsonRes(res, 200, { ok: true, strategy: 'original_capability_order_actual_admission_bounded_fallback',
-        maxAttempts: policy.maxAttempts, cooldownMs: policy.cooldownMs, queueAdmissionVerified: false, catalogAvailable,
+      const desired = readSessionModel(config.session.dataDir, params.sessionId);
+      const automaticFallback = desired?.routingMode !== 'fixed' && (!policy.explicitFallbackOnly || desired?.explicitAutoFallback === true);
+      const selected = policy.explicitFallbackOnly && !automaticFallback
+        ? retainedPlanRoute(policy, desired ?? recent ?? readSessionModelRuntime(config.session.dataDir, params.sessionId)?.selection)
+        : ranked[0];
+      jsonRes(res, 200, { ok: true, strategy: policy.explicitFallbackOnly ? 'session_model_explicit_fallback' : 'original_capability_order_actual_admission_bounded_fallback',
+        ...(policy.explicitFallbackOnly ? { automaticFallback } : {}),
+        maxAttempts: policy.explicitFallbackOnly && !automaticFallback ? 1 : policy.maxAttempts,
+        cooldownMs: policy.cooldownMs, queueAdmissionVerified: false, catalogAvailable,
         executorOrder: policy.executorOrder ?? null,
         continuation: recent && policy.routes.some(route => mixedRouteId(route) === mixedRouteId(recent))
           ? { route: mixedRouteId(recent), threadId: recent.threadId } : null,
-        selected: ranked[0] ? mixedRouteId(ranked[0]) : null,
+        selected: selected ? mixedRouteId(selected) : null,
         routes: policy.routes.map(route => ({ ...route, id: mixedRouteId(route),
           rank: ranked.indexOf(route) < 0 ? null : ranked.indexOf(route) + 1, health: health[mixedRouteId(route)] ?? null })) });
     } catch (error) { jsonRes(res, 409, { ok: false, error: (error as Error).message }); }
@@ -107,11 +113,12 @@ export function registerSessionModelApi(appId: string): void {
     try {
       const { live, session } = scope(params.sessionId), body = await readJsonBody(req);
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('model_selection_required');
-      const previous = readSessionModel(config.session.dataDir, params.sessionId)
-        ?? readSessionModelRuntime(config.session.dataDir, params.sessionId)?.selection;
-      const executor = normalizeSessionExecutor((body as Record<string, unknown>).executor ?? previous?.executor ?? 'codex-app');
       const env = sessionRoutingEnv(modelApiAppId, live?.initConfig?.env);
       const mixed = readMixedPolicy(env);
+      const previous = readSessionModel(config.session.dataDir, params.sessionId)
+        ?? readSessionModelRuntime(config.session.dataDir, params.sessionId)?.selection
+        ?? (mixed?.explicitFallbackOnly ? retainedPlanRoute(mixed) : undefined);
+      const executor = normalizeSessionExecutor((body as Record<string, unknown>).executor ?? previous?.executor ?? 'codex-app');
       const models = mixed ? mixedModels(mixed) : await executorModels(executor, session.workingDir, live?.initConfig?.cliPathOverride, env);
       // 探测期间可能关闭了会话；落盘前再次核对，不能复活已停用会话。
       scope(params.sessionId);

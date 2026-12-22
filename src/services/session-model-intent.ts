@@ -17,7 +17,7 @@ export function normalizeModelAlias(value: string): string {
 }
 
 /** 提取当前用户明确发出的命令，不能从附带的历史或机器人提示中提权。 */
-export function parseSessionModelIntent(content: string): SessionModelIntent | undefined {
+export function parseSessionModelIntent(content: string, stablePlan = false): SessionModelIntent | undefined {
   const user = /<user_message>\s*([\s\S]*?)\s*<\/user_message>/u.exec(content)?.[1] ?? content;
   const text = user.replace(/```[\s\S]*?```/g, '').replace(/<(quoted_message|history|botmux_executor_handoff)>[\s\S]*?<\/\1>/g, '');
   let example = false;
@@ -32,13 +32,17 @@ export function parseSessionModelIntent(content: string): SessionModelIntent | u
     if (/^(?:请\s*)?(?:(?:本|当前|这个)会话\s*)?(?:恢复|开启|使用)自动选(?:模|择模型)[。！!]?$/u.test(value)) {
       return { routingMode: 'adaptive' };
     }
+    if (stablePlan && /^(?:请\s*)?(?:本会话\s*)?(?:开启|允许)自动降级[。！!]?$/u.test(value)) return { routingMode: 'adaptive' };
+    if (stablePlan && /^(?:请\s*)?(?:本会话\s*)?(?:保持当前模型|固定当前模型|(?:关闭|禁止)自动降级)[。！!]?$/u.test(value)) return { routingMode: 'fixed' };
     const command = /^(?:请|麻烦|帮我)?\s*(?:(?:本|当前|这个|新建)会话\s*)?(?:的?模型\s*[:：]?\s*)?(?:(?:切换|设置|换|改)(?:成|到|为)?|指定(?:使用|为)?|使用|用)\s*(?:模型\s*)?/u.exec(value);
     const bare = /^(?:模型\s*[:：]\s*|gpt\s*[-_]?\s*\d)/iu.test(value);
     if (!command && !bare) continue;
     const body = command ? value.slice(command[0].length) : value.replace(/^模型\s*[:：]\s*/u, '');
     const clause = body.split(/[，,。；;]/u)[0];
     if (/[?？]|哪个|区别|是否|怎么样|会不会|能不能|对比|比较|吗/u.test(clause)) continue;
-    const model = /\b(?:gpt\s*[-_]?\s*\d+(?:\.\d+)?(?:[\s_-]*(?:sol|terra|astra|luna))?(?:[-_][a-z][a-z0-9_.-]*)*|deepseek[\s_-]*(?:v\d+(?:\.\d+)?[\s_-]*)?pro)\b/iu.exec(body)?.[0];
+    const flash = stablePlan && /\b(?:deepseek(?:[\s_-]*(?:v4\.1[\s_-]*)?flash(?:[\s_-]*1214)?)?|flash)\b/iu.test(clause);
+    const model = flash ? 'deepseek-v4.1-flash-1214'
+      : /\b(?:gpt\s*[-_]?\s*\d+(?:\.\d+)?(?:[\s_-]*(?:sol|terra|astra|luna))?(?:[-_][a-z][a-z0-9_.-]*)*|deepseek[\s_-]*(?:v\d+(?:\.\d+)?[\s_-]*)?pro)\b/iu.exec(body)?.[0];
     const provider = /\b(traex|codex(?:-app)?|ark|gateway|llmbox)\b|方舟|网关/iu.exec(body)?.[0]?.toLowerCase();
     const executor = provider === '方舟' || provider === 'ark' ? 'ark' : provider === 'traex' ? 'traex'
       : provider === '网关' || provider === 'gateway' || provider === 'llmbox' ? 'gateway' : provider ? 'codex-app' : undefined;

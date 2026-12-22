@@ -7,6 +7,7 @@ const text = (content: string) => ({ tag: 'div', text: { tag: 'plain_text', cont
 
 /** 展开列出全部 TraeX 模型与单价；切换仍使用现有通道限制和自动降级规则。 */
 export function buildAgentPlanElements(id: string, view: SessionAgentPlanView): any[] {
+  const stable = 'explicitFallbackOnly' in view && view.explicitFallbackOnly;
   const details: any[] = [text(view.tokens), text(view.planSource ? view.catalogLabel : `${view.catalogLabel} · 队列为全局数据，本 bot 排队仅统计本机器人请求`)];
   if (view.speed) details.push(text(view.speed));
   if (view.companyLines) details.push(...view.companyLines.map(text));
@@ -19,10 +20,11 @@ export function buildAgentPlanElements(id: string, view: SessionAgentPlanView): 
   if (view.fresh && view.rootId && view.canSwitch !== false) {
     const choices = view.rows.filter(row => row.catalog?.quota.state !== 'exhausted' && !row.blocked);
     const options = [
-      ...(view.canAutomate ? [{ text: { tag: 'plain_text', content: '自动选模 / 有界降级' }, value: '@adaptive' }] : []),
+      ...(stable ? [{ text: { tag: 'plain_text', content: '保持当前模型' }, value: '@sticky' }] : []),
+      ...(view.canAutomate ? [{ text: { tag: 'plain_text', content: stable ? '开启本会话自动降级' : '自动选模 / 有界降级' }, value: '@adaptive' }] : []),
       ...choices.map(row => ({ text: { tag: 'plain_text', content: `${row.label}${row.catalog?.loadPercent === undefined ? '' : ` · 负载${row.catalog.loadPercent}%`}` }, value: row.id })),
     ];
-    const selected = view.adaptive ? '@adaptive' : view.currentId;
+    const selected = view.adaptive ? '@adaptive' : stable ? '@sticky' : view.currentId;
     if (options.length) details.push({ tag: 'column_set', columns: [{ tag: 'column', width: 'weighted', weight: 1, elements: [
       { tag: 'select_static', placeholder: { tag: 'plain_text', content: '切换本会话模型（下一轮生效）' },
       ...(options.some(option => option.value === selected) ? { initial_option: selected } : {}), options,
@@ -32,7 +34,8 @@ export function buildAgentPlanElements(id: string, view: SessionAgentPlanView): 
   if (view.canSwitch !== false) details.push(text('模型设置在本会话下一轮生效。'));
   return [...view.billing.map(text), ...view.cost.map(text), text(view.quotaLine),
     text(`当前模型 · ${view.planSource ? view.current?.label ?? '等待首轮回执' : agentPlanModelStatus(view.current)} · ${view.queue}`),
-    text(view.next ? `下一降级参考：${view.next.label}\n${agentPlanModelStatus(view.next)}${view.adaptive ? '' : ' · 固定模式暂不自动降级'}` : '下一降级参考：暂无可用候选'),
+    text(stable && !view.adaptive ? '本会话保持当前模型。需要时可手动切换或开启自动降级。'
+      : view.next ? `下一降级参考：${view.next.label}\n${agentPlanModelStatus(view.next)}${view.adaptive ? '' : ' · 固定模式暂不自动降级'}` : '下一降级参考：暂无可用候选'),
     { tag: 'collapsible_panel', expanded: false,
       header: { title: { tag: 'plain_text', content: `模型与额度 · 全部 ${view.planSource ? view.rows.length : view.traexRows.length} 个 ${view.planSource ?? 'TraeX'} / 切换模型` },
         icon: { tag: 'standard_icon', token: 'down-small-ccm_outlined', size: '16px 16px' }, icon_position: 'right', icon_expanded_angle: -180 },

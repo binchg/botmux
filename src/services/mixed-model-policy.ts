@@ -4,8 +4,9 @@ import { isAbsolute } from 'node:path';
 import { TRAEX_MODEL_ORDER } from './traex-adaptive-model.js';
 import { rankTraexCandidates, type TraexCatalogModel } from './traex-model-catalog.js';
 import type { AvailableSessionModel } from './session-model-selection.js';
-import { agentPlanExecutors, agentPlanRoot, isAgentPlanExecutor } from './agent-plan-provider.js';
+import { agentPlanExecutors, agentPlanRoot, isAgentPlanExecutor, stableAgentPlanRoot } from './agent-plan-provider.js';
 import type { ModelExecutor } from './model-executor.js';
+import type { ModelSelection } from './session-model-store.js';
 
 export interface MixedRoute {
   executor: ModelExecutor;
@@ -18,10 +19,16 @@ export interface MixedRoute {
 export interface MixedPolicy {
   routes: MixedRoute[]; maxAttempts: number; cooldownMs: number;
   modelOrder?: string[]; gatewayOnlyModels?: string[];
-  executorOrder?: ModelExecutor[]; keepSessionRoute?: boolean; strictModelOrder?: boolean;
+  executorOrder?: ModelExecutor[]; keepSessionRoute?: boolean; strictModelOrder?: boolean; explicitFallbackOnly?: boolean;
 }
 const executors = ['traex', 'codex-app', 'ark', 'gateway'];
 export const mixedRouteId = (route: Pick<MixedRoute, 'executor' | 'model'>) => `${route.executor}:${route.model}`;
+
+/** 固定会话保留已选模型。新会话按套餐顺序选首项，当前负载只用于显式降级。 */
+export function retainedPlanRoute(policy: MixedPolicy, selection?: ModelSelection): MixedRoute | undefined {
+  return policy.routes.find(route => route.executor === selection?.executor && route.model === selection?.model && route.effort === selection?.effort)
+    ?? rankMixedRoutes(policy, [], {})[0];
+}
 
 /** 缺少开关时完全不介入；非法配置拒绝运行，不静默回退到全局配置。 */
 export function readMixedPolicy(env = process.env): MixedPolicy | undefined {
@@ -63,8 +70,10 @@ export function readMixedPolicy(env = process.env): MixedPolicy | undefined {
   }
   if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 6
     || !Number.isFinite(cooldownMs) || cooldownMs < 1000 || cooldownMs > 3600000) throw new Error('invalid_mixed_limits');
+  const stable = !!stableAgentPlanRoot(env);
   return { routes, maxAttempts, cooldownMs, modelOrder: value.modelOrder, gatewayOnlyModels: value.gatewayOnlyModels,
-    executorOrder: value.executorOrder, keepSessionRoute: value.keepSessionRoute, strictModelOrder: value.strictModelOrder };
+    executorOrder: value.executorOrder, keepSessionRoute: stable || value.keepSessionRoute, strictModelOrder: value.strictModelOrder,
+    ...(stable ? { explicitFallbackOnly: true } : {}) };
 }
 
 /** 不根据测速自评分改变能力顺序；未知负载仅标为待探测，不能称为空闲或排队。 */

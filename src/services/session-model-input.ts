@@ -1,4 +1,4 @@
-import { isAgentPlanExecutor } from './agent-plan-provider.js';
+import { isAgentPlanExecutor, stableAgentPlanRoot } from './agent-plan-provider.js';
 import type { ModelExecutor } from './model-executor.js';
 import { normalizeModelAlias, parseSessionModelIntent } from './session-model-intent.js';
 import { validateModelSelection, type AvailableSessionModel } from './session-model-selection.js';
@@ -11,7 +11,7 @@ export interface ModelInputOptions {
   defaults: () => ModelSelection;
   models: (executor: ModelExecutor) => Promise<AvailableSessionModel[]>;
   deliver: (content: string, changed: boolean) => void;
-  notice: (content: string, failed?: boolean) => void;
+  notice: (content: string, terminal?: boolean) => void;
 }
 
 /** 本会话自然语言模型指令入口；无匹配消息保持原样透传。 */
@@ -28,7 +28,8 @@ export class SessionModelInput {
     const generation = this.generation;
     this.chain = this.chain.then(async () => {
       if (generation !== this.generation) return;
-      const intent = parseSessionModelIntent(content);
+      const stablePlan = !!stableAgentPlanRoot();
+      const intent = parseSessionModelIntent(content, stablePlan);
       if (!intent) { this.options.deliver(content, false); return; }
       const { dataDir, sessionId } = this.options;
       const before = readSessionModel(dataDir, sessionId);
@@ -46,8 +47,16 @@ export class SessionModelInput {
       const effort = intent.effort ?? (selected.supportedReasoningEfforts.some(level => level.reasoningEffort === previous.effort)
         ? previous.effort : selected.defaultReasoningEffort);
       const selection = validateModelSelection({ ...intent, model: selected.id ?? selected.configName ?? selected.model,
-        routingMode: intent.routingMode ?? previous.routingMode ?? (executor === 'traex' ? 'adaptive' : 'fixed'), executor: selected.executor ?? executor, effort }, models, previous);
+        routingMode: intent.routingMode ?? previous.routingMode ?? (executor === 'traex' ? 'adaptive' : 'fixed'), executor: selected.executor ?? executor, effort }, models, previous, intent.routingMode === 'adaptive');
       const request = writeSessionModel(dataDir, sessionId, selection);
+      // 单行纯开关只更新本地策略，下一条任务才消耗模型用量。
+      const userText = /<user_message>\s*([\s\S]*?)\s*<\/user_message>/u.exec(content)?.[1] ?? content;
+      if (stablePlan && intent.routingMode && !intent.model && !userText.trim().includes('\n')) {
+        this.options.notice(selection.explicitAutoFallback
+          ? '本会话已开启自动降级，后续任务遇到上游拒绝准入时可按套餐顺序切换。'
+          : `本会话将继续使用 ${selection.model}，已关闭自动降级。`, true);
+        return;
+      }
       const runtime = readSessionModelRuntime(dataDir, sessionId);
       const changed = runtime?.revision !== request.revision;
       this.options.notice(`已接收本会话设置：${selection.model} · ${selection.effort} · ${selection.serviceTier === 'priority' ? 'fast' : '标准速度（非 fast）'}；自动应用并接续，无需再次发送“继续”。`);

@@ -37,3 +37,24 @@ it.each(['success', 'cancel', 'unsupported'])('目录等待后的输入处理：
     expect(readSessionModel(root, 's')).toBeUndefined();
   }
 });
+
+it('方舟套餐的独立降级开关在本地生效，不提交付费回合', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'model-input-plan-')); roots.push(root);
+  try {
+    vi.stubEnv('ARK_AGENT_PLAN_ROOT', root);
+    vi.stubEnv('ARK_AGENT_PLAN_APP_ID', 'cli_plan');
+    vi.stubEnv('BOTMUX_LARK_APP_ID', 'cli_plan');
+    vi.stubEnv('ARK_AGENT_PLAN_STICK_TO_MODEL', '1');
+    const deliver = vi.fn(), notice = vi.fn();
+    const input = new SessionModelInput({ dataDir: root, sessionId: 's',
+      models: async () => [{ ...catalog[0], executor: 'agent-plan-codex' }],
+      defaults: () => ({ executor: 'agent-plan-codex', model: 'gpt-6.1-sol', effort: 'xhigh' }), deliver, notice });
+    input.receive('开启自动降级');
+    await vi.waitFor(() => expect(notice).toHaveBeenCalledWith(expect.stringContaining('已开启自动降级'), true));
+    expect(readSessionModel(root, 's')).toHaveProperty('explicitAutoFallback', true);
+    input.receive('关闭自动降级');
+    await vi.waitFor(() => expect(notice).toHaveBeenCalledWith(expect.stringContaining('已关闭自动降级'), true));
+    expect(readSessionModel(root, 's')).toHaveProperty('routingMode', 'fixed');
+    expect(deliver).not.toHaveBeenCalled();
+  } finally { vi.unstubAllEnvs(); }
+});

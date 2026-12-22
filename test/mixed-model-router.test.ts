@@ -132,6 +132,34 @@ it('只在准入失败时降级一次，保存通道冷却与真实测速', asyn
   expect(router.read()['ark:ep-real']).toMatchObject({ reason: 'completed', firstTokenMs: 1234 });
 });
 
+it('套餐默认保留模型，即使旧配置是 adaptive 且当前模型冷却', async () => {
+  const { options } = fixture();
+  const routes = [
+    { executor: 'deepseek-harness', model: 'flash', policyModel: 'flash', effort: 'none' },
+    { executor: 'agent-plan-codex', model: 'sol', policyModel: 'sol', effort: 'xhigh' },
+  ] satisfies MixedPolicy['routes'];
+  const router = new MixedModelRouter({ ...policy, routes, explicitFallbackOnly: true, keepSessionRoute: true }, join(options.dataDir, 'plan-health.json'));
+  const current = { executor: 'agent-plan-codex', model: 'sol', effort: 'xhigh', routingMode: 'adaptive' } as const;
+  writeSessionModel(options.dataDir, options.sessionId, current);
+  options.run.mockRejectedValue(new MixedProviderUnavailable('429'));
+  await expect(router.run(options)).rejects.toThrow('保留 sol');
+  expect(options.run).toHaveBeenCalledTimes(1);
+  expect(readSessionModel(options.dataDir, options.sessionId)).toMatchObject({ ...current, routingMode: 'fixed' });
+  expect(router.read()['agent-plan-codex:sol'].blockedUntil).toBeGreaterThan(Date.now());
+  await expect(router.run(options)).rejects.toThrow('保留 sol');
+  expect(options.run).toHaveBeenCalledTimes(2);
+
+  const models = mixedModels(router.policy);
+  expect(validateModelSelection({ effort: 'xhigh', routingMode: 'adaptive' }, models, current, false)).not.toHaveProperty('explicitAutoFallback');
+  const enabled = validateModelSelection({ routingMode: 'adaptive' }, models, current);
+  expect(enabled.explicitAutoFallback).toBe(true);
+  writeSessionModel(options.dataDir, options.sessionId, enabled);
+  options.run.mockReset().mockResolvedValue(undefined);
+  await router.run(options);
+  expect(readSessionModel(options.dataDir, options.sessionId)).toMatchObject({ model: 'flash', routingMode: 'adaptive', explicitAutoFallback: true });
+  expect(validateModelSelection({ routingMode: 'fixed' }, models, current)).not.toHaveProperty('explicitAutoFallback');
+});
+
 it.each(['tool', 'ordinary', 'fixed', 'cancel', 'revision'])('%s 边界不自动切换或重放', async kind => {
   const { router, options } = fixture(), controller = new AbortController(); options.signal = controller.signal;
   options.safe = () => kind !== 'tool';
