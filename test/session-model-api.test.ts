@@ -1,4 +1,5 @@
 import * as globals from '../src/global-config.js';
+import * as registry from '../src/bot-registry.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -34,6 +35,27 @@ it('混合目录只从目标会话的机器人环境读取，守护进程无需�
   expect(probe.listCodexAppModels).not.toHaveBeenCalled();
 });
 async function update(id: string, body: unknown) { const r = await fetch(`http://127.0.0.1:${server.port}/api/sessions/${id}/model`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}); return { code:r.status, body:await r.json() }; }
+it('休眠会话可读套餐队列和模型，个人 Codex 选择失败且不探测个人目录', async () => {
+  const appId = 'cli_agentplan', a = session(), path = join(dir, 'plan-routes.json');
+  a.larkAppId = appId;
+  sessions.updateSession(a);
+  registerSessionModelApi(appId);
+  writeFileSync(path, JSON.stringify({ version: 1, routes: [
+    { executor: 'deepseek-harness', model: 'flash', policyModel: 'flash', effort: 'none' },
+    { executor: 'agent-plan-codex', model: 'sol', policyModel: 'sol', effort: 'high' },
+  ] }));
+  vi.spyOn(registry, 'getAllBots').mockReturnValue([{ config: { larkAppId: appId, env: {
+    ARK_AGENT_PLAN_ROOT: dir, ARK_AGENT_PLAN_APP_ID: appId, ARK_AGENT_PLAN_DENY_PERSONAL_CODEX: '1',
+    MIXED_MODEL_ROUTES_FILE: path, MIXED_MODEL_HEALTH_FILE: join(dir, 'health.json'),
+  } } } as ReturnType<typeof registry.getAllBots>[number]]);
+  const url = `http://127.0.0.1:${server.port}/api/sessions/${a.sessionId}/model`;
+  expect(await (await fetch(`${url}/routes`)).json()).toMatchObject({ ok: true, selected: 'deepseek-harness:flash' });
+  expect(await (await fetch(`${url}/list?executor=codex-app`)).json()).toMatchObject({ ok: true, mixed: true,
+    models: [{ executor: 'deepseek-harness' }, { executor: 'agent-plan-codex' }] });
+  expect((await update(a.sessionId, { executor: 'codex-app', model: 'synthetic-a' })).code).toBe(409);
+  expect((await update(a.sessionId, { executor: 'agent-plan-codex', model: 'agent-plan-codex:sol', effort: 'high' })).code).toBe(200);
+  expect(probe.listCodexAppModels).not.toHaveBeenCalled();
+});
 it('only queues the legacy target for safe idle reload, without changing other session records', async () => {
   const a = session(), b = session(), send = vi.fn(); vi.spyOn(workers,'findActiveBySessionId').mockImplementation(id => id===a.sessionId ? {session:a,worker:{send,killed:false}} as any : undefined);
   const r = await update(a.sessionId,{model:'synthetic-a',effort:'xhigh',serviceTier:'priority'});

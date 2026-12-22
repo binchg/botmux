@@ -1,4 +1,5 @@
 import { invalidateGlobalConfigCache, readGlobalConfig } from '../global-config.js';
+import { getAllBots } from '../bot-registry.js';
 import { ipcRoute, readJsonBody, jsonRes } from './dashboard-ipc-server.js';
 import { findActiveBySessionId, listActiveSessions } from './worker-pool.js';
 import * as sessions from '../services/session-store.js';
@@ -19,6 +20,15 @@ export function assertSessionModelScope(session: Session | undefined, appId: str
   if (session.cliId !== 'codex-app') throw new Error('session_model_requires_codex_app');
   if (adopted) throw new Error('adopt_model_switch_unsupported');
 }
+
+/** 专属套餐和个人额度禁用策略在会话休眠、没有 worker 配置时仍然生效。 */
+function sessionRoutingEnv(appId: string, liveEnv?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env = { ...process.env, ...liveEnv };
+  const configured = getAllBots().find(bot => bot.config.larkAppId === appId)?.config.env;
+  if (!configured?.ARK_AGENT_PLAN_ROOT && configured?.ARK_AGENT_PLAN_DENY_PERSONAL_CODEX !== '1') return env;
+  return { ...env, ...configured, BOTMUX_LARK_APP_ID: appId };
+}
+
 let registered = false;
 let modelApiAppId = '';
 export function registerSessionModelApi(appId: string): void {
@@ -59,7 +69,7 @@ export function registerSessionModelApi(appId: string): void {
   ipcRoute('GET', '/api/sessions/:sessionId/model/routes', async (_req, res, params) => {
     try {
       const { live } = scope(params.sessionId);
-      const env = { ...process.env, ...live?.initConfig?.env };
+      const env = sessionRoutingEnv(modelApiAppId, live?.initConfig?.env);
       const policy = readMixedPolicy(env), path = env.MIXED_MODEL_HEALTH_FILE;
       if (!policy || !path) throw new Error('mixed_routing_not_enabled');
       let catalog: Awaited<ReturnType<typeof fetchTraexCatalog>> = [];
@@ -84,7 +94,7 @@ export function registerSessionModelApi(appId: string): void {
       const selected = new URL(req.url!, 'http://localhost').searchParams.get('executor')
         ?? readSessionModel(config.session.dataDir, params.sessionId)?.executor ?? 'codex-app';
       const executor = normalizeSessionExecutor(selected);
-      const env = { ...process.env, ...live?.initConfig?.env };
+      const env = sessionRoutingEnv(modelApiAppId, live?.initConfig?.env);
       const mixed = readMixedPolicy(env);
       const models = mixed ? mixedModels(mixed) : await executorModels(executor, session.workingDir, live?.initConfig?.cliPathOverride, env);
       jsonRes(res, 200, { ok: true, executor, mixed: !!mixed, models: models.map(m => ({ model: mixed ? m.id : m.configName ?? m.model,
@@ -100,7 +110,7 @@ export function registerSessionModelApi(appId: string): void {
       const previous = readSessionModel(config.session.dataDir, params.sessionId)
         ?? readSessionModelRuntime(config.session.dataDir, params.sessionId)?.selection;
       const executor = normalizeSessionExecutor((body as Record<string, unknown>).executor ?? previous?.executor ?? 'codex-app');
-      const env = { ...process.env, ...live?.initConfig?.env };
+      const env = sessionRoutingEnv(modelApiAppId, live?.initConfig?.env);
       const mixed = readMixedPolicy(env);
       const models = mixed ? mixedModels(mixed) : await executorModels(executor, session.workingDir, live?.initConfig?.cliPathOverride, env);
       // 探测期间可能关闭了会话；落盘前再次核对，不能复活已停用会话。
