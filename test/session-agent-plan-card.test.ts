@@ -77,11 +77,12 @@ it('旧目录保留可见状态但不提供模型切换控件', () => {
 it('精简卡首屏去重，合并选模与档位并写入原会话', () => {
   Object.assign(f.view, { explicitFallbackOnly: true, planSource: '方舟套餐', adaptive: false,
     quotaLine: '月余 $481.72/$483.87 · 9天刷新', tokens: '话题 18.88M Token · 估 $0.31 · 命中 98.9%',
-    tokenBreakdown: '入 18.78M · 出 99.93K', createdAt: '2026-01-01T00:00:00Z',
+    tokenBreakdown: '入 18.78M · 出 99.93K', createdAt: '2026-01-01T00:00:00Z', runtimeSeconds: 120,
     queue: '上游排队人数未提供', cacheDetails: '缓存 18,560,384 Token', companyLines: ['月已用 $2.15 · 日均 $0.10 · 月末估 $3.10'] });
+  writeSessionModelRuntime(dir, { sessionId: 'one', pid: process.pid, phase: 'ready', selection });
   const elements = sessionAgentPlanCardElements(dir, 'one', 'stream-card', { workingDir: 'repo', state: sessionModelStatus(dir, 'one') });
   expect(elements[0].text.content.split('\n')).toEqual([
-    '📁 repo · gpt-a XH', f.view.quotaLine, expect.stringMatching(/^创建 .+ · 运行 \d+秒$/), f.view.tokens,
+    '📁 repo · gpt-a XH', f.view.quotaLine, expect.stringMatching(/^创建 .+ · 运行 2分$/), f.view.tokens,
   ]);
   const panel = elements[1];
   expect(panel).toMatchObject({ tag: 'collapsible_panel', expanded: false });

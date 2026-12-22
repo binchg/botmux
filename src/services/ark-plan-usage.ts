@@ -61,7 +61,8 @@ export function readArkPlanQuota(root: string, env: NodeJS.ProcessEnv, now: numb
 }
 
 interface Usage { input: number; output: number; cacheRead: number; calls: number; offset: number; inode: number;
-  byModel: Map<string, PricedTokens>; tools: Set<string>; context?: number; contextWindow?: number }
+  byModel: Map<string, PricedTokens>; tools: Set<string>; context?: number; contextWindow?: number;
+  runningMs: number; turnStarted?: number }
 const dshStats = new Map<string, Usage>();
 function dshUsage(root: string, thread: string): Usage | undefined {
   try {
@@ -72,7 +73,8 @@ function dshUsage(root: string, thread: string): Usage | undefined {
     const stat = statSync(path);
     let usage = dshStats.get(path);
     if (!usage || usage.inode !== stat.ino || usage.offset > stat.size) {
-      usage = { inode: stat.ino, offset: 0, input: 0, output: 0, cacheRead: 0, calls: 0, byModel: new Map(), tools: new Set() };
+      usage = { inode: stat.ino, offset: 0, input: 0, output: 0, cacheRead: 0, calls: 0,
+        byModel: new Map(), tools: new Set(), runningMs: 0 };
       if (dshStats.size >= 128) dshStats.delete(dshStats.keys().next().value!);
       dshStats.set(path, usage);
     }
@@ -82,6 +84,12 @@ function dshUsage(root: string, thread: string): Usage | undefined {
         const row = JSON.parse(line);
         if (row.type === 'tool/call' && typeof row.data?.callId === 'string') target.tools.add(row.data.callId);
         if (row.type === 'request/context') target.contextWindow = quantity(row.data?.contextWindow);
+        if (row.type === 'turn/start') target.turnStarted = quantity(row.time);
+        if (row.type === 'turn/end' && target.turnStarted !== undefined) {
+          const end = quantity(row.time);
+          if (end !== undefined && end >= target.turnStarted) target.runningMs += end - target.turnStarted;
+          target.turnStarted = undefined;
+        }
         if (row.type !== 'assistant/message') return;
         const data = row.data?.usage;
         const input = quantity(data?.inputTokens), output = quantity(data?.outputTokens);
@@ -114,7 +122,7 @@ const cacheHit = (cache: number | undefined, input: number) => cache !== undefin
   ? ` · 命中率 ${(cache / input * 100).toFixed(1)}%` : '';
 const compactCount = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 });
 
-interface UsageLines { summary: string; breakdown?: string; cacheDetails?: string; context?: string }
+interface UsageLines { summary: string; breakdown?: string; cacheDetails?: string; context?: string; runtimeSeconds?: number }
 
 function usageLines(input: number, output: number, cache: number | undefined, compact: boolean): UsageLines {
   const hit = cacheHit(cache, input);
@@ -144,8 +152,10 @@ export function arkPlanTokenLines(root: string, executor?: ModelExecutor, thread
 }
 
 /** 合计此话题已关联且可读的方舟线程。费用只按实际模型、缓存和用量做参考估计。 */
-export function arkPlanTopicUsage(root: string, threads: ReadonlyMap<string, ModelExecutor>, active?: string, prices?: PriceSnapshot): UsageLines {
+export function arkPlanTopicUsage(root: string, threads: ReadonlyMap<string, ModelExecutor>, active?: string, prices?: PriceSnapshot,
+  running = false, now = Date.now()): UsageLines {
   let input = 0, output = 0, cached = 0, counted = 0, read = 0, tools = 0, pricedTokens = 0, usd = 0;
+  let runningMs = 0;
   let contextTokens: number | undefined, contextWindow: number | undefined;
   let incomplete = false;
   for (const [thread, executor] of threads) {
@@ -159,7 +169,12 @@ export function arkPlanTopicUsage(root: string, threads: ReadonlyMap<string, Mod
       counted++;
       read++;
       tools += usage.tools.size;
-      if (thread === active) { contextTokens = usage.context; contextWindow = usage.contextWindow; }
+      runningMs += usage.runningMs;
+      if (thread === active) {
+        contextTokens = usage.context;
+        contextWindow = usage.contextWindow;
+        if (running && usage.turnStarted !== undefined) runningMs += Math.max(0, now - usage.turnStarted);
+      }
       for (const [model, tokens] of usage.byModel) {
         const price = prices && matchReferencePrice(model, prices.prices);
         if (!price) continue;
@@ -169,13 +184,14 @@ export function arkPlanTopicUsage(root: string, threads: ReadonlyMap<string, Mod
     } else if (executor === 'agent-plan-codex') {
       const path = findCodexRolloutBySessionId(thread, join(root, 'codex', 'sessions'));
       if (!path) continue;
-      const stats = readCodexSessionStatistics(path);
+      const stats = readCodexSessionStatistics(path, now, running && active === thread);
       if (!stats || stats.inputTokens === undefined || stats.outputTokens === undefined) continue;
       const cost = readThreadReferenceCost(path, prices);
       input += cost?.usage.input ?? stats.inputTokens;
       output += cost?.usage.output ?? stats.outputTokens;
       read++;
       tools += stats.tools;
+      runningMs += stats.runningMs;
       if (thread === active) { contextTokens = stats.contextTokens; contextWindow = stats.contextWindowTokens; }
       if (stats.cachedTokens !== undefined) { cached += cost?.usage.cached ?? stats.cachedTokens; counted++; }
       if (!cost) continue;
@@ -194,7 +210,9 @@ export function arkPlanTopicUsage(root: string, threads: ReadonlyMap<string, Mod
   const hit = counted === read ? cacheHit(cached, input).replace(' · 命中率 ', '') : '';
   const context = contextTokens === undefined || !contextWindow ? undefined
     : `上下文 ${compactCount.format(contextTokens)}/${Math.round(contextTokens / contextWindow * 100)}%`;
+  const seconds = Math.floor(runningMs / 1000);
+  const runtimeSeconds = seconds >= 60 ? seconds - seconds % 60 : seconds || undefined;
   return { summary: [`话题 ${compactCount.format(total)} Token${partial ? '（部分）' : ''}`, estimate,
     hit && `命中 ${hit}`, tools > 0 ? `工具 ${tools}次` : undefined].filter(Boolean).join(' · '),
-    breakdown: usage.summary, cacheDetails: usage.cacheDetails, context };
+    breakdown: usage.summary, cacheDetails: usage.cacheDetails, context, runtimeSeconds };
 }

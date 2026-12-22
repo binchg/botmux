@@ -36,10 +36,12 @@ describe('方舟 Agent Plan', () => {
       const directory = join(root, 'dsh', 'sessions', 'cwd', id);
       mkdirSync(directory, { recursive: true });
       const rows = [
+        { type: 'turn/start', time: 1000 },
         { type: 'tool/call', data: { callId: 'call' } },
         { type: 'request/context', data: { contextWindow: 10000 } },
         { type: 'assistant/message', data: { message: { source: { model } },
           usage: { inputTokens: 960, cacheReadTokens: 40, outputTokens: 100 } } },
+        { type: 'turn/end', time: 25_000 },
       ];
       writeFileSync(join(directory, 'session.v4.jsonl'), rows.map(x => JSON.stringify(x)).join('\n') + '\n');
     }
@@ -54,6 +56,7 @@ describe('方舟 Agent Plan', () => {
     expect(usage.context).toBe('上下文 1.1K/11%');
     expect(usage.breakdown).toBe('入 2K · 出 200');
     expect(usage.cacheDetails).toBe('缓存 80 Token');
+    expect(usage.runtimeSeconds).toBe(48);
   });
 
   it('机器人、候选和个人账号配置相互隔离', () => {

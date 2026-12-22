@@ -142,7 +142,8 @@ export function sessionAgentPlanView(dir: string, id: string, now = Date.now()) 
       }
       if (thread && current && isAgentPlanExecutor(current.executor)) threads.set(thread, current.executor);
     }
-    const usage = compact ? arkPlanTopicUsage(root, threads, thread, pricesFor(`${dir}:${appId}`, scopedEnv, now))
+    const usage = compact ? arkPlanTopicUsage(root, threads, thread, pricesFor(`${dir}:${appId}`, scopedEnv, now),
+      state.runnerAlive && state.runtime?.phase === 'running', now)
       : arkPlanTokenLines(root, current?.executor, thread);
     const currentId = current ? agentPlanRouteKey(current) : '';
     const quota = readArkPlanQuota(root, scopedEnv, now);
@@ -154,7 +155,7 @@ export function sessionAgentPlanView(dir: string, id: string, now = Date.now()) 
       billing: policy.explicitFallbackOnly ? [] : ['方舟 Agent Plan · 两个驱动共用套餐额度'],
       cost: companyLines ? [] : quota.slice(1), companyLines: companyLines?.details, priority, speed,
       factors: company?.models, canSwitch: true, tokens: usage.summary, tokenBreakdown: usage.breakdown,
-      cacheDetails: usage.cacheDetails, context: usage.context, createdAt: session.createdAt,
+      cacheDetails: usage.cacheDetails, context: usage.context, createdAt: session.createdAt, runtimeSeconds: usage.runtimeSeconds,
       modelOrder: policy.modelOrder ?? policy.routes.map(route => route.model),
       currentId, current: choices.rows.find(row => row.id === currentId),
       adaptive: policy.explicitFallbackOnly ? state.desired?.explicitAutoFallback === true && state.desired.routingMode === 'adaptive'
