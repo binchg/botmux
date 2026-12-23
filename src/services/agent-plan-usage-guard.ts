@@ -8,7 +8,7 @@ const tokenLimit = 20_000_000;
 const costLimit = 2;
 
 interface MinuteUsage { minute: number; tokens: number; cost?: number; receipts: number }
-export interface PlanUsageAlert { reason: 'surge' | 'cumulative'; minutes: number; tokens: number; estimatedUsd?: number }
+export interface PlanUsageAlert { reason: 'surge' | 'cumulative' | 'workday-budget'; minutes: number; tokens: number; estimatedUsd?: number }
 
 const median = (values: number[]) => values.sort((a, b) => a - b)[Math.floor((values.length - 1) / 2)] ?? 0;
 

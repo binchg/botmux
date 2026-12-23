@@ -11,6 +11,7 @@ import { userTextInput, writeLine } from './app-runner-protocol.js';
 import type { AppServerClient } from './app-runner-client.js';
 import type { ActiveTurn, JsonObject } from './app-runner-types.js';
 import type { ModelExecutor } from './model-executor.js';
+import { budgetMoney, claimWorkdayBudget, readWorkdayBudget, workdayBudgetHits, type PlanBudgetHit } from './agent-plan-workday-budget.js';
 
 interface PlanGuardOptions {
   root: string;
@@ -53,26 +54,31 @@ function nativePath(options: PlanGuardOptions): string | undefined {
 }
 
 /** 仅在真实活动、仍处于原用户指令版本时干预，复用已有同轮 steer 队列。 */
-function notifyGuard(options: PlanGuardOptions, alert: PlanUsageAlert, at: number): void {
+function notifyGuard(options: PlanGuardOptions, alert: PlanUsageAlert, at: number, budget?: PlanBudgetHit[]): void {
   const { turn, client, threadId, root, sessionId, executor, emit } = options;
   const epoch = turn.guidanceEpoch, turnId = turn.turnId;
   if (!turnId) return;
   turn.steerChain = turn.steerChain.then(async () => {
     if (turn.finished || turn.userInterrupted || turn.criticalHookFailure || turn.modelSwitchPending
       || turn.turnId !== turnId || turn.guidanceEpoch !== epoch || turn.pendingSteers.length || turn.finalText.trim()) return;
+    const claimed = budget?.filter(hit => claimWorkdayBudget(root, hit, 'steer', at));
+    if (budget && !claimed?.length) return;
     const receipt = { ...alert, threadId, turnId, at };
     const note = `${alert.reason === 'surge' ? '连续用量偏高' : '本轮累计用量偏高'} · ${formatAgentPlanTokens(alert.tokens)} Token`
       + (alert.estimatedUsd === undefined ? '' : ` · 参考 $${alert.estimatedUsd.toFixed(2)}`);
+    const instruction = claimed?.length
+      ? `【方舟共享预算】${claimed.map(hit => `${hit.kind === 'day' ? '今日' : '本小时'} ${budgetMoney(hit.used, hit.limit)}`).join(' · ')}。当前话题是仍在执行的主要消耗方。\n${planConvergenceInstruction}`
+      : planConvergenceInstruction;
     if (executor === 'deepseek-harness') {
       writePlanGuardReceipt(root, sessionId, { ...receipt, result: 'next-user-turn' });
-      emit('progress', { content: `${note}。已为下次追问登记收敛检查。`, turnId, startedAtMs: turn.startedAtMs,
+      if (!claimed?.length) emit('progress', { content: `${note}。已为下次追问登记收敛检查。`, turnId, startedAtMs: turn.startedAtMs,
         updatedAtMs: at, complete: true, routingNotice: true });
       return;
     }
     try {
-      await client.request('turn/steer', { threadId, expectedTurnId: turnId, input: userTextInput(planConvergenceInstruction) });
+      await client.request('turn/steer', { threadId, expectedTurnId: turnId, input: userTextInput(instruction) });
       writePlanGuardReceipt(root, sessionId, { ...receipt, result: 'steered' });
-      if (!turn.finished) emit('progress', { content: `${note}。已提醒当前模型回到主线，收敛后续工具调用。`,
+      if (!claimed?.length && !turn.finished) emit('progress', { content: `${note}。已提醒当前模型回到主线，收敛后续工具调用。`,
         turnId, startedAtMs: turn.startedAtMs, updatedAtMs: at, complete: true, routingNotice: true });
     } catch {
       writePlanGuardReceipt(root, sessionId, { ...receipt, result: 'unavailable' });
@@ -87,6 +93,7 @@ export function startAppRunnerPlanGuard(options: PlanGuardOptions) {
   let cursor = 0, inode: number | undefined, path: string | undefined;
   const seenResponses = new Set<string>();
   let pricesAt = 0, price: ReferencePrice | undefined;
+  let lastBudgetCheck = 0;
   try {
     path = nativePath(options);
     if (path) { const stat = statSync(path); cursor = stat.size; inode = stat.ino; }
@@ -95,6 +102,17 @@ export function startAppRunnerPlanGuard(options: PlanGuardOptions) {
     if (!options.turn.turnId || options.turn.finished || options.turn.modelSwitchPending || options.turn.userInterrupted) return;
     const now = Date.now();
     try {
+      // 并行话题都可继续，只干预采集器选定的主要消耗方，且与通知分别去重。
+      if (now >= lastBudgetCheck && !options.turn.pendingSteers.length) {
+        const budget = readWorkdayBudget(options.root, process.env.ARK_AGENT_PLAN_APP_ID ?? '', now);
+        const hits = budget?.recipient === options.sessionId ? workdayBudgetHits(budget, now) : [];
+        if (hits.length) {
+          lastBudgetCheck = now + 10 * 60_000;
+          notifyGuard(options, { reason: 'workday-budget', minutes: 0, tokens: 0 }, now, hits);
+          return;
+        }
+        lastBudgetCheck = now + 30_000;
+      }
       path ??= nativePath(options);
       if (!path) return;
       const stat = statSync(path);

@@ -69,7 +69,8 @@ export function buildCompactAgentPlanCard(id: string, view: SessionAgentPlanView
     steered: '用量异常 · 已提醒当前模型收敛', 'next-user-turn': '用量异常 · 下次追问时附上收敛提醒',
     acknowledged: '用量异常 · 收敛提醒已送达', unavailable: '用量异常 · 同轮提醒未送达',
   }[view.usageGuard.result] : undefined;
-  const details = [rates.join(' › '), breakdown, ...(view.companyLines ?? []), ...view.cost, view.speed, guard].filter(Boolean);
+  const workday = 'workdayBudget' in view ? view.workdayBudget : undefined;
+  const details = [rates.join(' › '), breakdown, workday, ...(view.companyLines ?? []), ...view.cost, view.speed, guard].filter(Boolean);
   const elements: any[] = details.length ? [text(details.join('\n'))] : [];
   if (view.fresh && view.rootId && view.canSwitch !== false) {
     const choices = rows.filter(row => row.catalog?.quota.state !== 'exhausted' && !row.blocked);

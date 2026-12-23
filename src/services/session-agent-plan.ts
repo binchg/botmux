@@ -21,6 +21,7 @@ import { readCodexSessionStatistics } from './codex-session-statistics.js';
 import { readTraexPlanTelemetry, type TraexWeeklyQuota } from './traex-plan-telemetry.js';
 import { fetchReferencePrices, referencePriceLabel, rememberPlanPrices, type PriceSnapshot } from './agent-plan-prices.js';
 import { readPlanGuardReceipt } from './agent-plan-guard-state.js';
+import { readWorkdayBudget, workdayBudgetSummary } from './agent-plan-workday-budget.js';
 import { readThreadReferenceCost, threadCostLines } from './agent-plan-cost.js';
 
 interface CatalogSnapshot {
@@ -147,6 +148,7 @@ export function sessionAgentPlanView(dir: string, id: string, now = Date.now()) 
       if (thread && current && isAgentPlanExecutor(current.executor)) threads.set(thread, current.executor);
     }
     const guard = compact ? readPlanGuardReceipt(root, id) : undefined;
+    const workdayBudget = compact ? readWorkdayBudget(root, appId, now) : undefined;
     const priceScope = { root, models: policy.routes.map(row => row.model) };
     const usage = compact ? arkPlanTopicUsage(root, threads, thread, pricesFor(`${dir}:${appId}`, scopedEnv, now, priceScope),
       state.runnerAlive && state.runtime?.phase === 'running', now)
@@ -164,6 +166,7 @@ export function sessionAgentPlanView(dir: string, id: string, now = Date.now()) 
       cacheDetails: usage.cacheDetails, context: usage.context, createdAt: session.createdAt, runtimeSeconds: usage.runtimeSeconds,
       usageGuard: guard && now - guard.at <= 86_400_000 && guard.threadId === thread
         ? { at: guard.at, result: guard.result } : undefined,
+      workdayBudget: workdayBudget && workdayBudgetSummary(workdayBudget, now),
       modelOrder: policy.modelOrder ?? policy.routes.map(route => route.model),
       selectionRevision: state.desired?.revision, currentEffort: current?.effort,
       runtimePhase: state.runtime?.phase,
