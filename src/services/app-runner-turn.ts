@@ -14,6 +14,8 @@ import { waitForMixedTurn } from './mixed-model-admission.js';
 import { preparePlanTurnContext } from './agent-plan-context.js';
 import { isAgentPlanExecutor, stableAgentPlanRoot } from './agent-plan-provider.js';
 import { createPlanProgress } from './app-runner-plan-progress.js';
+import { startAppRunnerPlanGuard } from './app-runner-plan-guard.js';
+import { pendingPlanGuard } from './agent-plan-guard-state.js';
 
 function isModelNotFound(message?: string): boolean {
   if (!message) return false;
@@ -66,7 +68,8 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
   const hookTrustIssue = await currentHookTrustIssue();
   if (hookTrustIssue) throw new Error(hookTrustIssue);
   const { client, activeExecutor, activeHookTrust, defaultThreadModel, defaultThreadEffort, defaultServiceTier } = context;
-  const stablePlan = isAgentPlanExecutor(activeExecutor) && !!stableAgentPlanRoot();
+  const planRoot = isAgentPlanExecutor(activeExecutor) ? stableAgentPlanRoot() : undefined;
+  const stablePlan = !!planRoot;
   const traex = activeExecutor === 'traex' ? adaptiveRouter : undefined;
   const mixed = context.mixedEnabled && requested?.routingMode !== 'fixed';
   const adaptive = requested?.routingMode === 'fixed' || mixed ? undefined : traex;
@@ -113,6 +116,8 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
   const outputSchema = agentTeamOutputSchema(content);
   const turn = makeTurn(!!outputSchema);
   const progress = stablePlan && activeExecutor === 'deepseek-harness' && !outputSchema ? createPlanProgress(turn, emitMarker) : undefined;
+  const budgetGuard = planRoot && selectedModel && !outputSchema ? startAppRunnerPlanGuard({ root: planRoot,
+    sessionId: args.sessionId, threadId: tid, model: selectedModel, executor: activeExecutor, turn, client, emit: emitMarker }) : undefined;
   turn.modelRuntime = selectedRuntime;
   context.activeTurn = turn;
   let queueReader: TraexQueueReader | undefined;
@@ -195,9 +200,10 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
     writeLine();
 
     const packet = preparePlanTurnContext(activeExecutor, args.sessionId, tid, sharedContextPrefix(), handoff);
+    const budgetHint = !autoContinue && !outputSchema ? pendingPlanGuard(planRoot, args.sessionId, tid) : undefined;
     const result = await client.request('turn/start', {
       threadId: tid,
-      input: userTextInput(packet.text + content),
+      input: userTextInput((budgetHint?.text ?? '') + packet.text + content),
       cwd: args.cwd,
       approvalPolicy: 'never',
       sandboxPolicy: { type: 'dangerFullAccess' },
@@ -205,6 +211,7 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
       ...(outputSchema ? { outputSchema } : {}),
     });
     turn.turnId = result.turn?.id ?? turn.turnId;
+    budgetHint?.confirm();
     progress?.accepted();
     turn.modelSwitchCheck?.();
     context.pendingHandoff = ''; persistExecutor();
@@ -287,6 +294,7 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
     throw error;
   } finally {
     progress?.close();
+    budgetGuard?.close();
     turn.adaptiveCheck = undefined;
     if (queueTimer) clearInterval(queueTimer);
     queueReader?.close();

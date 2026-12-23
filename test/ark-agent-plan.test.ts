@@ -7,6 +7,10 @@ import { arkPlanQuotaLines, arkPlanTopicUsage } from '../src/services/ark-plan-u
 import { readMixedPolicy, type MixedRoute } from '../src/services/mixed-model-policy.js';
 import { MixedModelRouter, MixedProviderUnavailable } from '../src/services/mixed-model-router.js';
 import { readSessionExecutor, readSessionModel, writeSessionExecutor, writeSessionModel } from '../src/services/session-model-store.js';
+import { AgentPlanUsageGuard } from '../src/services/agent-plan-usage-guard.js';
+import { planGuardUsage, startAppRunnerPlanGuard } from '../src/services/app-runner-plan-guard.js';
+import { pendingPlanGuard, readPlanGuardReceipt, writePlanGuardReceipt } from '../src/services/agent-plan-guard-state.js';
+import { makeTurn } from '../src/services/app-runner-protocol.js';
 
 const temp: string[] = [];
 function setup() {
@@ -52,11 +56,79 @@ describe('方舟 Agent Plan', () => {
     const prices = { source: 'fixture', prices: [{ model: 'flash', source: 'fixture', inputPricePerMTok: 10,
       outputPricePerMTok: 20, cacheReadPricePerMTok: 1, cacheCreationPricePerMTok: 0 }] };
     const usage = arkPlanTopicUsage(root, threads, one, prices);
-    expect(usage.summary).toBe('话题 2.2K Token · 估 $0.01（部分） · 命中 4.0% · 工具 2次');
-    expect(usage.context).toBe('上下文 1.1K/11%');
-    expect(usage.breakdown).toBe('入 2K · 出 200');
-    expect(usage.cacheDetails).toBe('缓存 80 Token');
+    expect(usage.summary).toBe('话题 0.000022亿 Token · 估 $0.01（部分） · 命中 4.0% · 工具 2次');
+    expect(usage.context).toBe('上下文 0.000011亿/11%');
+    expect(usage.breakdown).toBe('入 0.00002亿 · 出 0.000002亿');
+    expect(usage.cacheDetails).toBe('缓存 0.0000008亿 Token');
     expect(usage.runtimeSeconds).toBe(48);
+  });
+
+  it('单个峰值和间断用量不触发，连续偏高或长轮累计才提醒', () => {
+    const guard = new AgentPlanUsageGuard();
+    const add = (target: AgentPlanUsageGuard, minute: number, tokens: number) => {
+      for (let n = 0; n < 3; n++) target.record(minute * 60_000 + n, { input: tokens / 3, output: 0, cached: 0, created: 0 });
+    };
+    add(guard, 0, 600_000); add(guard, 1, 2_400_000);
+    expect(guard.check(2 * 60_000)).toBeUndefined();
+    add(guard, 3, 2_400_000);
+    expect(guard.check(4 * 60_000)).toBeUndefined();
+    add(guard, 4, 2_400_000);
+    expect(guard.check(5 * 60_000)).toMatchObject({ reason: 'surge', tokens: 4_800_000 });
+    guard.markHint(5 * 60_000);
+    add(guard, 5, 2_400_000);
+    expect(guard.check(6 * 60_000)).toBeUndefined();
+    const long = new AgentPlanUsageGuard();
+    for (let n = 0; n <= 16; n++) add(long, n, 1_210_000);
+    expect(long.check(17 * 60_000)?.reason).toBe('cumulative');
+  });
+
+  it('按原生费用识别连续异常，并保持缓存和推理口径', () => {
+    const meter = new AgentPlanUsageGuard();
+    const price = { model: 'sol', source: 'fixture', inputPricePerMTok: 2, outputPricePerMTok: 10,
+      cacheReadPricePerMTok: 0.1, cacheCreationPricePerMTok: 2.5 };
+    for (let i = 0; i < 2; i++) for (let n = 0; n < 3; n++) {
+      meter.record(i * 60_000 + n, { input: 0, output: 11_000, cached: 0, created: 0 }, price);
+    }
+    expect(meter.check(120_000)).toMatchObject({ reason: 'surge', tokens: 66_000, estimatedUsd: 0.66 });
+    expect(planGuardUsage({ type: 'assistant/message', time: 1, data: { usage: {
+      inputTokens: 10, cacheReadTokens: 20, cacheWriteTokens: 30, outputTokens: 40, reasoningTokens: 5,
+    } } }, 'deepseek-harness')).toMatchObject({ used: { input: 60, cached: 20, created: 30, output: 40 } });
+  });
+
+  it('原生回执只触发公司 Codex 同轮提醒，DeepSeek 的待提醒只随绑定线程下一条消息送达', async () => {
+    const { root } = setup();
+    const id = '00000000-0000-0000-0000-000000000010', thread = '00000000-0000-0000-0000-000000000011';
+    const path = join(root, 'codex', 'sessions', '2026', '12', '22');
+    mkdirSync(path, { recursive: true });
+    const log = join(path, `rollout-2026-12-22T01-00-00-${thread}.jsonl`);
+    const start = Date.parse('2026-12-22T01:00:00Z');
+    vi.useFakeTimers();
+    vi.setSystemTime(start);
+    const turn = makeTurn();
+    turn.turnId = 'turn';
+    const request = vi.fn().mockResolvedValue({});
+    const emit = vi.fn();
+    const monitor = startAppRunnerPlanGuard({ root, sessionId: id, threadId: thread, model: 'sol',
+      executor: 'agent-plan-codex', turn, client: { request } as any, emit });
+    try {
+      const rows = Array.from({ length: 6 }, (_, i) => ({ type: 'token_usage_record',
+        timestamp: new Date(start + Math.floor(i / 3) * 60_000 + i + 1000).toISOString(), payload: {
+          response_id: String(i), thread_id: thread, turn_id: 'turn', usage: { input_tokens: 800_000, output_tokens: 0 },
+        } }));
+      writeFileSync(log, rows.map(row => JSON.stringify(row)).join('\n') + '\n');
+      vi.setSystemTime(start + 119_999);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(request).toHaveBeenCalledWith('turn/steer', expect.objectContaining({ threadId: thread, expectedTurnId: 'turn' }));
+      expect(readPlanGuardReceipt(root, id)?.result).toBe('steered');
+      writePlanGuardReceipt(root, id, { at: Date.now(), threadId: thread, turnId: 'another', reason: 'surge',
+        minutes: 2, tokens: 4_800_000, result: 'next-user-turn' });
+      expect(pendingPlanGuard(root, id, id)).toBeUndefined();
+      const hint = pendingPlanGuard(root, id, thread);
+      expect(hint?.text).toContain('停止偏离目标的子任务');
+      hint?.confirm();
+      expect(pendingPlanGuard(root, id, thread)).toBeUndefined();
+    } finally { monitor.close(); vi.useRealTimers(); }
   });
 
   it('机器人、候选和个人账号配置相互隔离', () => {

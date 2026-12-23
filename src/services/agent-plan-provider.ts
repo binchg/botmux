@@ -1,6 +1,7 @@
 /** 方舟 Agent Plan 专属执行器。配置和凭据只进入指定机器人的对应子进程。 */
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import type { ModelExecutor } from './model-executor.js';
 
@@ -65,7 +66,11 @@ export function agentPlanLaunch(executor: PlanExecutor, env = process.env): { bi
   if (connector && !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/.test(connector)) throw new Error('agent_plan_connector_must_be_loopback');
   const key = agentPlanKey(root, connector ? executor === 'agent-plan-codex' ? 'connector-codex.key' : 'connector-deepseek.key' : 'api-key');
   const bypass = [env.NO_PROXY, env.no_proxy, '127.0.0.1', 'localhost'].filter(Boolean).join(',');
-  const childEnv = { ...agentPlanProcessEnv(env), HOME: root, ...(connector ? { NO_PROXY: bypass, no_proxy: bypass } : {}) };
+  // 只共享明确的 KMP 效率开关文件，执行器的 HOME 和模型认证仍指向公司目录。
+  const efficiency = join(homedir(), '.config', 'kmp-cli', 'efficiency.json');
+  const childEnv = { ...agentPlanProcessEnv(env), HOME: root,
+    ...(env.ARK_AGENT_PLAN_STICK_TO_MODEL === '1' && existsSync(efficiency) ? { KMP_CLI_EFFICIENCY_CONFIG: efficiency } : {}),
+    ...(connector ? { NO_PROXY: bypass, no_proxy: bypass } : {}) };
   if (executor === 'deepseek-harness') {
     const node = join(root, 'runtime/node_modules/node/bin/node');
     const dsh = join(root, 'runtime/node_modules/@deepseek-ai/dsh/lib/bin.js');

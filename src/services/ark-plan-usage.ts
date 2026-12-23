@@ -9,6 +9,7 @@ import { scanJsonlFromOffset } from './jsonl-cursor.js';
 import type { ModelExecutor } from './model-executor.js';
 import { matchReferencePrice, referenceCost, type PriceSnapshot, type PricedTokens } from './agent-plan-prices.js';
 import { readThreadReferenceCost } from './agent-plan-cost.js';
+import { formatAgentPlanTokens } from './agent-plan-token-units.js';
 
 const format = (value: number) => value.toLocaleString('en-US', { maximumFractionDigits: 4 });
 const quantity = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
@@ -121,16 +122,14 @@ function dshUsage(root: string, thread: string): Usage | undefined {
 
 const cacheHit = (cache: number | undefined, input: number) => cache !== undefined && input > 0 && cache <= input
   ? ` · 命中率 ${(cache / input * 100).toFixed(1)}%` : '';
-const compactCount = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 });
-
 interface UsageLines { summary: string; breakdown?: string; cacheDetails?: string; context?: string; runtimeSeconds?: number }
 
 function usageLines(input: number, output: number, cache: number | undefined, compact: boolean): UsageLines {
   const hit = cacheHit(cache, input);
   const details = `当前线程 Token · 输入 ${format(input)} · 输出 ${format(output)}${cache === undefined ? '' : ` · 缓存命中 ${format(cache)}`}`;
   if (compact) return {
-    summary: `入 ${compactCount.format(input)} · 出 ${compactCount.format(output)}`,
-    cacheDetails: cache === undefined ? undefined : `缓存 ${format(cache)} Token`,
+    summary: `入 ${formatAgentPlanTokens(input)} · 出 ${formatAgentPlanTokens(output)}`,
+    cacheDetails: cache === undefined ? undefined : `缓存 ${formatAgentPlanTokens(cache)} Token`,
   };
   return { summary: details + (cache === undefined ? ' · 缓存命中 —' : '') + hit };
 }
@@ -212,12 +211,12 @@ export function arkPlanTopicUsage(root: string, threads: ReadonlyMap<string, Mod
     : total > 0 ? '费用待估' : undefined;
   const hit = counted === read ? cacheHit(cached, input).replace(' · 命中率 ', '') : '';
   const context = contextTokens === undefined || !contextWindow ? undefined
-    : `上下文 ${compactCount.format(contextTokens)}/${Math.round(contextTokens / contextWindow * 100)}%`;
+    : `上下文 ${formatAgentPlanTokens(contextTokens)}/${Math.round(contextTokens / contextWindow * 100)}%`;
   const seconds = Math.floor(runningMs / 1000);
   const runtimeSeconds = seconds >= 60 ? seconds - seconds % 60 : seconds || undefined;
-  return { summary: [`话题 ${compactCount.format(total)} Token${partial ? '（部分）' : ''}`, estimate,
+  return { summary: [`话题 ${formatAgentPlanTokens(total)} Token${partial ? '（部分）' : ''}`, estimate,
     hit && `命中 ${hit}`, tools > 0 ? `工具 ${tools}次` : undefined].filter(Boolean).join(' · '),
     breakdown: usage.summary,
-    cacheDetails: [usage.cacheDetails, writes > 0 ? `写缓存 ${format(writes)} Token` : undefined].filter(Boolean).join(' · '),
+    cacheDetails: [usage.cacheDetails, writes > 0 ? `写缓存 ${formatAgentPlanTokens(writes)} Token` : undefined].filter(Boolean).join(' · '),
     context, runtimeSeconds };
 }

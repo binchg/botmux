@@ -19,7 +19,8 @@ import { agentPlanBillingLines, readAgentPlanBill, readAgentPlanSettings } from 
 import { resolveSessionTranscriptPath } from './transcript-resolver.js';
 import { readCodexSessionStatistics } from './codex-session-statistics.js';
 import { readTraexPlanTelemetry, type TraexWeeklyQuota } from './traex-plan-telemetry.js';
-import { fetchReferencePrices, referencePriceLabel, type PriceSnapshot } from './agent-plan-prices.js';
+import { fetchReferencePrices, referencePriceLabel, rememberPlanPrices, type PriceSnapshot } from './agent-plan-prices.js';
+import { readPlanGuardReceipt } from './agent-plan-guard-state.js';
 import { readThreadReferenceCost, threadCostLines } from './agent-plan-cost.js';
 
 interface CatalogSnapshot {
@@ -37,12 +38,15 @@ const tokens = new Map<string, { nextAt: number; label: string }>();
 const prices = new Map<string, { nextAt: number; data?: PriceSnapshot; pending?: boolean; failed?: boolean }>();
 
 /** 价格表每六小时更新一次，与每分钟的模型目录分离；认证失败仅影响参考价。 */
-function pricesFor(appId: string, env: NodeJS.ProcessEnv, now: number): PriceSnapshot | undefined {
+function pricesFor(appId: string, env: NodeJS.ProcessEnv, now: number, plan?: { root: string; models: string[] }): PriceSnapshot | undefined {
   let snapshot = prices.get(appId);
   if (!snapshot) { snapshot = { nextAt: 0 }; prices.set(appId, snapshot); }
   if (!snapshot.pending && now >= snapshot.nextAt) {
     const target = snapshot; target.pending = true; target.nextAt = now + 6 * 3600000;
-    void fetchReferencePrices(env).then(data => { target.data = data; target.failed = false; }, () => {
+    void fetchReferencePrices(env).then(data => {
+      target.data = data; target.failed = false;
+      if (plan) rememberPlanPrices(plan.root, data, plan.models);
+    }, () => {
       target.failed = true; target.nextAt = Date.now() + 5 * 60000;
     }).finally(() => { target.pending = false; });
   }
@@ -142,7 +146,9 @@ export function sessionAgentPlanView(dir: string, id: string, now = Date.now()) 
       }
       if (thread && current && isAgentPlanExecutor(current.executor)) threads.set(thread, current.executor);
     }
-    const usage = compact ? arkPlanTopicUsage(root, threads, thread, pricesFor(`${dir}:${appId}`, scopedEnv, now),
+    const guard = compact ? readPlanGuardReceipt(root, id) : undefined;
+    const priceScope = { root, models: policy.routes.map(row => row.model) };
+    const usage = compact ? arkPlanTopicUsage(root, threads, thread, pricesFor(`${dir}:${appId}`, scopedEnv, now, priceScope),
       state.runnerAlive && state.runtime?.phase === 'running', now)
       : arkPlanTokenLines(root, current?.executor, thread);
     const currentId = current ? agentPlanRouteKey(current) : '';
@@ -156,6 +162,8 @@ export function sessionAgentPlanView(dir: string, id: string, now = Date.now()) 
       cost: companyLines ? [] : quota.slice(1), companyLines: companyLines?.details, priority, speed,
       factors: company?.models, canSwitch: true, tokens: usage.summary, tokenBreakdown: usage.breakdown,
       cacheDetails: usage.cacheDetails, context: usage.context, createdAt: session.createdAt, runtimeSeconds: usage.runtimeSeconds,
+      usageGuard: guard && now - guard.at <= 86_400_000 && guard.threadId === thread
+        ? { at: guard.at, result: guard.result } : undefined,
       modelOrder: policy.modelOrder ?? policy.routes.map(route => route.model),
       selectionRevision: state.desired?.revision, currentEffort: current?.effort,
       runtimePhase: state.runtime?.phase,
@@ -216,7 +224,7 @@ export type SessionAgentPlanView = NonNullable<ReturnType<typeof sessionAgentPla
 function compactCardControls(view: SessionAgentPlanView | undefined): string | undefined {
   if (!view || !('explicitFallbackOnly' in view) || !view.explicitFallbackOnly) return;
   return JSON.stringify([view.currentId, view.currentEffort, view.selectionRevision, view.runtimePhase, view.adaptive,
-    view.quotaLine.startsWith('月额度待同步'), view.rows.map(row => [row.id, row.blocked, row.catalog?.quota.state,
+    view.quotaLine.startsWith('月额度待同步'), view.usageGuard, view.rows.map(row => [row.id, row.blocked, row.catalog?.quota.state,
       row.model.defaultReasoningEffort, row.model.supportedReasoningEfforts])]);
 }
 

@@ -65,7 +65,11 @@ export function buildCompactAgentPlanCard(id: string, view: SessionAgentPlanView
   const cache = 'cacheDetails' in view ? view.cacheDetails : undefined;
   const breakdown = ['tokenBreakdown' in view ? view.tokenBreakdown : undefined, cache]
     .filter(Boolean).join(' · ');
-  const details = [rates.join(' › '), breakdown, ...(view.companyLines ?? []), ...view.cost, view.speed].filter(Boolean);
+  const guard = 'usageGuard' in view && view.usageGuard ? {
+    steered: '用量异常 · 已提醒当前模型收敛', 'next-user-turn': '用量异常 · 下次追问时附上收敛提醒',
+    acknowledged: '用量异常 · 收敛提醒已送达', unavailable: '用量异常 · 同轮提醒未送达',
+  }[view.usageGuard.result] : undefined;
+  const details = [rates.join(' › '), breakdown, ...(view.companyLines ?? []), ...view.cost, view.speed, guard].filter(Boolean);
   const elements: any[] = details.length ? [text(details.join('\n'))] : [];
   if (view.fresh && view.rootId && view.canSwitch !== false) {
     const choices = rows.filter(row => row.catalog?.quota.state !== 'exhausted' && !row.blocked);
