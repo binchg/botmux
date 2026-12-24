@@ -33,7 +33,8 @@ afterEach(() => { for (const dir of temp.splice(0)) rmSync(dir, { recursive: tru
 
 describe('方舟 Agent Plan', () => {
   it('按亿单位压缩 Token 展示精度，最多显示到万位', () => {
-    expect(formatAgentPlanTokens(18_922_000)).toBe('0.19亿');
+    expect(formatAgentPlanTokens(18_922_000)).toBe('0.189亿');
+    expect(formatAgentPlanTokens(24_000_000)).toBe('0.240亿');
     expect(formatAgentPlanTokens(47_498)).toBe('0.0005亿');
     expect(formatAgentPlanTokens(2_200)).toBe('0.000022亿');
     expect(formatAgentPlanTokens(80)).toBe('0.0000008亿');

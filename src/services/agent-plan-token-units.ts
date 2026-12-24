@@ -1,5 +1,5 @@
-/** 面向用户的方舟 Token 数统一以一亿为单位；大数保留两位小数，最多显示到万位（0.0001亿）。 */
-const compact = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
+/** 面向用户的方舟 Token 数统一以一亿为单位；大数固定三位小数，小用量最多显示到万位（0.0001亿）。 */
+const compact = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 const wan = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 4 });
 const tiny = new Intl.NumberFormat('zh-CN', { maximumSignificantDigits: 2 });
 export function formatAgentPlanTokens(tokens: number): string {
