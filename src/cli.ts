@@ -70,7 +70,7 @@ import { runAgentTeamCommand } from './cli/agent-team-command.js';
 import { runSessionModelCommand } from './cli/session-model-command.js';
 import { runSessionWorkingDirCommand } from './cli/session-working-dir-command.js';
 import { readSessionModelDisplay } from './services/session-model-display.js';
-import { formatSessionModelReply } from './services/session-model-reply-budget.js';
+import { formatSessionModelReplyParts } from './services/session-model-reply-budget.js';
 import { buildPm2SpawnCommand } from './cli/pm2-command.js';
 import { callDashboard, type DashboardEndpoint, type DashboardResult } from './cli/dashboard-endpoint.js';
 import { loadDashboardSecret } from './dashboard/auth.js';
@@ -4722,7 +4722,8 @@ async function cmdSend(rest: string[]): Promise<void> {
       // Inline `@Name` → `<at id=…>` at the exact spot it's written (CJK-name
       // aware, see applyInlineMentions); any --mention not inlined here is
       // rendered on the footer `发送给：` line below, not the body.
-      const { text: md, usedIds } = applyInlineMentions(formatSessionModelReply(resolveDataDir(), sid, text, terminal, replyModelDisplay), mentions);
+      const formatted = formatSessionModelReplyParts(resolveDataDir(), sid, text, terminal, replyModelDisplay);
+      const { text: md, usedIds } = applyInlineMentions(formatted.text, mentions);
       // Non-inlined mentions are no longer dangled as a trailing @ block at the
       // body bottom — they're consolidated onto the footer `发送给：` line below
       // (human addressee first, then explicit targets). See orderedFooterRecipients.
@@ -4744,6 +4745,7 @@ async function cmdSend(rest: string[]): Promise<void> {
       const footerParts: string[] = [];
       const brandSeg = brandFooterSegment(replyModelDisplay ? '' : resolveBrandLabel(appId));
       if (brandSeg) footerParts.push(brandSeg);
+      if (formatted.footerModel) footerParts.push(formatted.footerModel);
       // All real mentions land on one footer line: human addressee first, then
       // explicit @ targets (incl. handoff bots), then cc. Ids already inlined in
       // the body prose are skipped. Top-level publish keeps sendTo empty.

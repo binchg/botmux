@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { beginSessionModelReplyEpoch, formatSessionModelReply, isTraexModelReply } from '../src/services/session-model-reply-budget.js';
+import { beginSessionModelReplyEpoch, formatSessionModelReply, formatSessionModelReplyParts, isTraexModelReply } from '../src/services/session-model-reply-budget.js';
 import { sessionModelDisplay, withSessionModelDisplay } from '../src/services/session-model-display.js';
 
 const roots: string[] = [];
@@ -47,24 +47,25 @@ describe('shared model reply budget', () => {
     ['agent-plan-codex', 'gpt-6.2-sol', 'xhigh', 'ArkSol-xhigh'],
     ['agent-plan-codex', 'gpt-6.2-astra', 'high', 'ArkAstra-high'],
     ['deepseek-harness', 'deepseek-v4.1-flash-1214', 'max', 'DSFlash-max'],
-  ] as const)('方舟 %s %s 的模型短码只显示一次，在最终正文之后', (executor, model, effort, tag) => {
+  ] as const)('方舟 %s %s 的模型短码只显示一次，作为最终页脚模型短码返回', (executor, model, effort, tag) => {
     const dir = temp();
     const plan = sessionModelDisplay({ sessionId: 'test', pid: process.pid, protocol: 4, phase: 'running', mixed: {},
       updatedAt: new Date().toISOString(), selection: { executor, model, effort } });
     const progress = withSessionModelDisplay('已确认分支。', plan);
     expect(isTraexModelReply(progress)).toBe(true);
-    expect(formatSessionModelReply(dir, 's', progress)).toBe('已确认分支。');
-    expect(formatSessionModelReply(dir, 's', '继续核对。', false, plan)).toBe('继续核对。');
-    const final = formatSessionModelReply(dir, 's', withSessionModelDisplay('验证完成。', plan), true);
-    expect(final).toBe(`验证完成。\n\n<text_tag color='orange'>${tag}</text_tag>`);
-    expect(formatSessionModelReply(dir, 's', final, true, plan)).toBe(final);
+    expect(formatSessionModelReplyParts(dir, 's', progress)).toEqual({ text: '已确认分支。' });
+    expect(formatSessionModelReplyParts(dir, 's', '继续核对。', false, plan)).toEqual({ text: '继续核对。' });
+    const final = formatSessionModelReplyParts(dir, 's', withSessionModelDisplay('验证完成。', plan), true);
+    expect(final).toEqual({ text: '验证完成。', footerModel: tag });
+    expect(formatSessionModelReply(dir, 's', withSessionModelDisplay('验证完成。', plan), true)).toBe('验证完成。');
+    expect(formatSessionModelReplyParts(dir, 's', final.text, true, plan)).toEqual(final);
   });
 
   it.each([
     ['deepseek-v4.1-flash-1214', 'DeepSeek-V4.1-Flash-1214', 'max', 'TraeX-Flash-max'],
     ['gpt-6.2-sol', 'GPT-6.2-Sol', 'xhigh', 'TraeX-Sol-xhigh'],
     ['gpt-6.2-astra-ap', 'GPT-6.2-Astra', 'high', 'TraeX-Astra-high'],
-  ] as const)('套餐 TraeX %s 的短码带执行器前缀，只显示在最终正文之后', (model, displayName, effort, tag) => {
+  ] as const)('套餐 TraeX %s 的短码带执行器前缀，作为最终页脚模型短码返回', (model, displayName, effort, tag) => {
     vi.stubEnv('ARK_AGENT_PLAN_ROOT', '/tmp/agent-plan');
     vi.stubEnv('ARK_AGENT_PLAN_APP_ID', 'cli_plan');
     vi.stubEnv('BOTMUX_LARK_APP_ID', 'cli_plan');
@@ -73,12 +74,13 @@ describe('shared model reply budget', () => {
       mixed: { displayName }, updatedAt: new Date().toISOString(), selection: { executor: 'traex', model, effort } });
     const progress = withSessionModelDisplay('已确认分支。', plan);
     expect(isTraexModelReply(progress)).toBe(true);
-    expect(formatSessionModelReply(dir, 's', progress)).toBe('已确认分支。');
-    expect(formatSessionModelReply(dir, 's', '继续核对。', false, plan)).toBe('继续核对。');
-    const final = formatSessionModelReply(dir, 's', progress.replace('已确认分支。', '验证完成。'), true);
-    expect(final).toBe(`验证完成。\n\n<text_tag color='blue'>${tag}</text_tag>`);
-    expect(formatSessionModelReply(dir, 's', final, true, plan)).toBe(final);
-    expect(formatSessionModelReply(dir, 's', '仅显式回执。', true, plan)).toBe(`仅显式回执。\n\n<text_tag color='blue'>${tag}</text_tag>`);
+    expect(formatSessionModelReplyParts(dir, 's', progress)).toEqual({ text: '已确认分支。' });
+    expect(formatSessionModelReplyParts(dir, 's', '继续核对。', false, plan)).toEqual({ text: '继续核对。' });
+    const final = formatSessionModelReplyParts(dir, 's', progress.replace('已确认分支。', '验证完成。'), true);
+    expect(final).toEqual({ text: '验证完成。', footerModel: tag });
+    expect(formatSessionModelReply(dir, 's', progress.replace('已确认分支。', '验证完成。'), true)).toBe('验证完成。');
+    expect(formatSessionModelReplyParts(dir, 's', final.text, true, plan)).toEqual(final);
+    expect(formatSessionModelReplyParts(dir, 's', '仅显式回执。', true, plan)).toEqual({ text: '仅显式回执。', footerModel: tag });
   });
 
   it('serializes reservations across processes and stores no message body', async () => {

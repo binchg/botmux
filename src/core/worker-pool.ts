@@ -29,7 +29,7 @@ import { botLocale, localeForBot, t as tr } from '../i18n/index.js';
 import { claudeJsonlPathForSession } from '../adapters/cli/claude-code.js';
 import { findUniqueClaudeSessionByCwd } from './session-discovery.js';
 import { buildMarkdownCard, buildContextualReplyCard, buildTitledMarkdownCard } from '../im/lark/md-card.js';
-import { formatSessionModelReply, isTraexModelReply } from '../services/session-model-reply-budget.js';
+import { formatSessionModelReply, formatSessionModelReplyParts, isTraexModelReply } from '../services/session-model-reply-budget.js';
 import { CodexAppProgressForwarder, codexAppProgressCardTitle } from '../services/codex-app-progress.js';
 import { AgentTeamProgressGate } from '../services/agent-team-output-filter.js';
 import { replyToDocComment, chunkCommentText, unsubscribeDocFile } from '../im/lark/doc-comment.js';
@@ -2913,7 +2913,8 @@ function deliverFinalOutput(
           }
         }
         const replyBrand = teamDelivery || isTraexModelReply(outwardContent) ? '' : resolveBrandLabel(ds.larkAppId);
-        outwardContent = formatSessionModelReply(config.session.dataDir, ds.session.sessionId, outwardContent, true);
+        const formatted = formatSessionModelReplyParts(config.session.dataDir, ds.session.sessionId, outwardContent, true);
+        outwardContent = formatted.text;
         const recipientOpenId = daemonCardFooterRecipientOpenId(ds, effectiveCliId);
         const cardJson = teamDelivery?.cardJson ?? (msg.kind === 'local-turn' || msg.kind === 'local-turn-headless'
           ? buildContextualReplyCard({
@@ -2927,8 +2928,9 @@ function deliverFinalOutput(
               brand: replyBrand,
               locale: localeForBot(ds.larkAppId),
               imageKeys,
+              footerModel: formatted.footerModel,
             })
-          : buildMarkdownCard(outwardContent, recipientOpenId, replyBrand, localeForBot(ds.larkAppId), imageKeys));
+          : buildMarkdownCard(outwardContent, recipientOpenId, replyBrand, localeForBot(ds.larkAppId), imageKeys, formatted.footerModel));
         delivery = { cardJson, outwardContentLength: outwardContent.length };
       }
 

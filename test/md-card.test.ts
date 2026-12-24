@@ -303,6 +303,11 @@ describe('buildMarkdownCard footer brand', () => {
     expect(c).not.toContain('botmux');
   });
 
+  it('footer model sits between brand and 发送给', () => {
+    const c = lastEl(buildMarkdownCard('hi', 'ou_x', 'Acme', 'zh-CN', [], 'TraeX-Flash-max')).content;
+    expect(c).toContain('Acme · TraeX-Flash-max · 发送给');
+  });
+
   it('empty brand + no recipient → no footer at all (no orphan hr)', () => {
     const els = JSON.parse(buildMarkdownCard('hi', undefined, '')).body.elements;
     expect(els.some((e: any) => e.tag === 'hr')).toBe(false);
@@ -481,5 +486,14 @@ describe('buildContextualReplyCard footer brand', () => {
     })).body.elements;
     expect(els.some((e: any) => e.text_size === 'notation_small_v2')).toBe(false);
     expect(JSON.stringify(els)).not.toContain('botmux');
+  });
+
+  it('footer model renders before 发送给', () => {
+    const els = JSON.parse(buildContextualReplyCard({
+      title: 'T', assistantText: 'a', assistantLabel: 'Claude', recipientOpenId: 'ou_x', brand: '',
+      footerModel: 'ArkSol-xhigh',
+    })).body.elements;
+    const last = els[els.length - 1];
+    expect(last.content).toContain('ArkSol-xhigh · 发送给');
   });
 });

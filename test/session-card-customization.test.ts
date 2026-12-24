@@ -1,7 +1,7 @@
 /** 定制只作用于会话卡：保留终端、历史与正文，不能移除审批和提问操作。 */
 import { expect, it } from 'vitest';
 import { customizeSessionCard } from '../src/services/session-card-customization.js';
-import { buildTitledMarkdownCard } from '../src/im/lark/md-card.js';
+import { buildMarkdownCard, buildTitledMarkdownCard } from '../src/im/lark/md-card.js';
 import { defaultHttpInstance } from '@larksuiteoapi/node-sdk';
 import { installLarkOutboundPrivacy } from '../src/im/lark/outbound-privacy.js';
 
@@ -47,11 +47,12 @@ it('移除实际出站回复的模型引用首行，正文、内部引用与普�
   expect(customizeSessionCard(card, {})).toBe(card);
 });
 
-it('最终回复的模型角标作为独立标签保留，开启 modelInCard 时不被移除', () => {
-  const card = buildTitledMarkdownCard({ title: '任务', brand: '',
-    md: "验证完成。\n\n<text_tag color='blue'>TraeX-Flash-max</text_tag>" });
+it('最终回复的页脚模型短码位于发送给之前，开启 modelInCard 时不被移除', () => {
+  const card = buildMarkdownCard('验证完成。', 'ou_owner', '', 'zh-CN', [], 'TraeX-Flash-max');
   const result = JSON.parse(customizeSessionCard(card, prefs));
-  expect(result.body.elements[0].content).toBe("验证完成。\n\n<text_tag color='blue'>TraeX-Flash-max</text_tag>");
+  const footer = result.body.elements[result.body.elements.length - 1].content;
+  expect(footer).toContain('TraeX-Flash-max');
+  expect(footer.indexOf('TraeX-Flash-max')).toBeLessThan(footer.indexOf('发送给'));
 });
 
 it('保留提问、审批与模型选择面板，不因存在链接就删掉操作', () => {

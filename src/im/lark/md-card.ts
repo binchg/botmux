@@ -255,11 +255,12 @@ export function hasMarkdown(text: string): boolean {
  * suppressed, else custom. When brand and recipient are both absent the whole
  * footer (HR included) is omitted.
  */
-export function buildMarkdownCard(md: string, recipientOpenId?: string, brand?: string, locale?: Locale, imageKeys: string[] = []): string {
+export function buildMarkdownCard(md: string, recipientOpenId?: string, brand?: string, locale?: Locale, imageKeys: string[] = [], footerModel?: string): string {
   const elements = md ? buildImageCardElements(md, imageKeys) : buildImageCardElements('', imageKeys);
   const footerParts: string[] = [];
   const brandSeg = brandFooterSegment(brand);
   if (brandSeg) footerParts.push(brandSeg);
+  if (footerModel) footerParts.push(footerModel);
   if (recipientOpenId) footerParts.push(`${t('card.sent_to', undefined, locale)}<at id=${recipientOpenId}></at>`);
   // Empty brand + no recipient → no footer at all (skip the orphan HR too).
   if (footerParts.length > 0) {
@@ -345,8 +346,9 @@ export function buildContextualReplyCard(opts: {
   brand?: string;
   locale?: Locale;
   imageKeys?: string[];
+  footerModel?: string;
 }): string {
-  const { title, userText, assistantText, assistantLabel, recipientOpenId, brand, locale, imageKeys = [] } = opts;
+  const { title, userText, assistantText, assistantLabel, recipientOpenId, brand, locale, imageKeys = [], footerModel } = opts;
   const elements: any[] = [];
 
   elements.push({
@@ -377,6 +379,7 @@ export function buildContextualReplyCard(opts: {
   const footerParts: string[] = [];
   const brandSeg = brandFooterSegment(brand);
   if (brandSeg) footerParts.push(brandSeg);
+  if (footerModel) footerParts.push(footerModel);
   if (recipientOpenId) footerParts.push(`${t('card.sent_to', undefined, locale)}<at id=${recipientOpenId}></at>`);
   if (footerParts.length > 0) {
     elements.push({ tag: 'hr' });

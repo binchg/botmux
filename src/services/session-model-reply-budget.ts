@@ -56,23 +56,25 @@ export function beginSessionModelReplyEpoch(dir: string, id: string): void {
   withFileLockSync(path, () => atomicWriteFileSync(path,
     JSON.stringify({ epoch: randomUUID(), count: 0 }), { mode: 0o600 }));
 }
+/** 最终回复正文与页脚模型短码分离；页脚由卡片构造器放在「发送给」之前。 */
+export interface SessionModelReplyParts {
+  text: string;
+  footerModel?: string;
+}
 /** 调用点须在重复/内部/终态抑制之后；final 永远显示，发送重试复用已建卡片。 */
-export function formatSessionModelReply(dir: string, id: string, content: string,
-  final = false, display: SessionModelDisplay | null = null): string {
-  if (!content.trim() || isAgentTeamMachineOutput(content)) return content;
+export function formatSessionModelReplyParts(dir: string, id: string, content: string,
+  final = false, display: SessionModelDisplay | null = null): SessionModelReplyParts {
+  if (!content.trim() || isAgentTeamMachineOutput(content)) return { text: content };
   const match = header.exec(content);
-  if (!display && !match) return content;
+  if (!display && !match) return { text: content };
   const body = match ? content.slice(match[0].length) : content;
   const planDriver = planReplyDriver(match?.[2], display);
   if (planDriver) {
-    if (!final || !body.trim()) return body;
+    if (!final || !body.trim()) return { text: body };
     const stamped = match?.[2] === 'Codex（方舟套餐）' || match?.[2] === 'DeepSeek Harness' || match?.[2] === 'TraeX';
     const [stampedModel, stampedEffort] = stamped ? match?.[3]?.split(' · ', 2) ?? [] : [];
     const tag = planReplyTag(planDriver, stamped ? stampedModel : display?.model, stamped ? stampedEffort : display?.effort);
-    const badgeColor = planDriver === 'TraeX' ? 'blue' : 'orange';
-    const footer = `\n\n<text_tag color='${badgeColor}'>${tag}</text_tag>`;
-    const text = body.trimEnd();
-    return text.endsWith(footer) ? text : text + footer;
+    return { text: body.trimEnd(), footerModel: tag };
   }
   const labeled = display ? withSessionModelDisplay(body, display) : `> **${match![1]}**\n\n${body}`;
   const path = budgetPath(dir, id);
@@ -81,6 +83,10 @@ export function formatSessionModelReply(dir: string, id: string, content: string
     const show = final || budget.count < 2;
     budget.count = Math.min(budget.count + 1, 3);
     atomicWriteFileSync(path, JSON.stringify(budget), { mode: 0o600 });
-    return show ? labeled : body;
+    return { text: show ? labeled : body };
   });
+}
+export function formatSessionModelReply(dir: string, id: string, content: string,
+  final = false, display: SessionModelDisplay | null = null): string {
+  return formatSessionModelReplyParts(dir, id, content, final, display).text;
 }
