@@ -69,7 +69,8 @@ export function formatSessionModelReply(dir: string, id: string, content: string
     const stamped = match?.[2] === 'Codex（方舟套餐）' || match?.[2] === 'DeepSeek Harness' || match?.[2] === 'TraeX';
     const [stampedModel, stampedEffort] = stamped ? match?.[3]?.split(' · ', 2) ?? [] : [];
     const tag = planReplyTag(planDriver, stamped ? stampedModel : display?.model, stamped ? stampedEffort : display?.effort);
-    const footer = `\n\n> **${tag}**`;
+    const badgeColor = planDriver === 'TraeX' ? 'blue' : 'orange';
+    const footer = `\n\n<text_tag color='${badgeColor}'>${tag}</text_tag>`;
     const text = body.trimEnd();
     return text.endsWith(footer) ? text : text + footer;
   }

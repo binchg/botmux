@@ -47,6 +47,13 @@ it('移除实际出站回复的模型引用首行，正文、内部引用与普�
   expect(customizeSessionCard(card, {})).toBe(card);
 });
 
+it('最终回复的模型角标作为独立标签保留，开启 modelInCard 时不被移除', () => {
+  const card = buildTitledMarkdownCard({ title: '任务', brand: '',
+    md: "验证完成。\n\n<text_tag color='blue'>TraeX-Flash-max</text_tag>" });
+  const result = JSON.parse(customizeSessionCard(card, prefs));
+  expect(result.body.elements[0].content).toBe("验证完成。\n\n<text_tag color='blue'>TraeX-Flash-max</text_tag>");
+});
+
 it('保留提问、审批与模型选择面板，不因存在链接就删掉操作', () => {
   const card = JSON.stringify({ elements: [{ tag: 'action', actions: [button('approve'), button('reject'), link('https://docs/')] }] });
   expect(JSON.parse(customizeSessionCard(card, prefs))).toEqual(JSON.parse(card));

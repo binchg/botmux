@@ -56,7 +56,7 @@ describe('shared model reply budget', () => {
     expect(formatSessionModelReply(dir, 's', progress)).toBe('已确认分支。');
     expect(formatSessionModelReply(dir, 's', '继续核对。', false, plan)).toBe('继续核对。');
     const final = formatSessionModelReply(dir, 's', withSessionModelDisplay('验证完成。', plan), true);
-    expect(final).toBe(`验证完成。\n\n> **${tag}**`);
+    expect(final).toBe(`验证完成。\n\n<text_tag color='orange'>${tag}</text_tag>`);
     expect(formatSessionModelReply(dir, 's', final, true, plan)).toBe(final);
   });
 
@@ -76,9 +76,9 @@ describe('shared model reply budget', () => {
     expect(formatSessionModelReply(dir, 's', progress)).toBe('已确认分支。');
     expect(formatSessionModelReply(dir, 's', '继续核对。', false, plan)).toBe('继续核对。');
     const final = formatSessionModelReply(dir, 's', progress.replace('已确认分支。', '验证完成。'), true);
-    expect(final).toBe(`验证完成。\n\n> **${tag}**`);
+    expect(final).toBe(`验证完成。\n\n<text_tag color='blue'>${tag}</text_tag>`);
     expect(formatSessionModelReply(dir, 's', final, true, plan)).toBe(final);
-    expect(formatSessionModelReply(dir, 's', '仅显式回执。', true, plan)).toBe(`仅显式回执。\n\n> **${tag}**`);
+    expect(formatSessionModelReply(dir, 's', '仅显式回执。', true, plan)).toBe(`仅显式回执。\n\n<text_tag color='blue'>${tag}</text_tag>`);
   });
 
   it('serializes reservations across processes and stores no message body', async () => {
