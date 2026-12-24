@@ -9,7 +9,7 @@ import { sessionCardTaskLocation } from '../../services/session-card-task-contex
 import { sessionCardCodexQuota } from '../../services/session-card-codex-quota.js';
 import { sessionAgentPlanCardElements } from './session-agent-plan-card.js';
 import { getBot } from '../../bot-registry.js';
-import { stableAgentPlanRoot } from '../../services/agent-plan-provider.js';
+import { stableAgentPlanRoot, executorLabel } from '../../services/agent-plan-provider.js';
 
 const text = (content: string) => ({ tag: 'div', text: { tag: 'lark_md', content } });
 const safe = (value?: string) => value?.replace(/[^\w.:-]/g, '') || '未知';
@@ -55,9 +55,10 @@ export function sessionModelCardElements(sessionId: string, cliId?: string, loca
     const plan = sessionAgentPlanCardElements(config.session.dataDir, sessionId, snapshotKey, compact ? { workingDir, state } : undefined);
     if (compact && plan.length) return plan;
     const status = sessionModelCardStatus(config.session.dataDir, sessionId, state, snapshotKey)
-      ?? (current ? `${state.runnerAlive ? '' : (en ? 'last ' : '上次 ')}${compactCodexModel(current)}` : (en ? 'awaiting receipt' : '待回执'));
+      ?? (current ? `${state.runnerAlive ? '' : (en ? 'last ' : '上次 ')}${executorLabel(current.executor)} · ${compactCodexModel(current)}`
+        : (en ? 'awaiting receipt' : '待回执'));
     const pending = state.desired && state.desired.revision !== state.runtime?.revision
-      ? ` → ${compactCodexModel(state.desired)}${en ? ' next' : ' 待生效'}` : '';
+      ? ` → ${executorLabel(state.desired.executor)} · ${compactCodexModel(state.desired)}${en ? ' next' : ' 待生效'}` : '';
     const quota = snapshotKey ? sessionCardCodexQuota(config.session.dataDir, sessionId, locale ?? 'zh', snapshotKey) : undefined;
     const lines = sessionCardStatistics(config.session.dataDir, sessionId, state, locale, snapshotKey);
     return [...codexSessionCardRows(workingDir, status + pending, lines, quota, locale, compact), ...plan];

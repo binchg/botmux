@@ -3,6 +3,7 @@ import { seatModelFor } from '../../services/bytecloud-agent-plan.js';
 import { formatStatisticsDuration } from '../../services/codex-session-statistics.js';
 import type { SessionAgentPlanView } from '../../services/session-agent-plan.js';
 import { agentPlanRouteKey } from '../../services/agent-plan-models.js';
+import { executorLabel } from '../../services/agent-plan-provider.js';
 import type { ModelSelection, sessionModelStatus } from '../../services/session-model-store.js';
 
 export interface PlanCardHeader { workingDir: string; state: ReturnType<typeof sessionModelStatus> }
@@ -13,8 +14,11 @@ const shortName = (model: string) => ({
   'deepseek-v4.1-flash-1214': '4.1 Flash', 'gpt-6.2-sol': '6.2 Sol', 'gpt-6.2-astra': '6.2 Astra', 'gpt-6.2-astra-ap': '6.2 Astra',
 } as Record<string, string>)[model] ?? model;
 const effortName = new Map([['low', 'L'], ['medium', 'M'], ['high', 'H'], ['xhigh', 'XH'], ['max', 'MAX']]);
-const modelName = (model: ModelSelection) => [/^gpt-\d/i.test(model.model) ? model.model.slice(4).replace(/-ap$/i, '') : shortName(model.model),
-  effortName.get(model.effort) ?? model.effort, model.serviceTier === 'priority' ? 'F✓' : undefined].filter(Boolean).join(' ');
+/** 模型名前显式标注执行器，区分 TraeX 与原生 Codex / DeepSeek Harness 驱动。 */
+const modelName = (model: ModelSelection) => [executorLabel(model.executor),
+  [/^gpt-\d/i.test(model.model) ? model.model.slice(4).replace(/-ap$/i, '') : shortName(model.model),
+    effortName.get(model.effort) ?? model.effort, model.serviceTier === 'priority' ? 'F✓' : undefined].filter(Boolean).join(' ')]
+  .filter(Boolean).join(' · ');
 
 const optionFor = (label: string, value: string) => ({ text: plain(label), value });
 const selectionColumn = (placeholder: string, options: ReturnType<typeof optionFor>[], value: object, initial?: string) => ({
@@ -77,7 +81,7 @@ export function buildCompactAgentPlanCard(id: string, view: SessionAgentPlanView
     const selected = view.adaptive ? current : state.desired ?? current;
     const active = selected ? choices.find(row => row.id === agentPlanRouteKey(selected)) : choices[0];
     const base = { action: 'session_agent_model_set', root_id: view.rootId, session_id: id, cli_id: 'codex-app' };
-    const models = choices.map(row => optionFor(shortName(row.model.model), row.id));
+    const models = choices.map(row => optionFor(`${executorLabel(row.model.executor)} · ${shortName(row.model.model)}`, row.id));
     if (view.adaptive) models.push(optionFor('关闭自动降级', '@sticky'));
     else if (view.canAutomate) models.push(optionFor('开启自动降级', '@adaptive'));
     const columns = models.length ? [selectionColumn('模型 · 下轮生效', models, base, active?.id)] : [];

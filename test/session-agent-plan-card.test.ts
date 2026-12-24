@@ -83,7 +83,7 @@ it('精简卡首屏去重，模型与当前推理档分开，真实按钮载荷�
   writeSessionModelRuntime(dir, { sessionId: 'one', pid: process.pid, phase: 'ready', selection });
   const elements = sessionAgentPlanCardElements(dir, 'one', 'stream-card', { workingDir: 'repo', state: sessionModelStatus(dir, 'one') });
   expect(elements[0].text.content.split('\n')).toEqual([
-    '📁 repo · gpt-a XH', f.view.quotaLine, expect.stringMatching(/^创建 .+ · 运行 2分$/), f.view.tokens,
+    '📁 repo · TraeX · gpt-a XH', f.view.quotaLine, expect.stringMatching(/^创建 .+ · 运行 2分$/), f.view.tokens,
   ]);
   const panel = elements[1];
   expect(panel).toMatchObject({ tag: 'collapsible_panel', expanded: false });

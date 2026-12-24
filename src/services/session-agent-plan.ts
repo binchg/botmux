@@ -216,7 +216,7 @@ export function sessionAgentPlanView(dir: string, id: string, now = Date.now()) 
     + (fresh ? '' : ' · 旧快照') : 'TraeX 内部周额度暂不可读';
   const traexRows = snapshot.models.map(model => {
     const row = choices.rows.find(row => row.id === `traex:${model.model}`);
-    return { id: `traex:${model.model}`, label: model.displayName, current: `traex:${model.model}` === currentId,
+    return { id: `traex:${model.model}`, label: `TraeX · ${model.displayName ?? model.model}`, current: `traex:${model.model}` === currentId,
       status: agentPlanModelStatus(row ?? { catalog: model, blocked: false,
         sharedQuota: weekly, botQueued: queues.get(`traex:${model.model}`) ?? 0 }),
       price: pricing ? referencePriceLabel(model.model, pricing.prices) : priceUnavailable ? '参考价格暂不可读' : '参考价格读取中',
