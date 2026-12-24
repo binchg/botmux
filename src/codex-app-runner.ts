@@ -18,10 +18,11 @@ import { readTraexAdaptivePolicy, TraexAdaptiveRouter } from './services/traex-a
 import { TraexAdmission } from './services/traex-admission.js';
 import { runWithTraexFallback } from './services/traex-executor-fallback.js';
 import { createModelAppClient, executorModels, modelExecutorEnv, type ModelExecutor } from './services/model-executor.js';
-import { agentPlanRoot, agentPlanShell, isAgentPlanExecutor } from './services/agent-plan-provider.js';
+import { agentPlanRoot, agentPlanShell, isAgentPlanExecutor, isAgentPlanRouteExecutor } from './services/agent-plan-provider.js';
 import { readMixedPolicy, mixedModels, retainedPlanRoute } from './services/mixed-model-policy.js';
 import { MixedModelRouter } from './services/mixed-model-router.js';
 import { fetchTraexCatalog } from './services/traex-model-catalog.js';
+import { localExecutorHandoff } from './services/executor-handoff-tail.js';
 import { readSessionModelDisplay, sessionModelDisplay, withSessionModelDisplay } from './services/session-model-display.js';
 import { createAppRunnerSteering } from './services/app-runner-steering.js';
 import { Buffer } from 'node:buffer';
@@ -63,11 +64,12 @@ function sharedContextPrefix(): string {
   catch (error) { writeLine(`[shared-context] unavailable: ${asError(error).message}`); return ''; }
 }
 const planRoot = agentPlanRoot();
-const adaptivePolicy = planRoot ? undefined : readTraexAdaptivePolicy(process.env, true);
+const mixedPolicy = readMixedPolicy();
+const planHasTraex = !!planRoot && !!mixedPolicy?.routes.some(route => route.executor === 'traex');
+const adaptivePolicy = planRoot && !planHasTraex ? undefined : readTraexAdaptivePolicy(process.env, true);
 const adaptiveRouter = adaptivePolicy ? new TraexAdaptiveRouter(adaptivePolicy, join(config.session.dataDir, 'traex-adaptive',
   createHash('sha256').update(args.botOpenId || args.botName || args.sessionId).digest('hex') + '.json')) : undefined;
 const admission = adaptiveRouter ? new TraexAdmission(adaptiveRouter, () => fetchTraexCatalog(args.traexBin, args.cwd)) : undefined;
-const mixedPolicy = readMixedPolicy();
 const mixedRouter = mixedPolicy ? new MixedModelRouter(mixedPolicy, process.env.MIXED_MODEL_HEALTH_FILE ?? join(config.session.dataDir, 'mixed-models',
   createHash('sha256').update(args.botOpenId || args.botName || args.sessionId).digest('hex') + '.json')) : undefined;
 let mixedEffects = false;
@@ -77,8 +79,18 @@ let admissionAbort: AbortController | undefined;
 let requestAbort: AbortController | undefined;
 const priorExecutor = readSessionExecutor(config.session.dataDir, args.sessionId);
 const blockPersonal = process.env.ARK_AGENT_PLAN_DENY_PERSONAL_CODEX === '1';
-const acceptedExecutor = !planRoot && !(blockPersonal && priorExecutor?.executor === 'codex-app') || isAgentPlanExecutor(priorExecutor?.executor);
+const policyHasExecutor = (executor?: ModelExecutor) => !mixedPolicy || mixedPolicy.routes.some(route => route.executor === executor);
+const priorPlanRoute = !!planRoot && policyHasExecutor(priorExecutor?.executor);
+const acceptedExecutor = (!planRoot && !(blockPersonal && priorExecutor?.executor === 'codex-app') || isAgentPlanExecutor(priorExecutor?.executor) || priorPlanRoute)
+  && (!planRoot || policyHasExecutor(priorExecutor?.executor));
 const savedExecutor = acceptedExecutor ? priorExecutor : undefined;
+const stalePlanHandoff = () => {
+  if (!planRoot || savedExecutor || !priorExecutor?.threadId) return priorExecutor?.handoff ?? '';
+  try {
+    return localExecutorHandoff(priorExecutor.executor, priorExecutor.threadId, config.session.dataDir, args.sessionId)
+      ?? priorExecutor.handoff ?? '';
+  } catch { return priorExecutor.handoff ?? ''; }
+};
 const planSelection = mixedPolicy?.explicitFallbackOnly
   ? retainedPlanRoute(mixedPolicy, readSessionModel(config.session.dataDir, args.sessionId)) : undefined;
 const planDefault = planSelection ?? (planRoot ? mixedPolicy!.routes.find(route => route.automatic !== false)! : undefined);
@@ -89,7 +101,7 @@ let client = createModelAppClient(activeExecutor, args.cwd, args.codexBin, args.
 let clientAuthStamp = activeExecutor === 'codex-app' ? readCodexAuthFileStamp() : undefined;
 let authReloadInFlight: Promise<void> | undefined;
 let threadId = savedExecutor?.threadId ?? (planRoot || blockPersonal && !acceptedExecutor ? undefined : args.threadId);
-let pendingHandoff = savedExecutor?.handoff ?? '';
+let pendingHandoff = savedExecutor?.handoff ?? stalePlanHandoff();
 let threadReady = false;
 let defaultThreadModel: string | undefined;
 let defaultThreadModelProvider: string | undefined;
@@ -219,7 +231,7 @@ async function ensureThread(model = defaultThreadModel): Promise<string> {
         modelProvider: defaultThreadModelProvider,
         approvalPolicy: 'never',
         sandbox: 'danger-full-access',
-        config: { shell_environment_policy: isAgentPlanExecutor(activeExecutor) ? agentPlanShell : { inherit: 'all' }, bypass_hook_trust: activeHookTrust === 'always' },
+        config: { shell_environment_policy: isAgentPlanRouteExecutor(activeExecutor) && mixedPolicy?.plan ? agentPlanShell : { inherit: 'all' }, bypass_hook_trust: activeHookTrust === 'always' },
         developerInstructions: appDeveloperInstructions(args, sharedContext?.instructions()),
         excludeTurns: true,
         // Keep Codex App's rich history in sync with turns created by this
@@ -253,7 +265,7 @@ async function ensureThread(model = defaultThreadModel): Promise<string> {
     modelProvider: defaultThreadModelProvider,
     approvalPolicy: 'never',
     sandbox: 'danger-full-access',
-    config: { shell_environment_policy: isAgentPlanExecutor(activeExecutor) ? agentPlanShell : { inherit: 'all' }, bypass_hook_trust: activeHookTrust === 'always' },
+    config: { shell_environment_policy: isAgentPlanRouteExecutor(activeExecutor) && mixedPolicy?.plan ? agentPlanShell : { inherit: 'all' }, bypass_hook_trust: activeHookTrust === 'always' },
     serviceName: 'botmux',
     developerInstructions: appDeveloperInstructions(args, sharedContext?.instructions()),
     ephemeral: false,
@@ -282,7 +294,8 @@ function persistExecutor(): void {
 
 /** 入口只提交已冻结的当前状态，切换事务由独立模块完成。 */
 async function ensureExecutor(requested?: SessionModelRequest): Promise<void> {
-  if (planRoot && !isAgentPlanExecutor(requested?.executor)) throw new Error('agent_plan_executor_required');
+  if (planRoot && (!isAgentPlanRouteExecutor(requested?.executor)
+    || !mixedPolicy?.routes.some(route => route.executor === requested?.executor))) throw new Error('agent_plan_executor_required');
   if (blockPersonal && requested?.executor === 'codex-app') throw new Error('本机器人禁用个人 Codex，请恢复自动选模。');
   await switchAppExecutor({ args, dataDir: config.session.dataDir, requested,
     current: { client, executor: activeExecutor, hookTrust: activeHookTrust, threadId, handoff: pendingHandoff },

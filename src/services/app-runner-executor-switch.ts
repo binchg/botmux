@@ -4,7 +4,7 @@ import type { AppServerClient } from './app-runner-client.js';
 import type { Args } from './app-runner-types.js';
 import { executorHandoff } from './session-executor-handoff.js';
 import { localExecutorHandoff } from './executor-handoff-tail.js';
-import { agentPlanShell, isAgentPlanExecutor, stableAgentPlanRoot } from './agent-plan-provider.js';
+import { agentPlanShell, isAgentPlanExecutor, isAgentPlanRouteExecutor, stableAgentPlanRoot } from './agent-plan-provider.js';
 import { compactPlanHandoff, planReturnThread, rememberPlanThread, savePlanHandoff } from './agent-plan-context.js';
 import { createModelAppClient, type ModelExecutor } from './model-executor.js';
 import { writeSessionExecutor, type SessionModelRequest } from './session-model-store.js';
@@ -24,7 +24,7 @@ export async function switchAppExecutor(options: {
   const hookTrust = readGlobalConfig().hookTrust ?? requested?.hookTrust ?? current.hookTrust;
   if (target === current.executor && hookTrust === current.hookTrust && current.client.connected) return;
   const changing = target !== current.executor;
-  const stableRoot = changing && isAgentPlanExecutor(current.executor) && isAgentPlanExecutor(target) ? stableAgentPlanRoot() : undefined;
+  const stableRoot = changing && isAgentPlanRouteExecutor(current.executor) && isAgentPlanRouteExecutor(target) ? stableAgentPlanRoot() : undefined;
   const bounded = async <T,>(promise: Promise<T>, stage: string, timeout = 15000): Promise<T> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try { return await Promise.race([promise, new Promise<T>((_, reject) => {
@@ -57,7 +57,7 @@ export async function switchAppExecutor(options: {
     const started = await bounded(candidate.request(resumeId ? 'thread/resume' : 'thread/start', {
       ...(resumeId ? { threadId: resumeId } : {}), cwd: args.cwd, model, modelProvider: defaults.model_provider,
       approvalPolicy: 'never', sandbox: 'danger-full-access',
-      config: { shell_environment_policy: isAgentPlanExecutor(target) ? agentPlanShell : { inherit: 'all' }, bypass_hook_trust: hookTrust === 'always' },
+      config: { shell_environment_policy: isAgentPlanRouteExecutor(target) && stableAgentPlanRoot() ? agentPlanShell : { inherit: 'all' }, bypass_hook_trust: hookTrust === 'always' },
       serviceTier: requested?.serviceTier ?? 'default', developerInstructions: options.instructions(), ephemeral: false,
     }), resumeId ? 'thread_resume' : 'thread_start');
     if (resumeId && started.thread?.id !== resumeId) throw new Error('executor_thread_mismatch');

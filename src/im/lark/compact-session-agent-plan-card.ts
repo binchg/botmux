@@ -10,10 +10,10 @@ export interface PlanCardHeader { workingDir: string; state: ReturnType<typeof s
 const plain = (content: string) => ({ tag: 'plain_text', content });
 const text = (content: string) => ({ tag: 'div', text: plain(content) });
 const shortName = (model: string) => ({
-  'deepseek-v4.1-flash-1214': '4.1 Flash', 'gpt-6.2-sol': '6.2 Sol', 'gpt-6.2-astra': '6.2 Astra',
+  'deepseek-v4.1-flash-1214': '4.1 Flash', 'gpt-6.2-sol': '6.2 Sol', 'gpt-6.2-astra': '6.2 Astra', 'gpt-6.2-astra-ap': '6.2 Astra',
 } as Record<string, string>)[model] ?? model;
 const effortName = new Map([['low', 'L'], ['medium', 'M'], ['high', 'H'], ['xhigh', 'XH'], ['max', 'MAX']]);
-const modelName = (model: ModelSelection) => [/^gpt-\d/.test(model.model) ? model.model.slice(4) : shortName(model.model),
+const modelName = (model: ModelSelection) => [/^gpt-\d/i.test(model.model) ? model.model.slice(4).replace(/-ap$/i, '') : shortName(model.model),
   effortName.get(model.effort) ?? model.effort, model.serviceTier === 'priority' ? 'F✓' : undefined].filter(Boolean).join(' ');
 
 const optionFor = (label: string, value: string) => ({ text: plain(label), value });

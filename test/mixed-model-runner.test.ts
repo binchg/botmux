@@ -96,3 +96,57 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
     rmSync(dir, { recursive: true, force: true });
   }
 }, 15000);
+
+it('套餐路线使用 TraeX 时直接从本机 CLI 启动并保持工具环境', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'plan-traex-runner-'));
+  const bin = join(dir, 'traex-fixture');
+  const policy = join(dir, 'policy.json');
+  writeFileSync(policy, JSON.stringify({ version: 1, strictModelOrder: true, executorOrder: ['traex'],
+    modelOrder: ['deepseek-v4.1-flash-1214'], routes: [
+      { executor: 'traex', model: 'deepseek-v4.1-flash-1214', policyModel: 'deepseek-v4.1-flash-1214',
+        effort: 'max', efforts: ['low', 'high', 'max'] }] }));
+  writeFileSync(bin, `#!/usr/bin/env node
+const fs = require('node:fs');
+require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+  const request = JSON.parse(line);
+  if (!request.id) return;
+  let result = {};
+  if (request.method === 'config/read') result = { config: {} };
+  if (request.method === 'thread/start') {
+    fs.writeFileSync(process.env.HOME + '/traex-args.json', JSON.stringify({ params: request.params,
+      home: process.env.HOME, codexHome: process.env.CODEX_HOME ?? null, dshHome: process.env.DSH_HOME ?? null }));
+    result = { thread: { id: 'traex-plan-thread' }, model: request.params.model };
+  }
+  console.log(JSON.stringify({ id: request.id, result }));
+});
+`, { mode: 0o700 });
+  writeSessionModel(dir, 'new-plan-traex', { executor: 'traex', model: 'deepseek-v4.1-flash-1214',
+    effort: 'max', serviceTier: 'default', routingMode: 'fixed' });
+  const childEnv = { ...process.env, HOME: dir, SESSION_DATA_DIR: dir, ARK_AGENT_PLAN_ROOT: dir,
+    ARK_AGENT_PLAN_APP_ID: 'cli_plan', BOTMUX_LARK_APP_ID: 'cli_plan', ARK_AGENT_PLAN_STICK_TO_MODEL: '1',
+    MIXED_MODEL_ROUTES_FILE: policy, MIXED_MODEL_HEALTH_FILE: join(dir, 'health.json'),
+    ARK_AGENT_PLAN_DENY_PERSONAL_CODEX: '1' };
+  delete childEnv.CODEX_HOME;
+  delete childEnv.DSH_HOME;
+  const runner = spawn(process.execPath, ['--import', 'tsx', resolve('src/codex-app-runner.ts'),
+    '--session-id', 'new-plan-traex', '--traex-bin', bin, '--cwd', dir], {
+    env: childEnv, stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let output = '';
+  runner.stderr.on('data', data => { output += data; });
+  const exited = new Promise<void>(resolve => runner.once('exit', () => resolve()));
+  try {
+    await vi.waitFor(() => expect(sessionModelStatus(dir, 'new-plan-traex').runtime, output).toMatchObject({
+      phase: 'ready', threadId: 'traex-plan-thread',
+      selection: { executor: 'traex', model: 'deepseek-v4.1-flash-1214', effort: 'max' },
+    }), { timeout: 10000 });
+    const started = JSON.parse(readFileSync(join(dir, 'traex-args.json'), 'utf8'));
+    expect(started.params).toMatchObject({ model: 'deepseek-v4.1-flash-1214', cwd: dir });
+    expect(started.home).toBe(dir);
+    expect(started.codexHome).toBeNull();
+    expect(started.dshHome).toBeNull();
+  } finally {
+    runner.kill(); await exited;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 15000);

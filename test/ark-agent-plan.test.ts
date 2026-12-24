@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agentPlanLaunch } from '../src/services/agent-plan-provider.js';
 import { arkPlanQuotaLines, arkPlanTopicUsage } from '../src/services/ark-plan-usage.js';
-import { readMixedPolicy, type MixedRoute } from '../src/services/mixed-model-policy.js';
+import { mixedModels, readMixedPolicy, retainedPlanRoute, type MixedRoute } from '../src/services/mixed-model-policy.js';
+import { agentPlanModels } from '../src/services/agent-plan-models.js';
 import { MixedModelRouter, MixedProviderUnavailable } from '../src/services/mixed-model-router.js';
 import { readSessionExecutor, readSessionModel, writeSessionExecutor, writeSessionModel } from '../src/services/session-model-store.js';
 import { AgentPlanUsageGuard } from '../src/services/agent-plan-usage-guard.js';
@@ -164,6 +165,44 @@ describe('方舟 Agent Plan', () => {
     writeSessionModel(root, 'session', { executor: 'codex-app', model: 'personal', effort: 'medium', routingMode: 'fixed' });
     await expect(router.run(options)).rejects.toThrow('原模型不在 Agent Plan 套餐中');
     expect(attempted).toHaveLength(2);
+  });
+
+  it('套餐路线可以直接使用 TraeX，保留原三个型号并按型号迁移旧绑定', async () => {
+    const { root } = setup();
+    const file = join(root, 'traex-routes.json');
+    writeFileSync(file, JSON.stringify({ version: 1, strictModelOrder: true,
+      modelOrder: ['deepseek-v4.1-flash-1214', 'gpt-6.2-sol', 'gpt-6.2-astra'], executorOrder: ['traex'],
+      routes: [
+        { executor: 'traex', model: 'deepseek-v4.1-flash-1214', policyModel: 'deepseek-v4.1-flash-1214', effort: 'max', efforts: ['low', 'high', 'max'] },
+        { executor: 'traex', model: 'gpt-6.2-sol', policyModel: 'gpt-6.2-sol', effort: 'xhigh', efforts: ['low', 'medium', 'high', 'xhigh'] },
+        { executor: 'traex', model: 'gpt-6.2-astra-ap', policyModel: 'gpt-6.2-astra', displayName: 'GPT-6.2-Astra', effort: 'high', efforts: ['low', 'medium', 'high', 'xhigh'] },
+      ] }));
+    const env = { ARK_AGENT_PLAN_ROOT: root, ARK_AGENT_PLAN_APP_ID: 'cli_target', BOTMUX_LARK_APP_ID: 'cli_target',
+      ARK_AGENT_PLAN_STICK_TO_MODEL: '1', MIXED_MODEL_ROUTES_FILE: file, MIXED_MODEL_HEALTH_FILE: join(root, 'traex-health.json') };
+    const policy = readMixedPolicy(env)!;
+    expect(policy.plan).toBe(true);
+    expect(policy.explicitFallbackOnly).toBe(true);
+    expect(mixedModels(policy).map(model => model.model)).toEqual([
+      'deepseek-v4.1-flash-1214', 'gpt-6.2-sol', 'gpt-6.2-astra-ap']);
+    expect(retainedPlanRoute(policy)).toMatchObject({ executor: 'traex', model: 'deepseek-v4.1-flash-1214', effort: 'max' });
+    expect(retainedPlanRoute(policy, { executor: 'agent-plan-codex', model: 'gpt-6.2-astra', effort: 'high' }))
+      .toMatchObject({ executor: 'traex', model: 'gpt-6.2-astra-ap', effort: 'high' });
+    const catalog = mixedModels(policy).map(model => ({ model: model.model, displayName: model.displayName ?? model.model,
+      efforts: model.supportedReasoningEfforts.map(e => e.reasoningEffort), loadPercent: 10, quota: { state: 'unknown' as const } }));
+    const choices = agentPlanModels(catalog, policy, {}, [], { executor: 'traex', model: 'deepseek-v4.1-flash-1214', effort: 'max' },
+      Date.now(), { policyOnly: true });
+    expect(choices.rows.map(row => row.model.model)).toEqual(['deepseek-v4.1-flash-1214', 'gpt-6.2-sol', 'gpt-6.2-astra-ap']);
+    expect(choices.rows[0].catalog?.loadPercent).toBe(10);
+    expect(choices.next?.id).toBe('traex:gpt-6.2-sol');
+    const router = new MixedModelRouter(policy, join(root, 'traex-health.json'));
+    const attempted: string[] = [];
+    writeSessionModel(root, 'legacy-plan', { executor: 'agent-plan-codex', model: 'gpt-6.2-astra', effort: 'high', routingMode: 'fixed' });
+    await router.run({ dataDir: root, sessionId: 'legacy-plan', signal: new AbortController().signal,
+      catalog: async () => catalog, safe: () => true, notice: vi.fn(), run: async () => {
+        const current = readSessionModel(root, 'legacy-plan')!;
+        attempted.push(`${current.executor}:${current.model}:${current.effort}`);
+      } });
+    expect(attempted).toEqual(['traex:gpt-6.2-astra-ap:high']);
   });
 
   it('只展示指定席位的有效 AFP 账期', () => {

@@ -7,11 +7,18 @@ import type { ModelExecutor } from './model-executor.js';
 
 export const agentPlanExecutors = ['agent-plan-codex', 'deepseek-harness'] as const;
 type PlanExecutor = typeof agentPlanExecutors[number];
+/** 套餐路线可用的执行器；TraeX 直接复用本机 CLI，不进入隔离目录。 */
+export const agentPlanRouteExecutors = [...agentPlanExecutors, 'traex'] as const;
+export type PlanRouteExecutor = typeof agentPlanRouteExecutors[number];
 export const agentPlanProviderId = 'ark-agent-plan';
 const baseUrl = 'https://ark.cn-beijing.volces.com/api/plan/v3';
 
 export function isAgentPlanExecutor(executor?: ModelExecutor): executor is PlanExecutor {
   return executor === 'agent-plan-codex' || executor === 'deepseek-harness';
+}
+
+export function isAgentPlanRouteExecutor(executor?: ModelExecutor): executor is PlanRouteExecutor {
+  return isAgentPlanExecutor(executor) || executor === 'traex';
 }
 
 export function agentPlanRoot(env = process.env): string | undefined {

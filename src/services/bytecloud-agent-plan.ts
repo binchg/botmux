@@ -53,7 +53,8 @@ export function parseSeatModels(rows: unknown): Record<string, SeatModel> {
 }
 
 export function seatModelFor(models: Record<string, SeatModel> | undefined, model: string): SeatModel | undefined {
-  return models?.[model.toLowerCase()];
+  const key = model.toLowerCase();
+  return models?.[key] ?? (key.endsWith('-ap') ? models?.[key.slice(0, -3)] : undefined);
 }
 
 function limits(value: any) {

@@ -50,6 +50,17 @@ export class MixedModelRouter {
   }): Promise<void> {
     const { dataDir, sessionId, signal } = options;
     let initial = readSessionModel(dataDir, sessionId);
+    const planPolicy = !!this.policy.plan || !!this.policy.explicitFallbackOnly || this.policy.strictModelOrder !== undefined
+      || this.policy.routes.some(route => isAgentPlanExecutor(route.executor));
+    // 套餐驱动从隔离执行器切到 TraeX 后，旧会话选择按型号映射到新路线并落盘。
+    if (planPolicy && initial && !this.policy.routes.some(route => route.executor === initial!.executor && route.model === initial!.model)) {
+      const matched = this.policy.routes.find(route => route.model === initial!.model || route.policyModel === initial!.model);
+      const migrated = matched && mixedRouteWithEffort(matched, initial.effort);
+      if (migrated && (migrated.executor !== initial.executor || migrated.model !== initial.model || migrated.effort !== initial.effort)) {
+        initial = writeSessionModel(dataDir, sessionId, { ...initial, executor: migrated.executor, model: migrated.model,
+          effort: migrated.effort, serviceTier: 'default' });
+      }
+    }
     if (this.policy.explicitFallbackOnly && initial?.routingMode !== 'fixed' && !initial?.explicitAutoFallback) {
       signal.throwIfAborted();
       const previous = initial ?? readSuccessfulRoute(dataDir, sessionId) ?? readSessionModelRuntime(dataDir, sessionId)?.selection;
@@ -59,7 +70,7 @@ export class MixedModelRouter {
         effort: route.effort, serviceTier: 'default', routingMode: 'fixed', hookTrust: initial?.hookTrust });
     }
     if (initial?.routingMode === 'fixed') {
-      if (this.policy.routes.some(route => isAgentPlanExecutor(route.executor))) {
+      if (planPolicy) {
         const route = this.policy.routes.find(row => row.executor === initial?.executor && row.model === initial?.model);
         // 旧版 Harness 没有传推理档位，none 代表未设置。保持原模型并补齐新默认档。
         if (route?.executor === 'deepseek-harness' && initial.effort === 'none' && !mixedRouteEfforts(route).includes('none')) {

@@ -43,16 +43,19 @@ export function agentPlanModelStatus(row?: Pick<AgentPlanModel, 'catalog' | 'blo
 
 /** 额外 TraeX 型号服从受管网关限制，且不会被加入自动降级队列。 */
 export function agentPlanModels(catalog: TraexCatalogModel[], policy: MixedPolicy | undefined,
-  health: Record<string, MixedHealth>, order: string[], current?: ModelSelection, now = Date.now()) {
+  health: Record<string, MixedHealth>, order: string[], current?: ModelSelection, now = Date.now(),
+  options: { policyOnly?: boolean } = {}) {
   catalog = catalog.map(model => model.quota.resetAt && Date.parse(model.quota.resetAt) <= now
     ? { ...model, quota: { state: 'unknown' as const } } : model);
   const advertised = new Map(catalog.map(row => [row.model, row]));
   const allowed = catalog.filter(row => !policy?.gatewayOnlyModels?.includes(row.model));
-  const models: AvailableSessionModel[] = policy ? mixedModels(policy).filter(row => row.executor !== 'traex') : [];
-  models.push(...allowed.map(row => ({ model: row.model, configName: row.configName, id: `traex:${row.model}`, executor: 'traex' as const,
-    displayName: row.displayName, defaultReasoningEffort: defaultEffort(row),
-    supportedReasoningEfforts: (row.efforts.length ? row.efforts : [defaultEffort(row)]).map(reasoningEffort => ({ reasoningEffort })),
-    serviceTiers: [{ id: 'default' }] })));
+  const policyModels = policy ? mixedModels(policy) : [];
+  const models: AvailableSessionModel[] = options.policyOnly && policy ? policyModels
+    : [...policyModels.filter(row => row.executor !== 'traex'), ...allowed.map(row => ({
+      model: row.model, configName: row.configName, id: `traex:${row.model}`, executor: 'traex' as const,
+      displayName: row.displayName, defaultReasoningEffort: defaultEffort(row),
+      supportedReasoningEfforts: (row.efforts.length ? row.efforts : [defaultEffort(row)]).map(reasoningEffort => ({ reasoningEffort })),
+      serviceTiers: [{ id: 'default' }] }))];
   const ranked = policy ? rankMixedRoutes(policy, catalog, health, now).map(mixedRouteId)
     : rankTraexCandidates(catalog, order, current?.effort ?? 'xhigh', true).map(row => `traex:${row.model.model}`);
   const currentId = current ? agentPlanRouteKey(current) : '';

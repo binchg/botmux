@@ -11,7 +11,7 @@ import { withSessionModelDisplay, type SessionModelDisplay } from './session-mod
 interface Budget { epoch: string; count: number }
 const header = /^> \*\*(?:模型：)?((TraeX|方舟|网关|Codex(?:（方舟套餐）)?|DeepSeek Harness) · ([^\r\n]+))\*\*(?:\r?\n){2}/u;
 const planAliases: Record<string, string> = {
-  'gpt-6.2-sol': 'Sol', 'gpt-6.2-astra': 'Astra', 'deepseek-v4.1-flash-1214': 'Flash',
+  'gpt-6.2-sol': 'Sol', 'gpt-6.2-astra': 'Astra', 'gpt-6.2-astra-ap': 'Astra', 'deepseek-v4.1-flash-1214': 'Flash',
 };
 
 function planReplyTag(label: string, model?: string | null, effort?: string | null): string {

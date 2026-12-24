@@ -130,22 +130,30 @@ export function sessionAgentPlanView(dir: string, id: string, now = Date.now()) 
   const health = policy && env.MIXED_MODEL_HEALTH_FILE
     ? new MixedModelRouter(policy, env.MIXED_MODEL_HEALTH_FILE).read() : {};
   if (root && policy) {
+    const usesTraex = policy.routes.some(route => route.executor === 'traex');
+    const snapshot = usesTraex ? catalogFor(appId, dir, cwd, env, now) : undefined;
+    const fresh = snapshot ? (!snapshot.failed && snapshot.updatedAt !== undefined && now - snapshot.updatedAt < 120_000) : true;
+    const routeKey = (route: (typeof policy.routes)[number]) =>
+      agentPlanRouteKey({ executor: route.executor, model: route.model, effort: route.effort });
     const running = state.runtime?.selection;
-    const current = running && policy.routes.some(route => agentPlanRouteKey(running) === `${route.executor}:${route.model}`) ? running : undefined;
-    const choices = agentPlanModels([], policy, health, [], current, now);
+    const current = running && policy.routes.some(route => agentPlanRouteKey(running) === routeKey(route)) ? running : undefined;
+    const choices = agentPlanModels(snapshot?.models ?? [], policy, health,
+      policy.modelOrder ?? policy.routes.map(route => route.policyModel), current, now, { policyOnly: true });
     const thread = state.runtime?.threadId;
     const threads = new Map<string, ModelExecutor>();
+    const trackedPlanExecutor = (executor?: ModelExecutor) =>
+      isAgentPlanExecutor(executor) || (executor === 'traex' && usesTraex);
     if (compact) {
       const binding = readSessionExecutor(dir, id);
       if (Array.isArray(binding?.planThreads)) {
-        for (const ref of binding.planThreads) if (ref && isAgentPlanExecutor(ref.executor)) threads.set(ref.threadId, ref.executor);
+        for (const ref of binding.planThreads) if (ref && trackedPlanExecutor(ref.executor)) threads.set(ref.threadId, ref.executor);
       }
-      if (binding && isAgentPlanExecutor(binding.executor)) threads.set(binding.threadId, binding.executor);
+      if (binding && trackedPlanExecutor(binding.executor)) threads.set(binding.threadId, binding.executor);
       for (const executor of agentPlanExecutors) {
         const prior = planReturnThread(root, id, executor, expandHomePath(session.workingDir ?? cwd));
         if (prior) threads.set(prior, executor);
       }
-      if (thread && current && isAgentPlanExecutor(current.executor)) threads.set(thread, current.executor);
+      if (thread && current?.executor && trackedPlanExecutor(current.executor)) threads.set(thread, current.executor);
     }
     const guard = compact ? readPlanGuardReceipt(root, id) : undefined;
     const workdayBudget = compact ? readWorkdayBudget(root, appId, now) : undefined;
@@ -156,9 +164,15 @@ export function sessionAgentPlanView(dir: string, id: string, now = Date.now()) 
     const currentId = current ? agentPlanRouteKey(current) : '';
     const quota = readArkPlanQuota(root, scopedEnv, now);
     const queues = botQueueCounts(dir, appId);
-    for (const row of choices.rows) row.botQueued = queues.get(row.id) ?? 0;
+    const weekly = snapshot?.weekly && (!snapshot.weekly.resetAt || snapshot.weekly.resetAt > now) ? snapshot.weekly : undefined;
+    for (const row of choices.rows) {
+      row.botQueued = queues.get(row.id) ?? 0;
+      if (weekly) row.sharedQuota = weekly;
+    }
     const active = listSessions().filter(row => row.larkAppId === appId && row.status === 'active' && !row.adoptedFrom).length;
-    return { appId, rootId: session.rootMessageId, settings, ...choices, fresh: true, planSource: '方舟套餐', traexRows: [],
+    const modelOrder = (policy.modelOrder ?? policy.routes.map(route => route.model)).map(name =>
+      policy.routes.find(route => route.model === name || route.policyModel === name)?.model ?? name);
+    return { appId, rootId: session.rootMessageId, settings, ...choices, fresh, planSource: '方舟套餐', traexRows: [],
       quotaLine: companyLines?.headline ?? quota[0] ?? '方舟套餐 AFP · 暂无有效授权快照',
       billing: policy.explicitFallbackOnly ? [] : ['方舟 Agent Plan · 两个驱动共用套餐额度'],
       cost: companyLines ? [] : quota.slice(1), companyLines: companyLines?.details, priority, speed,
@@ -167,7 +181,7 @@ export function sessionAgentPlanView(dir: string, id: string, now = Date.now()) 
       usageGuard: guard && now - guard.at <= 86_400_000 && guard.threadId === thread
         ? { at: guard.at, result: guard.result } : undefined,
       workdayBudget: workdayBudget && workdayBudgetSummary(workdayBudget, now),
-      modelOrder: policy.modelOrder ?? policy.routes.map(route => route.model),
+      modelOrder,
       selectionRevision: state.desired?.revision, currentEffort: current?.effort,
       runtimePhase: state.runtime?.phase,
       currentId, current: choices.rows.find(row => row.id === currentId),

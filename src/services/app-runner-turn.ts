@@ -12,7 +12,7 @@ import { agentTeamOutputSchema } from './agent-team-result-schema.js';
 import { MixedProviderUnavailable } from './mixed-model-router.js';
 import { waitForMixedTurn } from './mixed-model-admission.js';
 import { preparePlanTurnContext } from './agent-plan-context.js';
-import { isAgentPlanExecutor, stableAgentPlanRoot } from './agent-plan-provider.js';
+import { isAgentPlanExecutor, isAgentPlanRouteExecutor, stableAgentPlanRoot } from './agent-plan-provider.js';
 import { startAppRunnerPlanGuard } from './app-runner-plan-guard.js';
 import { pendingPlanGuard } from './agent-plan-guard-state.js';
 
@@ -67,7 +67,7 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
   const hookTrustIssue = await currentHookTrustIssue();
   if (hookTrustIssue) throw new Error(hookTrustIssue);
   const { client, activeExecutor, activeHookTrust, defaultThreadModel, defaultThreadEffort, defaultServiceTier } = context;
-  const planRoot = isAgentPlanExecutor(activeExecutor) ? stableAgentPlanRoot() : undefined;
+  const planRoot = isAgentPlanRouteExecutor(activeExecutor) ? stableAgentPlanRoot() : undefined;
   const stablePlan = !!planRoot;
   const traex = activeExecutor === 'traex' ? adaptiveRouter : undefined;
   const mixed = context.mixedEnabled && requested?.routingMode !== 'fixed';

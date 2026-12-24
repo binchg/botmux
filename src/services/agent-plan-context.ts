@@ -4,7 +4,7 @@ import { lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
 import { scrubSecrets } from './insight/scrub.js';
-import { isAgentPlanExecutor, stableAgentPlanRoot } from './agent-plan-provider.js';
+import { isAgentPlanExecutor, isAgentPlanRouteExecutor, stableAgentPlanRoot } from './agent-plan-provider.js';
 import type { ModelExecutor } from './model-executor.js';
 
 interface VisibleEntry { role: 'user' | 'assistant'; text: string }
@@ -105,7 +105,7 @@ function threadKey(root: string, sessionId: string, executor: ModelExecutor, cwd
 
 /** 切回公司执行器时只恢复此前由同一 Botmux 会话及工作目录创建的线程。 */
 export function planReturnThread(root: string | undefined, sessionId: string, executor: ModelExecutor, cwd: string): string | undefined {
-  if (!root || !validId(sessionId) || !isAgentPlanExecutor(executor)) return;
+  if (!root || !validId(sessionId) || !isAgentPlanRouteExecutor(executor)) return;
   const value = threadKey(root, sessionId, executor, resolve(cwd));
   if (value?.sessionId === sessionId && value.executor === executor && value.cwd === resolve(cwd) && validId(value.threadId)) {
     return value.threadId;
@@ -113,7 +113,7 @@ export function planReturnThread(root: string | undefined, sessionId: string, ex
 }
 
 export function rememberPlanThread(root: string, sessionId: string, executor: ModelExecutor, cwd: string, threadId?: string): void {
-  if (!validId(sessionId) || !validId(threadId) || !isAgentPlanExecutor(executor)) return;
+  if (!validId(sessionId) || !validId(threadId) || !isAgentPlanRouteExecutor(executor)) return;
   const dir = resolve(cwd);
   save(root, fingerprint(sessionId + '\0' + dir + '\0' + executor) + '.thread.json', { sessionId, executor, cwd: dir, threadId });
 }
@@ -125,7 +125,7 @@ export function savePlanHandoff(root: string, sessionId: string, executor: Model
 
 /** 同一线程只发送有变化的 peer 短摘；成功回合后才登记指纹。 */
 export function preparePlanTurnContext(executor: ModelExecutor, sid: string, tid: string, shared: string, handoff: string) {
-  const root = isAgentPlanExecutor(executor) ? stableAgentPlanRoot() : undefined;
+  const root = isAgentPlanRouteExecutor(executor) ? stableAgentPlanRoot() : undefined;
   if (!root || !validId(sid) || !validId(tid)) return { text: shared + handoff, confirm() {} };
   const prefix = compactPeerContext(shared);
   const brief = compactPlanHandoff(handoff).text;

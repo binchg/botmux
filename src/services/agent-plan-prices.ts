@@ -39,7 +39,7 @@ export function fetchReferencePrices(env = process.env): Promise<PriceSnapshot> 
 }
 
 const normalized = (model: string) => model.toLowerCase().replace(/^(openai|deepseek|z-ai|bytedance-seed)\//, '')
-  .replace(/^doubao-/, '').replace(/__\w+$/, '').replace(/^seed-(\d+)-(\d+)-/, 'seed-$1.$2-');
+  .replace(/^doubao-/, '').replace(/__\w+$/, '').replace(/^seed-(\d+)-(\d+)-/, 'seed-$1.$2-').replace(/-ap$/, '');
 
 /** 先精确匹配；带日期构建只允许同系列基础价，显式标注参考型号，禁止跨档猜价。 */
 export function matchReferencePrice(model: string, prices: ReferencePrice[]): { price: ReferencePrice; approximate: boolean } | undefined {

@@ -104,7 +104,7 @@ export function rememberSuccessfulRoute(dir: string, sessionId: string): void {
   const runtime = readSessionModelRuntime(dir, sessionId), selection = runtime?.selection;
   if (runtime?.phase !== 'completed' || !runtime.threadId || !selection?.executor) return;
   const next: SuccessfulRoute = { sessionId, threadId: runtime.threadId, executor: selection.executor, model: selection.model, effort: selection.effort,
-    ...(isAgentPlanExecutor(selection.executor) ? { usedAt: Date.parse(runtime.updatedAt) } : {}) };
+    ...(isAgentPlanExecutor(selection.executor) || selection.executor === 'traex' ? { usedAt: Date.parse(runtime.updatedAt) } : {}) };
   const prior = read<SuccessfulRoute>(dir, sessionId, 'successful-route');
   if (prior?.threadId === next.threadId && prior.executor === next.executor && prior.model === next.model && prior.effort === next.effort && prior.usedAt === next.usedAt) return;
   write(dir, sessionId, 'successful-route', next);
@@ -123,10 +123,12 @@ export function readLastUsedPlanModel(dir: string, sessionId: string) {
     const prior = read<SuccessfulRoute>(dir, sessionId, 'successful-route');
     const latest = readSessionModelRuntime(dir, sessionId);
     const selection = latest?.selection;
-    const completed = latest?.phase === 'completed' && latest.threadId && selection && isAgentPlanExecutor(selection.executor)
+    const planExecutor = (executor?: NonNullable<ModelSelection['executor']>) =>
+      isAgentPlanExecutor(executor) || executor === 'traex';
+    const completed = latest?.phase === 'completed' && latest.threadId && selection && planExecutor(selection.executor)
       ? { sessionId, threadId: latest.threadId, executor: selection.executor, model: selection.model,
         effort: selection.effort, usedAt: Date.parse(latest.updatedAt) } : undefined;
-    if (!prior || !isAgentPlanExecutor(prior.executor)) return completed;
+    if (!prior || !planExecutor(prior.executor)) return completed;
     const usedAt = prior.usedAt ?? statSync(filename(dir, sessionId, 'successful-route')).mtimeMs;
     return completed && completed.usedAt >= usedAt ? completed : { ...prior, usedAt };
   } catch { return; }

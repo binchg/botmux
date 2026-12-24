@@ -77,6 +77,43 @@ it('专属套餐保留额度和当前模型，常规用量补刷限频，设置�
   expect(sessionAgentPlanNeedsRefresh(dir, 'one', 'compact', now + 1)).toBe(true);
 });
 
+it('套餐路线改用 TraeX 后仍只列出原三个模型并按目录刷新状态', async () => {
+  f.sessions.one.larkAppId = 'cli_target';
+  writeFileSync(join(dir, 'session-card-customization.json'), JSON.stringify({ bots: { cli_target: { agentPlan: { monthlyUsd: 1500 } } } }));
+  const routes = join(dir, 'traex-routes.json');
+  writeFileSync(routes, JSON.stringify({ version: 1, strictModelOrder: true,
+    modelOrder: ['deepseek-v4.1-flash-1214', 'gpt-6.2-sol', 'gpt-6.2-astra'],
+    executorOrder: ['traex'], maxAttempts: 3, cooldownMs: 120000, routes: [
+      { executor: 'traex', model: 'deepseek-v4.1-flash-1214', policyModel: 'deepseek-v4.1-flash-1214', effort: 'max', efforts: ['low', 'high', 'max'] },
+      { executor: 'traex', model: 'gpt-6.2-sol', policyModel: 'gpt-6.2-sol', effort: 'xhigh', efforts: ['low', 'medium', 'high', 'xhigh'] },
+      { executor: 'traex', model: 'gpt-6.2-astra-ap', policyModel: 'gpt-6.2-astra', displayName: 'GPT-6.2-Astra',
+        effort: 'high', efforts: ['low', 'medium', 'high', 'xhigh'] },
+    ] }));
+  vi.stubEnv('ARK_AGENT_PLAN_ROOT', dir);
+  vi.stubEnv('ARK_AGENT_PLAN_APP_ID', 'cli_target');
+  vi.stubEnv('ARK_AGENT_PLAN_STICK_TO_MODEL', '1');
+  vi.stubEnv('MIXED_MODEL_ROUTES_FILE', routes);
+  f.fetch.mockResolvedValue({ models: [
+    { model: 'deepseek-v4.1-flash-1214', displayName: 'DeepSeek-V4.1-Flash-1214', efforts: ['low', 'high', 'max'], loadPercent: 7, quota: { state: 'unknown' } },
+    { model: 'gpt-6.2-sol', displayName: 'GPT-6.2-Sol', efforts: ['low', 'medium', 'high', 'xhigh'], loadPercent: 22, quota: { state: 'unknown' } },
+    { model: 'gpt-6.2-astra-ap', displayName: 'GPT-6.2-Astra', efforts: ['low', 'medium', 'high', 'xhigh'], loadPercent: 31, quota: { state: 'unknown' } },
+  ], weekly: { remainingPercent: 80, depleted: false } });
+  const selection = { executor: 'traex' as const, model: 'gpt-6.2-astra-ap', effort: 'high', routingMode: 'fixed' as const };
+  writeSessionModel(dir, 'one', selection);
+  writeSessionModelRuntime(dir, { sessionId: 'one', pid: process.pid, phase: 'running', selection, threadId: 'traex-thread' });
+  const cold = sessionAgentPlanView(dir, 'one')!;
+  expect(cold.fresh).toBe(false);
+  expect(cold.rows).toHaveLength(3);
+  await settled();
+  const ready = sessionAgentPlanView(dir, 'one')!;
+  expect(ready.fresh).toBe(true);
+  expect(ready.rows.map(row => row.model.model)).toEqual(['gpt-6.2-astra-ap', 'deepseek-v4.1-flash-1214', 'gpt-6.2-sol']);
+  expect(ready.modelOrder).toEqual(['deepseek-v4.1-flash-1214', 'gpt-6.2-sol', 'gpt-6.2-astra-ap']);
+  expect(ready.current?.id).toBe('traex:gpt-6.2-astra-ap');
+  expect(ready.rows.find(row => row.model.model === 'deepseek-v4.1-flash-1214')?.catalog?.loadPercent).toBe(7);
+  expect(ready.traexRows).toEqual([]);
+});
+
 it('只有真实可见内容变化才刷新，失败保留旧数据且禁止切换', async () => {
   rememberAgentPlanCard(dir, 'one', 'card', sessionAgentPlanView(dir, 'one'));
   await settled();

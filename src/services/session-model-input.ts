@@ -42,7 +42,7 @@ export class SessionModelInput {
       const selected = models.find(model => (!intent.executor || !model.executor || model.executor === intent.executor)
         && [model.configName, model.model, model.id, model.displayName].some(name => name
           && normalizeModelAlias(name) === normalizeModelAlias(wanted)))
-        ?? (intent.routingMode === 'adaptive' ? models.find(model => isAgentPlanExecutor(model.executor)) : undefined);
+        ?? (intent.routingMode === 'adaptive' ? models.find(model => model.planRoute || isAgentPlanExecutor(model.executor)) : undefined);
       if (!selected) throw new Error(`当前执行器不支持模型 ${intent.model ?? previous.model}`);
       const changedPlanModel = stablePlan && intent.model && (selected.model !== previous.model || selected.executor !== previous.executor);
       const effort = intent.effort ?? (!changedPlanModel && selected.supportedReasoningEfforts.some(level => level.reasoningEffort === previous.effort)

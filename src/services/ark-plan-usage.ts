@@ -4,6 +4,7 @@ import { existsSync, readdirSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { agentPlanProcessEnv } from './agent-plan-provider.js';
 import { findCodexRolloutBySessionId } from './codex-transcript.js';
+import { findTraexRolloutBySessionId } from './traex-transcript.js';
 import { readCodexSessionStatistics } from './codex-session-statistics.js';
 import { scanJsonlFromOffset } from './jsonl-cursor.js';
 import type { ModelExecutor } from './model-executor.js';
@@ -147,6 +148,13 @@ export function arkPlanTokenLines(root: string, executor?: ModelExecutor, thread
         return usageLines(stats.inputTokens, stats.outputTokens, stats.cachedTokens, false);
       }
     }
+    if (executor === 'traex') {
+      const path = findTraexRolloutBySessionId(thread);
+      const stats = path && readCodexSessionStatistics(path);
+      if (stats && stats.inputTokens !== undefined && stats.outputTokens !== undefined) {
+        return usageLines(stats.inputTokens, stats.outputTokens, stats.cachedTokens, false);
+      }
+    }
   }
   return { summary: '当前线程 Token · 暂未读取到用量' };
 }
@@ -184,6 +192,24 @@ export function arkPlanTopicUsage(root: string, threads: ReadonlyMap<string, Mod
       }
     } else if (executor === 'agent-plan-codex') {
       const path = findCodexRolloutBySessionId(thread, join(root, 'codex', 'sessions'));
+      if (!path) continue;
+      const stats = readCodexSessionStatistics(path, now, running && active === thread);
+      if (!stats || stats.inputTokens === undefined || stats.outputTokens === undefined) continue;
+      const cost = readThreadReferenceCost(path, prices);
+      input += cost?.usage.input ?? stats.inputTokens;
+      output += cost?.usage.output ?? stats.outputTokens;
+      read++;
+      tools += stats.tools;
+      runningMs += stats.runningMs;
+      if (thread === active) { contextTokens = stats.contextTokens; contextWindow = stats.contextWindowTokens; }
+      if (stats.cachedTokens !== undefined) { cached += cost?.usage.cached ?? stats.cachedTokens; counted++; }
+      if (!cost) continue;
+      writes += cost.usage.created;
+      incomplete ||= cost.incomplete;
+      pricedTokens += cost.pricedTokens;
+      usd += cost.totalUsd;
+    } else if (executor === 'traex') {
+      const path = findTraexRolloutBySessionId(thread);
       if (!path) continue;
       const stats = readCodexSessionStatistics(path, now, running && active === thread);
       if (!stats || stats.inputTokens === undefined || stats.outputTokens === undefined) continue;
