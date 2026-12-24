@@ -13,7 +13,6 @@ import { MixedProviderUnavailable } from './mixed-model-router.js';
 import { waitForMixedTurn } from './mixed-model-admission.js';
 import { preparePlanTurnContext } from './agent-plan-context.js';
 import { isAgentPlanExecutor, stableAgentPlanRoot } from './agent-plan-provider.js';
-import { createPlanProgress } from './app-runner-plan-progress.js';
 import { startAppRunnerPlanGuard } from './app-runner-plan-guard.js';
 import { pendingPlanGuard } from './agent-plan-guard-state.js';
 
@@ -115,7 +114,6 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
   };
   const outputSchema = agentTeamOutputSchema(content);
   const turn = makeTurn(!!outputSchema);
-  const progress = stablePlan && activeExecutor === 'deepseek-harness' && !outputSchema ? createPlanProgress(turn, emitMarker) : undefined;
   const budgetGuard = planRoot && selectedModel && !outputSchema ? startAppRunnerPlanGuard({ root: planRoot,
     sessionId: args.sessionId, threadId: tid, model: selectedModel, executor: activeExecutor, turn, client, emit: emitMarker }) : undefined;
   turn.modelRuntime = selectedRuntime;
@@ -212,7 +210,6 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
     });
     turn.turnId = result.turn?.id ?? turn.turnId;
     budgetHint?.confirm();
-    progress?.accepted();
     turn.modelSwitchCheck?.();
     context.pendingHandoff = ''; persistExecutor();
     modelReceipt('running', turn.turnId, turn.adaptiveActivityAt ? undefined : 'requested');
@@ -293,7 +290,6 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
     modelReceipt('failed', turn.turnId);
     throw error;
   } finally {
-    progress?.close();
     budgetGuard?.close();
     turn.adaptiveCheck = undefined;
     if (queueTimer) clearInterval(queueTimer);

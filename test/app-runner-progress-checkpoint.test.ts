@@ -3,8 +3,7 @@ import { makeTurn } from '../src/services/app-runner-protocol.js';
 import { handleAppNotification, type NotificationContext } from '../src/services/app-runner-events.js';
 import { normalizeAppReplyReminder } from '../src/services/app-runner-progress-checkpoint.js';
 import { AppRunnerInput } from '../src/services/app-runner-input.js';
-import { createPlanProgress } from '../src/services/app-runner-plan-progress.js';
-import { deepseekToolSummary } from '../src/services/deepseek-tool-summary.js';
+import { deepseekProgressMcp, deepseekProgressText } from '../src/services/deepseek-public-progress.js';
 
 /** 用真实事件入口验证工具计数、阶段消息和同轮追问之间的边界。 */
 function fixture() {
@@ -141,71 +140,28 @@ describe('方舟套餐运行回执', () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it('DeepSeek 静默时合并公开操作和实际失败，原生公开回复优先', async () => {
-    vi.useFakeTimers();
+  it('DeepSeek 只转发真实的阶段正文，不将工具标题或推理显示为回复', () => {
     const f = fixture();
     f.context.activeExecutor = 'deepseek-harness';
-    const progress = createPlanProgress(f.turn, f.context.emitMarker);
-    try {
-      progress.accepted();
-      f.batch('unknown');
-      f.item('thought', 'reasoning', { text: 'hidden thoughts' });
-      await vi.advanceTimersByTimeAsync(5_000);
-      expect(f.context.emitMarker).not.toHaveBeenCalled();
-      const summary = '核对当前工作区的分支与提交';
-      const result = (id: string, botmuxToolSummary: string, status = 'completed') =>
-        f.item(id, 'mcpToolCall', { botmuxToolSummary, status, output: 'private stdout' });
-      result('root', summary);
-      expect(f.context.emitMarker).toHaveBeenLastCalledWith('progress', expect.objectContaining({ content: `已执行 · ${summary}` }));
-      f.batch('after', 8);
-      result('duplicate', summary);
-      result('build', '验证 Android Debug 编译', 'failed');
-      result('diff', '核对待提交的文件范围');
-      await vi.advanceTimersByTimeAsync(8_000);
-      expect(f.context.emitMarker).toHaveBeenLastCalledWith('progress', expect.objectContaining({
-        content: '工具失败 · 验证 Android Debug 编译\n已执行 · 核对待提交的文件范围',
-      }));
-      f.batch('pending', 8);
-      result('pending-build', '复核编译报错');
-      f.item('public', 'agentMessage', { text: '已定位到构建配置。', phase: 'commentary' });
-      await vi.advanceTimersByTimeAsync(8_000);
-      expect(f.context.emitMarker).toHaveBeenCalledTimes(2);
-      expect(f.context.emitCompletedAssistantMessage).toHaveBeenCalledWith(f.turn, 'public', '已定位到构建配置。');
-      expect(f.request).not.toHaveBeenCalled();
-    } finally { progress.close(); vi.useRealTimers(); }
+    f.batch('private', 9);
+    f.item('thought', 'reasoning', { text: 'hidden thoughts' });
+    f.item('build', 'mcpToolCall', { status: 'failed', botmuxToolSummary: 'Inspect build', output: 'private stdout' });
+    expect(f.context.emitCompletedAssistantMessage).not.toHaveBeenCalled();
+    f.item('public', 'agentMessage', { text: '已定位到构建配置。', phase: 'commentary' });
+    expect(f.context.emitCompletedAssistantMessage).toHaveBeenCalledExactlyOnceWith(f.turn, 'public', '已定位到构建配置。');
+    expect(f.context.emitMarker).not.toHaveBeenCalled();
+    expect(f.request).not.toHaveBeenCalled();
   });
 
-  it('只接受 ACP 明确提供的公开操作说明', () => {
-    const operation = (description: unknown) => ({ title: 'bash', rawInput: { description, command: 'private shell' } });
-    expect(deepseekToolSummary(operation(' 核对  发布结果 '))).toBe('核对 发布结果');
-    expect(deepseekToolSummary(operation('cat /private; echo done'))).toBeUndefined();
-    expect(deepseekToolSummary(operation('打开 https://private/link'))).toBeUndefined();
-    expect(deepseekToolSummary(operation('上传 sk-1234567890abcdefghijklmnopqrst'))).toBeUndefined();
-    expect(deepseekToolSummary(operation(undefined))).toBeUndefined();
-    expect(deepseekToolSummary({ ...operation('私有推理'), title: 'agent_thought_chunk' })).toBeUndefined();
-  });
-
-  it('已完成与结构化回合不推送等待，工具先于准入回执到达时仍会保留', async () => {
-    vi.useFakeTimers();
-    const f = fixture();
-    f.context.activeExecutor = 'deepseek-harness';
-    const progress = createPlanProgress(f.turn, f.context.emitMarker);
-    try {
-      f.turn.structuredOutput = true;
-      progress.accepted();
-      f.batch();
-      await vi.advanceTimersByTimeAsync(5_000);
-      expect(f.context.emitMarker).not.toHaveBeenCalled();
-      f.turn.structuredOutput = false;
-      f.turn.turnId = undefined;
-      f.item('early-tool', 'mcpToolCall', { botmuxToolSummary: '核对工作区' });
-      f.turn.turnId = 'turn';
-      progress.accepted();
-      expect(f.context.emitMarker).toHaveBeenCalledWith('progress', expect.objectContaining({ content: '已执行 · 核对工作区' }));
-      f.batch('after', 8);
-      f.turn.finished = true;
-      await vi.advanceTimersByTimeAsync(30_000);
-      expect(f.context.emitMarker).toHaveBeenCalledTimes(1);
-    } finally { progress.close(); vi.useRealTimers(); }
+  it('DeepSeek 的本地 MCP 只接收一条模型公开正文', () => {
+    const call = (message: unknown) => deepseekProgressMcp({ id: 2, method: 'tools/call',
+      params: { name: 'report_progress', arguments: { message } } });
+    expect(deepseekProgressMcp({ id: 1, method: 'tools/list' })?.result.tools.map((tool: { name: string }) => tool.name))
+      .toEqual(['report_progress']);
+    expect(deepseekProgressText(' 已确认复现，下一步验证修复。 ')).toBe('已确认复现，下一步验证修复。');
+    expect(call('已确认复现，下一步验证修复。')?.result.isError).toBeUndefined();
+    for (const invalid of ['\ncat /private', '<think>推理</think>', 'token=not-for-display', '文'.repeat(181), ' ']) {
+      expect(call(invalid)?.result.isError).toBe(true);
+    }
   });
 });

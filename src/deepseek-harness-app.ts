@@ -1,9 +1,10 @@
 /** 将官方 DeepSeek Harness 的 ACP 会话接入 Botmux 现有 app-server 运行器。 */
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
 import { AppServerClient } from './services/app-runner-client.js';
 import { agentPlanProviderId } from './services/agent-plan-provider.js';
-import { deepseekToolSummary } from './services/deepseek-tool-summary.js';
+import { deepseekProgressInstruction, deepseekProgressText, deepseekProgressTool } from './services/deepseek-public-progress.js';
 import type { JsonObject } from './services/app-runner-types.js';
 
 const cwd = process.cwd();
@@ -13,14 +14,18 @@ const acp = new AppServerClient(process.execPath, cwd, process.env,
 const write = (message: JsonObject) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
 const notify = (method: string, params: JsonObject) => write({ method, params });
 const sessions = new Map<string, { model: string; effort?: string; instructions?: string }>();
-const progressInstruction = '耗时任务中，每当有新结论、具体阻塞或验证结果，请在调用下一批工具前发一条简短的公开文本进展。只写已确认的事实和必要的下一步，不复述请求、不输出隐藏推理或命令，不重复已发进展。';
+const progressServer = { name: 'botmux', command: process.execPath,
+  args: [fileURLToPath(new URL('./deepseek-progress-mcp.js', import.meta.url))], env: [] };
 let active: { threadId: string; id: string; text: string; itemId: string; messageId?: string;
-  toolSummaries: Map<string, string> } | undefined;
+  publicText: Set<string>; progressCalls: Map<string, string> } | undefined;
 
 function completeMessage(turn: NonNullable<typeof active>, phase: string): void {
-  if (!turn.text) return;
-  notify('item/completed', { threadId: turn.threadId, turnId: turn.id,
-    item: { type: 'agentMessage', id: turn.itemId, text: turn.text, phase } });
+  const text = turn.text.trim();
+  if (text && (phase === 'final_answer' || !turn.publicText.has(text))) {
+    notify('item/completed', { threadId: turn.threadId, turnId: turn.id,
+      item: { type: 'agentMessage', id: turn.itemId, text, phase } });
+    turn.publicText.add(text);
+  }
   turn.text = '';
   turn.itemId = randomUUID();
 }
@@ -39,15 +44,19 @@ acp.onNotification(({ method, params }) => {
   }
   if (update?.sessionUpdate === 'tool_call') {
     completeMessage(turn, 'commentary');
-    const summary = deepseekToolSummary(update);
-    if (typeof update.toolCallId === 'string' && summary) turn.toolSummaries.set(update.toolCallId, summary);
+    const text = update.title === deepseekProgressTool ? deepseekProgressText(update.rawInput?.message) : undefined;
+    if (typeof update.toolCallId === 'string' && text) turn.progressCalls.set(update.toolCallId, text);
     notify('item/started', { ...ids, item: { type: 'mcpToolCall', id: update.toolCallId } });
   }
   if (update?.sessionUpdate === 'tool_call_update' && ['completed', 'failed'].includes(update.status)) {
-    const botmuxToolSummary = turn.toolSummaries.get(update.toolCallId);
-    turn.toolSummaries.delete(update.toolCallId);
-    notify('item/completed', { ...ids, item: { type: 'mcpToolCall', id: update.toolCallId, status: update.status,
-      botmuxToolSummary } });
+    const text = turn.progressCalls.get(update.toolCallId);
+    turn.progressCalls.delete(update.toolCallId);
+    // 只有模型主动编写且工具确认接收的公开正文能成为阶段回复。
+    if (text && update.status === 'completed' && !turn.publicText.has(text)) {
+      turn.publicText.add(text);
+      notify('item/completed', { ...ids, item: { type: 'agentMessage', id: randomUUID(), text, phase: 'commentary' } });
+    }
+    notify('item/completed', { ...ids, item: { type: 'mcpToolCall', id: update.toolCallId, status: update.status } });
   }
 });
 // 审批型工具保留 ACP 审批边界，客户端没有用户同意时返回取消。
@@ -86,7 +95,8 @@ function providerFailure(error: unknown): string {
 }
 
 async function startPrompt(threadId: string, turnId: string, prompt: JsonObject[]): Promise<void> {
-  const turn = { threadId, id: turnId, text: '', itemId: randomUUID(), toolSummaries: new Map<string, string>() };
+  const turn = { threadId, id: turnId, text: '', itemId: randomUUID(), publicText: new Set<string>(),
+    progressCalls: new Map<string, string>() };
   active = turn;
   let status = 'completed';
   let error: JsonObject | undefined;
@@ -96,6 +106,9 @@ async function startPrompt(threadId: string, turnId: string, prompt: JsonObject[
     else if (result.stopReason !== 'end_turn') {
       status = 'failed';
       error = { message: 'DeepSeek Harness 在完成回复前停止' };
+    } else if (!turn.text.trim()) {
+      status = 'failed';
+      error = { message: 'DeepSeek Harness 本轮未生成最终正文' };
     }
   } catch (cause) {
     status = 'failed';
@@ -125,13 +138,12 @@ async function dispatch(method: string, params: JsonObject): Promise<JsonObject>
       const requested = params.model || model;
       const resume = method === 'thread/resume';
       const result = await acp.request(resume ? 'session/resume' : 'session/new', {
-        cwd, mcpServers: [], ...(resume ? { sessionId: params.threadId } : {}),
+        cwd, mcpServers: [progressServer], ...(resume ? { sessionId: params.threadId } : {}),
       });
       const threadId = result.sessionId ?? (resume ? params.threadId : undefined);
       if (typeof threadId !== 'string' || resume && threadId !== params.threadId) throw new Error('deepseek_harness_thread_mismatch');
       await selectModel(threadId, requested);
-      const instructions = [params.developerInstructions, progressInstruction].filter(Boolean).join('\n\n');
-      sessions.set(threadId, { model: requested, instructions });
+      sessions.set(threadId, { model: requested, instructions: params.developerInstructions });
       return { thread: { id: threadId }, model: requested };
     }
     case 'turn/start': {
@@ -153,10 +165,9 @@ async function dispatch(method: string, params: JsonObject): Promise<JsonObject>
         if (image) return { type: 'image', mimeType: image[1], data: image[2] };
         throw new Error('deepseek_harness_input_unsupported');
       });
-      if (session.instructions) {
-        prompt.unshift({ type: 'text', text: session.instructions });
-        session.instructions = undefined;
-      }
+      const instructions = [session.instructions, deepseekProgressInstruction].filter(Boolean).join('\n\n');
+      prompt.unshift({ type: 'text', text: instructions });
+      session.instructions = undefined;
       const id = randomUUID();
       // 先返回 turn ID，随后转发 ACP 流，避免首个事件早于运行回执。
       setImmediate(() => void startPrompt(threadId, id, prompt));
