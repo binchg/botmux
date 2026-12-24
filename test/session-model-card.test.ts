@@ -60,7 +60,7 @@ describe('per-session model control card', () => {
     const d = temp();
     writeSessionModelRuntime(d, { sessionId: 'a', pid: 2147483647, phase: 'completed', selection });
     const rows = JSON.stringify(sessionModelCardElements('a', 'codex-app'));
-    expect(rows).toContain('上次 test-a');
+    expect(rows).toContain('上次 Codex · test-a');
     expect(rows).not.toContain('运行器离线');
     expect(rows).not.toContain('当前');
     expect(JSON.stringify(sessionModelCardElements('a', 'codex-app', 'en'))).toContain('/home/ubuntu/my/project');
