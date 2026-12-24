@@ -1,3 +1,9 @@
+/** TraeX 首次建线程尚未执行 turn 时没有 rollout 文件，此类空线程无法恢复。 */
+export function isMissingThreadRolloutError(error: unknown): boolean {
+  const detail = error instanceof Error ? error.message : String(error);
+  return /\bno rollout found for thread id\b/i.test(detail);
+}
+
 /** Never replace a stored conversation when its history cannot be loaded. */
 export async function resumeStoredAppThread(
   request: (method: string, params: Record<string, unknown>) => Promise<any>,

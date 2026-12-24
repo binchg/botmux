@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { resumeStoredAppThread } from '../src/services/app-runner-thread-resume.js';
+import { isMissingThreadRolloutError, resumeStoredAppThread } from '../src/services/app-runner-thread-resume.js';
 
 describe('stored conversation recovery', () => {
   it('returns the same thread and forwards resume options', async () => {
@@ -28,5 +28,14 @@ describe('stored conversation recovery', () => {
     await expect(resumeStoredAppThread(request, 'original', {})).rejects.toThrow('database unavailable');
     await expect(resumeStoredAppThread(request, 'original', {})).resolves.toEqual({ thread: { id: 'original' } });
     expect(request.mock.calls.map(call => call[0])).toEqual(['thread/resume', 'thread/resume']);
+  });
+
+  it('only treats missing TraeX rollout errors as recoverable empty threads', async () => {
+    const wrapped = new Error('Cannot resume stored conversation original; original binding preserved. '
+      + 'thread/resume: {"code":-32600,"message":"no rollout found for thread id 01a2a7ef"}');
+    expect(isMissingThreadRolloutError(wrapped)).toBe(true);
+    expect(isMissingThreadRolloutError('no rollout found for thread id 01a2a7ef')).toBe(true);
+    expect(isMissingThreadRolloutError(new Error('migration 1 was previously applied but has been modified'))).toBe(false);
+    expect(isMissingThreadRolloutError(new Error('connection closed'))).toBe(false);
   });
 });

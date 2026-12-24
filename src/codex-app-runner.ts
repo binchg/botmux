@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import type { Args, ActiveTurn, JsonObject } from './services/app-runner-types.js';
 import { AppServerClient } from './services/app-runner-client.js';
-import { resumeStoredAppThread } from './services/app-runner-thread-resume.js';
+import { isMissingThreadRolloutError, resumeStoredAppThread } from './services/app-runner-thread-resume.js';
 import { prefixCodexAppThreadTitle } from './services/codex-app-thread-title.js';
 import { asError, parseArgs, b64Json, writeLine, prompt, appDeveloperInstructions } from './services/app-runner-protocol.js';
 import { handleAppServerRequest, handleAppNotification } from './services/app-runner-events.js';
@@ -84,6 +84,8 @@ const priorPlanRoute = !!planRoot && policyHasExecutor(priorExecutor?.executor);
 const acceptedExecutor = (!planRoot && !(blockPersonal && priorExecutor?.executor === 'codex-app') || isAgentPlanExecutor(priorExecutor?.executor) || priorPlanRoute)
   && (!planRoot || policyHasExecutor(priorExecutor?.executor));
 const savedExecutor = acceptedExecutor ? priorExecutor : undefined;
+/** 旧套餐执行器不在新路线时，保留原绑定，直到新会话或下一次追问再切换 TraeX。 */
+const deferredPlanMigration = !!planRoot && !!priorExecutor?.threadId && !savedExecutor;
 const stalePlanHandoff = () => {
   if (!planRoot || savedExecutor || !priorExecutor?.threadId) return priorExecutor?.handoff ?? '';
   try {
@@ -96,7 +98,9 @@ const planSelection = mixedPolicy?.explicitFallbackOnly
 const planDefault = planSelection ?? (planRoot ? mixedPolicy!.routes.find(route => route.automatic !== false)! : undefined);
 let activeExecutor: ModelExecutor = savedExecutor?.executor ?? planDefault?.executor
   ?? (blockPersonal || process.env.TRAEX_APP_SERVER_DEFAULT === '1' || !mixedPolicy && process.env.TRAEX_ADAPTIVE_MODELS ? 'traex' : 'codex-app');
-let activeHookTrust = readGlobalConfig().hookTrust ?? savedExecutor?.hookTrust ?? readSessionModel(config.session.dataDir, args.sessionId)?.hookTrust ?? 'review';
+let activeHookTrust = readGlobalConfig().hookTrust ?? savedExecutor?.hookTrust
+  ?? (deferredPlanMigration ? priorExecutor?.hookTrust : undefined)
+  ?? readSessionModel(config.session.dataDir, args.sessionId)?.hookTrust ?? 'review';
 let client = createModelAppClient(activeExecutor, args.cwd, args.codexBin, args.traexBin);
 let clientAuthStamp = activeExecutor === 'codex-app' ? readCodexAuthFileStamp() : undefined;
 let authReloadInFlight: Promise<void> | undefined;
@@ -220,7 +224,7 @@ async function loadDefaultThreadModel(): Promise<void> {
   }
 }
 
-async function ensureThread(model = defaultThreadModel): Promise<string> {
+async function ensureThread(model = defaultThreadModel, allowEmptyThreadRecovery = true): Promise<string> {
   if (threadReady && threadId) return threadId;
 
   if (threadId) {
@@ -253,9 +257,16 @@ async function ensureThread(model = defaultThreadModel): Promise<string> {
       }
       return resumedThreadId;
     } catch (err: any) {
-      // A database, ownership, provider, or transient error must never silently
-      // discard the user's history. Keep the ID so a later input can retry.
-      throw err;
+      if (activeExecutor !== 'traex' || !isMissingThreadRolloutError(err) || !allowEmptyThreadRecovery) {
+        // A database, ownership, provider, or transient error must never silently
+        // discard the user's history. Keep the ID so a later input can retry.
+        throw err;
+      }
+      // TraeX 的 thread/start 只登记线程，首次 turn 后才写 rollout；
+      // 空线程无法恢复，改为新建线程并沿用 pendingHandoff 保留可见对话。
+      writeLine(`[codex-app] TraeX 线程 ${threadId} 尚无 rollout 记录，创建新线程继续。`);
+      threadId = undefined;
+      threadReady = false;
     }
   }
 
@@ -459,27 +470,46 @@ async function main(): Promise<void> {
   const hookTrustIssue = await currentHookTrustIssue();
   if (hookTrustIssue) writeLine(`[codex-app] ${hookTrustIssue}`);
   let startupError: unknown;
-  try {
-    const previous = readSessionModelRuntime(config.session.dataDir, args.sessionId)?.selection;
-    const model = planSelection?.executor === activeExecutor ? planSelection.model
-      : planRoot ? mixedPolicy?.routes.find(route => route.executor === activeExecutor && route.model === previous?.model)?.model
-      ?? mixedPolicy?.routes.find(route => route.executor === activeExecutor)?.model : previous?.model;
-    await ensureThread(model ?? defaultThreadModel);
-    persistExecutor();
-  } catch (error) {
-    // Stay alive: exiting here lets worker crash recovery eventually start a
-    // fresh CLI. Subsequent user input reports the failure and retries resume.
-    startupError = error;
-    writeLine(`[codex-app] ${asError(error).message}`);
+  let deferredThread = false;
+  const previous = readSessionModelRuntime(config.session.dataDir, args.sessionId)?.selection;
+  if (deferredPlanMigration) {
+    // 旧套餐执行器会话保持原绑定，等新会话或下一次追问再切换到 TraeX。
+    deferredThread = true;
+    writeLine(`[codex-app] 保留旧执行器 ${priorExecutor?.executor ?? ''} 的会话绑定，下一次追问再切换到 ${activeExecutor}。`);
+  } else {
+    try {
+      const model = planSelection?.executor === activeExecutor ? planSelection.model
+        : planRoot ? mixedPolicy?.routes.find(route => route.executor === activeExecutor && route.model === previous?.model)?.model
+        ?? mixedPolicy?.routes.find(route => route.executor === activeExecutor)?.model : previous?.model;
+      try {
+        await ensureThread(model ?? defaultThreadModel, false);
+        persistExecutor();
+      } catch (error) {
+        // TraeX 空线程在启动阶段不新建线程，保留到下一次追问再创建。
+        if (activeExecutor === 'traex' && isMissingThreadRolloutError(error)) deferredThread = true;
+        else throw error;
+      }
+    } catch (error) {
+      // Stay alive: exiting here lets worker crash recovery eventually start a
+      // fresh CLI. Subsequent user input reports the failure and retries resume.
+      startupError = error;
+      writeLine(`[codex-app] ${asError(error).message}`);
+    }
   }
-  const readySelection = planSelection?.executor === activeExecutor ? { executor: activeExecutor, model: planSelection.model, effort: planSelection.effort, serviceTier: 'default' } : undefined;
-  writeSessionModelRuntime(config.session.dataDir, { sessionId: args.sessionId, pid: process.pid, threadId, phase: startupError ? 'failed' : 'ready',
+  const readySelection = deferredThread ? previous
+    : planSelection?.executor === activeExecutor ? { executor: activeExecutor, model: planSelection.model, effort: planSelection.effort, serviceTier: 'default' } : undefined;
+  writeSessionModelRuntime(config.session.dataDir, { sessionId: args.sessionId, pid: process.pid,
+    threadId: deferredPlanMigration ? priorExecutor?.threadId : threadId, phase: startupError ? 'failed' : 'ready',
     selection: readySelection ?? (defaultThreadModel && defaultThreadEffort ? { executor: activeExecutor, hookTrust: activeHookTrust, model: defaultThreadModel,
       effort: defaultThreadEffort, serviceTier: defaultServiceTier } : undefined) });
   if (startupError) {
     writeLine(args.locale === 'zh'
       ? '原会话暂时无法恢复，已保留原绑定；修复后可重试，未创建替代会话。'
       : 'Stored conversation unavailable; original binding preserved. Retry after repair.');
+  } else if (deferredThread) {
+    writeLine(args.locale === 'zh'
+      ? '已保留原会话绑定；下一次追问时再切换执行器。'
+      : 'Original conversation binding preserved; executor switches on the next user follow-up.');
   } else if (args.threadId) {
     writeLine(args.locale === 'zh'
       ? 'Codex App 已恢复原会话；终端仅显示恢复后的新输出。'
