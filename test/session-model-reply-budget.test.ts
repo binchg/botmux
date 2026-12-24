@@ -2,13 +2,18 @@ import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { beginSessionModelReplyEpoch, formatSessionModelReply, isTraexModelReply } from '../src/services/session-model-reply-budget.js';
 import { sessionModelDisplay, withSessionModelDisplay } from '../src/services/session-model-display.js';
 
 const roots: string[] = [];
 const temp = () => { const p = mkdtempSync(join(tmpdir(), 'reply-budget-')); roots.push(p); return p; };
-afterEach(() => roots.splice(0).forEach(p => rmSync(p, { recursive: true, force: true })));
+beforeEach(() => {
+  vi.stubEnv('ARK_AGENT_PLAN_ROOT', undefined);
+  vi.stubEnv('ARK_AGENT_PLAN_APP_ID', undefined);
+  vi.stubEnv('BOTMUX_LARK_APP_ID', undefined);
+});
+afterEach(() => { vi.unstubAllEnvs(); roots.splice(0).forEach(p => rmSync(p, { recursive: true, force: true })); });
 const display = sessionModelDisplay({ sessionId: 'test', pid: process.pid, protocol: 4, phase: 'running',
   updatedAt: new Date().toISOString(), selection: { executor: 'traex', model: 'gpt-6.1-sol', effort: 'xhigh' },
   routing: { executor: 'traex', effort: 'xhigh', loadPercent: 86 } });
@@ -53,6 +58,27 @@ describe('shared model reply budget', () => {
     const final = formatSessionModelReply(dir, 's', withSessionModelDisplay('验证完成。', plan), true);
     expect(final).toBe(`验证完成。\n\n> **${tag}**`);
     expect(formatSessionModelReply(dir, 's', final, true, plan)).toBe(final);
+  });
+
+  it.each([
+    ['deepseek-v4.1-flash-1214', 'DeepSeek-V4.1-Flash-1214', 'max', 'TraeX-Flash-max'],
+    ['gpt-6.2-sol', 'GPT-6.2-Sol', 'xhigh', 'TraeX-Sol-xhigh'],
+    ['gpt-6.2-astra-ap', 'GPT-6.2-Astra', 'high', 'TraeX-Astra-high'],
+  ] as const)('套餐 TraeX %s 的短码带执行器前缀，只显示在最终正文之后', (model, displayName, effort, tag) => {
+    vi.stubEnv('ARK_AGENT_PLAN_ROOT', '/tmp/agent-plan');
+    vi.stubEnv('ARK_AGENT_PLAN_APP_ID', 'cli_plan');
+    vi.stubEnv('BOTMUX_LARK_APP_ID', 'cli_plan');
+    const dir = temp();
+    const plan = sessionModelDisplay({ sessionId: 'test', pid: process.pid, protocol: 4, phase: 'running',
+      mixed: { displayName }, updatedAt: new Date().toISOString(), selection: { executor: 'traex', model, effort } });
+    const progress = withSessionModelDisplay('已确认分支。', plan);
+    expect(isTraexModelReply(progress)).toBe(true);
+    expect(formatSessionModelReply(dir, 's', progress)).toBe('已确认分支。');
+    expect(formatSessionModelReply(dir, 's', '继续核对。', false, plan)).toBe('继续核对。');
+    const final = formatSessionModelReply(dir, 's', progress.replace('已确认分支。', '验证完成。'), true);
+    expect(final).toBe(`验证完成。\n\n> **${tag}**`);
+    expect(formatSessionModelReply(dir, 's', final, true, plan)).toBe(final);
+    expect(formatSessionModelReply(dir, 's', '仅显式回执。', true, plan)).toBe(`仅显式回执。\n\n> **${tag}**`);
   });
 
   it('serializes reservations across processes and stores no message body', async () => {

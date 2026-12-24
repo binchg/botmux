@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { atomicWriteFileSync } from '../utils/atomic-write.js';
 import { withFileLockSync } from '../utils/file-lock.js';
 import { isAgentTeamMachineOutput } from './agent-team-output-filter.js';
-import { isAgentPlanExecutor } from './agent-plan-provider.js';
+import { agentPlanRoot, isAgentPlanExecutor } from './agent-plan-provider.js';
 import { withSessionModelDisplay, type SessionModelDisplay } from './session-model-display.js';
 
 interface Budget { epoch: string; count: number }
@@ -17,9 +17,21 @@ const planAliases: Record<string, string> = {
 function planReplyTag(label: string, model?: string | null, effort?: string | null): string {
   const safe = (value?: string | null) => value && /^[\w.-]{1,120}$/.test(value) ? value : undefined;
   const modelId = safe(model);
-  const driver = label === 'DeepSeek Harness' ? 'DS' : 'Ark';
+  const driver = label === 'DeepSeek Harness' ? 'DS' : label === 'TraeX' ? 'TraeX' : 'Ark';
   const alias = modelId && (Object.hasOwn(planAliases, modelId.toLowerCase()) ? planAliases[modelId.toLowerCase()] : modelId);
-  return [alias ? driver + alias : label === 'DeepSeek Harness' ? driver : 'ArkCodex', safe(effort)].filter(Boolean).join('-');
+  const head = alias ? (label === 'TraeX' ? `${driver}-${alias}` : driver + alias)
+    : label === 'DeepSeek Harness' ? driver : label === 'TraeX' ? driver : 'ArkCodex';
+  return [head, safe(effort)].filter(Boolean).join('-');
+}
+
+/** 套餐机器人里的 TraeX 复用同一套餐回复格式；普通 TraeX 仍按原预算展示。 */
+function planReplyDriver(label: string | undefined, display: SessionModelDisplay | null): string | undefined {
+  if (label === 'Codex（方舟套餐）' || label === 'DeepSeek Harness') return label;
+  if (label !== undefined && label !== 'TraeX' && !isAgentPlanExecutor(display?.executor)) return undefined;
+  if (label === 'TraeX' || display?.executor === 'traex') {
+    try { return agentPlanRoot() ? 'TraeX' : undefined; } catch { return undefined; }
+  }
+  return display?.executor === 'deepseek-harness' ? 'DeepSeek Harness' : 'Codex（方舟套餐）';
 }
 
 export function isTraexModelReply(content: string): boolean { return header.test(content); }
@@ -51,12 +63,12 @@ export function formatSessionModelReply(dir: string, id: string, content: string
   const match = header.exec(content);
   if (!display && !match) return content;
   const body = match ? content.slice(match[0].length) : content;
-  const planDriver = match?.[2] === 'Codex（方舟套餐）' || match?.[2] === 'DeepSeek Harness' ? match[2] : undefined;
-  if (planDriver || isAgentPlanExecutor(display?.executor)) {
+  const planDriver = planReplyDriver(match?.[2], display);
+  if (planDriver) {
     if (!final || !body.trim()) return body;
-    const [stampedModel, stampedEffort] = match?.[3]?.split(' · ', 2) ?? [];
-    const driver = planDriver ?? (display?.executor === 'deepseek-harness' ? 'DeepSeek Harness' : 'Codex（方舟套餐）');
-    const tag = planReplyTag(driver, planDriver ? stampedModel : display?.model, planDriver ? stampedEffort : display?.effort);
+    const stamped = match?.[2] === 'Codex（方舟套餐）' || match?.[2] === 'DeepSeek Harness' || match?.[2] === 'TraeX';
+    const [stampedModel, stampedEffort] = stamped ? match?.[3]?.split(' · ', 2) ?? [] : [];
+    const tag = planReplyTag(planDriver, stamped ? stampedModel : display?.model, stamped ? stampedEffort : display?.effort);
     const footer = `\n\n> **${tag}**`;
     const text = body.trimEnd();
     return text.endsWith(footer) ? text : text + footer;
