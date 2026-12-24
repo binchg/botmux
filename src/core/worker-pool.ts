@@ -29,7 +29,7 @@ import { botLocale, localeForBot, t as tr } from '../i18n/index.js';
 import { claudeJsonlPathForSession } from '../adapters/cli/claude-code.js';
 import { findUniqueClaudeSessionByCwd } from './session-discovery.js';
 import { buildMarkdownCard, buildContextualReplyCard, buildTitledMarkdownCard } from '../im/lark/md-card.js';
-import { formatSessionModelReply, formatSessionModelReplyParts, isTraexModelReply } from '../services/session-model-reply-budget.js';
+import { formatSessionModelReply, formatSessionModelReplyParts } from '../services/session-model-reply-budget.js';
 import { CodexAppProgressForwarder, codexAppProgressCardTitle } from '../services/codex-app-progress.js';
 import { AgentTeamProgressGate } from '../services/agent-team-output-filter.js';
 import { replyToDocComment, chunkCommentText, unsubscribeDocFile } from '../im/lark/doc-comment.js';
@@ -2912,7 +2912,7 @@ function deliverFinalOutput(
             logger.info(`[${t}] Rewrote ${sharedLinks.shared.length} local file link(s) into expiring capability URLs`);
           }
         }
-        const replyBrand = teamDelivery || isTraexModelReply(outwardContent) ? '' : resolveBrandLabel(ds.larkAppId);
+        const replyBrand = teamDelivery ? '' : resolveBrandLabel(ds.larkAppId);
         const formatted = formatSessionModelReplyParts(config.session.dataDir, ds.session.sessionId, outwardContent, true);
         outwardContent = formatted.text;
         const recipientOpenId = daemonCardFooterRecipientOpenId(ds, effectiveCliId);

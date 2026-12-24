@@ -308,6 +308,11 @@ describe('buildMarkdownCard footer brand', () => {
     expect(c).toContain('Acme · TraeX-Flash-max · 发送给');
   });
 
+  it('default botmux brand remains before footer model and 发送给', () => {
+    const c = lastEl(buildMarkdownCard('hi', 'ou_x', undefined, 'zh-CN', [], 'TraeX-Flash-max')).content;
+    expect(c).toContain(`${DEFAULT_BRAND_LABEL} · TraeX-Flash-max · 发送给`);
+  });
+
   it('empty brand + no recipient → no footer at all (no orphan hr)', () => {
     const els = JSON.parse(buildMarkdownCard('hi', undefined, '')).body.elements;
     expect(els.some((e: any) => e.tag === 'hr')).toBe(false);

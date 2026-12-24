@@ -322,6 +322,35 @@ describe('Bridge final_output delivery (P2 retry)', () => {
     expect(cardJson).toContain('<at id=ou_human></at>');
   });
 
+  it('keeps botmux brand before the TraeX model code in the final footer', async () => {
+    vi.stubEnv('ARK_AGENT_PLAN_ROOT', '/tmp/agent-plan');
+    vi.stubEnv('ARK_AGENT_PLAN_APP_ID', 'cli_plan');
+    vi.stubEnv('BOTMUX_LARK_APP_ID', 'cli_plan');
+    const sessionReply = vi.fn(async () => 'om_reply');
+    initWorkerPool({
+      sessionReply,
+      getSessionWorkingDir: () => '/tmp',
+      getActiveCount: () => 1,
+      closeSession: vi.fn(),
+    });
+
+    const ds = makeDs();
+    ds.session.ownerOpenId = 'ou_human';
+    ds.ownerOpenId = 'ou_human';
+    const msg = { ...finalOutputMsg(), content: '> **TraeX · deepseek-v4.1-flash-1214 · max**\n\n验证完成。' };
+
+    const { __testOnly_deliverFinalOutput } = await import('../src/core/worker-pool.js') as any;
+    __testOnly_deliverFinalOutput(ds, msg, 'tag', 0);
+
+    await vi.advanceTimersByTimeAsync(10);
+
+    expect(sessionReply).toHaveBeenCalledTimes(1);
+    const card = JSON.parse(sessionReply.mock.calls[0][1] as string);
+    const footer = card.body.elements[card.body.elements.length - 1].content;
+    expect(footer).toContain('[botmux](https://github.com/binchg/botmux/tree/dev) · TraeX-Flash-max · 发送给');
+    expect(footer).toContain('<at id=ou_human></at>');
+  });
+
   it('always delivers the answer as a fresh message (never PATCHes a card in place)', async () => {
     // The placeholder pending-card + its PATCH delivery were removed entirely
     // (message.patch is silent — no Feishu notification/unread). The bridge

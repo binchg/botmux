@@ -4743,7 +4743,7 @@ async function cmdSend(rest: string[]): Promise<void> {
       // default botmux, '' → suppressed, else custom). Same resolver/rule as
       // the daemon's card builders so both send paths render identically.
       const footerParts: string[] = [];
-      const brandSeg = brandFooterSegment(replyModelDisplay ? '' : resolveBrandLabel(appId));
+      const brandSeg = brandFooterSegment(resolveBrandLabel(appId));
       if (brandSeg) footerParts.push(brandSeg);
       if (formatted.footerModel) footerParts.push(formatted.footerModel);
       // All real mentions land on one footer line: human addressee first, then
