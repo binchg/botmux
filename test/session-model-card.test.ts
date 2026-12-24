@@ -34,7 +34,7 @@ describe('per-session model control card', () => {
     writeSessionModel(d, 'a', { ...selection, effort: 'high', serviceTier: 'priority' });
     const rows = JSON.stringify(sessionModelCardElements('a', 'codex-app'));
     expect(rows).toContain('test-a M F×');
-    expect(rows).toContain('→ test-a H F√ 待生效');
+    expect(rows).toContain('→ Codex · test-a H F√ 待生效');
     expect(rows).toContain('📁 /home/ubuntu/my/project');
     expect(rows).not.toContain('本话题会话');
     expect(rows).not.toContain('Botmux session');
