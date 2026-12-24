@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agentPlanLaunch } from '../src/services/agent-plan-provider.js';
 import { arkPlanQuotaLines, arkPlanTopicUsage } from '../src/services/ark-plan-usage.js';
+import { formatAgentPlanTokens } from '../src/services/agent-plan-token-units.js';
 import { mixedModels, readMixedPolicy, retainedPlanRoute, type MixedRoute } from '../src/services/mixed-model-policy.js';
 import { agentPlanModels } from '../src/services/agent-plan-models.js';
 import { MixedModelRouter, MixedProviderUnavailable } from '../src/services/mixed-model-router.js';
@@ -31,6 +32,15 @@ function setup() {
 afterEach(() => { for (const dir of temp.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
 describe('方舟 Agent Plan', () => {
+  it('按亿单位压缩 Token 展示精度，最多显示到万位', () => {
+    expect(formatAgentPlanTokens(18_922_000)).toBe('0.19亿');
+    expect(formatAgentPlanTokens(47_498)).toBe('0.0005亿');
+    expect(formatAgentPlanTokens(2_200)).toBe('0.000022亿');
+    expect(formatAgentPlanTokens(80)).toBe('0.0000008亿');
+    expect(formatAgentPlanTokens(0)).toBe('0亿');
+    expect(formatAgentPlanTokens(Number.NaN)).toBe('—');
+  });
+
   it('按话题累计已关联线程，不重复计缓存，并按真实模型标注部分估价', () => {
     const { root } = setup();
     const one = '00000000-0000-0000-0000-000000000001';
