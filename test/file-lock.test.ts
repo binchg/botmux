@@ -10,7 +10,7 @@
  *
  * Run:  pnpm vitest run test/file-lock.test.ts
  */
-import { mkdtempSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, existsSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, expect, beforeEach } from 'vitest';
@@ -64,6 +64,43 @@ describe('withFileLock', () => {
 
     expect(result).toBe('recovered');
     expect(existsSync(target + '.lock')).toBe(false);
+  });
+
+  it('breaks an empty stale lock left before PID write and recovers', async () => {
+    // 进程在 open('wx') 与写入 PID 之间崩溃会留下 0 字节锁文件。
+    writeFileSync(target + '.lock', '', 'utf-8');
+    const old = new Date(Date.now() - 1000);
+    utimesSync(target + '.lock', old, old);
+
+    const result = await withFileLock(target, async () => 'recovered-empty');
+
+    expect(result).toBe('recovered-empty');
+    expect(existsSync(target + '.lock')).toBe(false);
+  });
+
+  it('breaks an empty stale lock in sync mode', () => {
+    writeFileSync(target + '.lock', '', 'utf-8');
+    const old = new Date(Date.now() - 1000);
+    utimesSync(target + '.lock', old, old);
+
+    const result = withFileLockSync(target, () => 'recovered-empty-sync');
+
+    expect(result).toBe('recovered-empty-sync');
+    expect(existsSync(target + '.lock')).toBe(false);
+  });
+
+  it('does not break a fresh empty lock within the PID-write grace window', async () => {
+    writeFileSync(target + '.lock', '', 'utf-8');
+
+    let threw: Error | null = null;
+    try {
+      await withFileLock(target, async () => 'unreachable', { maxWaitMs: 40, minStaleAgeMs: 500 });
+    } catch (e: any) {
+      threw = e;
+    }
+    expect(threw).not.toBeNull();
+    expect(threw?.message).toMatch(/file-lock timeout/);
+    expect(existsSync(target + '.lock')).toBe(true);
   });
 
   it('does not break a lock held by a live PID', async () => {

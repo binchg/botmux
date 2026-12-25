@@ -101,9 +101,9 @@ export async function withFileLock<T>(
         throw re;
       }
 
-      const breakable = holder
-        && lockAgeMs >= minStaleAgeMs
-        && !(await isPidAlive(holder));
+      // 空文件或损坏 PID 说明持有者在写入 PID 前异常退出，超过宽限期后同样允许回收。
+      const breakable = lockAgeMs >= minStaleAgeMs
+        && (!holder || !(await isPidAlive(holder)));
       if (breakable) {
         // Atomic rename: only ONE caller wins. The winner is responsible
         // for cleaning up the stale carcass; losers get ENOENT and retry
@@ -111,7 +111,7 @@ export async function withFileLock<T>(
         const stalePath = `${lockPath}.stale.${process.pid}.${randomBytes(4).toString('hex')}`;
         try {
           await fsp.rename(lockPath, stalePath);
-          logger.warn(`[file-lock] broke stale lock at ${lockPath} (dead pid ${holder}, age ${lockAgeMs}ms)`);
+          logger.warn(`[file-lock] broke stale lock at ${lockPath} (pid ${holder || '?'}, age ${lockAgeMs}ms)`);
           try { await fsp.unlink(stalePath); } catch { /* tolerate */ }
           continue;
         } catch (renameErr: any) {
@@ -168,14 +168,14 @@ export function withFileLockSync<T>(
         throw re;
       }
 
-      const breakable = holder
-        && lockAgeMs >= minStaleAgeMs
-        && !isPidAliveSync(holder);
+      // 空文件或损坏 PID 说明持有者在写入 PID 前异常退出，超过宽限期后同样允许回收。
+      const breakable = lockAgeMs >= minStaleAgeMs
+        && (!holder || !isPidAliveSync(holder));
       if (breakable) {
         const stalePath = `${lockPath}.stale.${process.pid}.${randomBytes(4).toString('hex')}`;
         try {
           renameSync(lockPath, stalePath);
-          logger.warn(`[file-lock] broke stale lock at ${lockPath} (dead pid ${holder}, age ${lockAgeMs}ms)`);
+          logger.warn(`[file-lock] broke stale lock at ${lockPath} (pid ${holder || '?'}, age ${lockAgeMs}ms)`);
           try { unlinkSync(stalePath); } catch { /* tolerate */ }
           continue;
         } catch (renameErr: any) {
