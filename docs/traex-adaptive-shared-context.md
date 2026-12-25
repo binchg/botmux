@@ -58,9 +58,15 @@ Web 终端顶部在打开时读取运行回执，并每 2 秒刷新；重连及�
 旧会话在运行器恢复后生效。已有未入组的会话不会自动获得共享访问。共享目录缺失或损坏时，
 不注入上下文并记录原因。目录和会话索引保留，原始历史无需迁移或改写。
 
+## DeepSeek 长时间无进展看门狗
+
+仅对 TraeX 实际选中的 DeepSeek 模型（模型名包含 `deepseek`，忽略大小写）启用时间看门狗；GPT 等其它模型不监控、不干预，正常完成、用户中断、关键 Hook 失败、等待换模和已有最终回复都不会触发。默认无新模型/工具进展 `180000` ms 后先沿原 turn 发送最多 2 次软 steer，提醒检查运行中工具并继续未完成任务；到达恢复阈值（默认 3 倍阈值）且软 steer 次数耗尽或不可用时发送 `turn/interrupt`，由续跑循环清除已尝试模型集合、以恢复提示自动续跑同一线程，最多恢复 2 次；达到上限输出明确最终错误并停止，不无限续跑。工具仍在运行时硬中断延迟到工具恢复阈值（默认 5 倍阈值），避免打断长时间构建。
+
+可通过该机器人的 `env` 调整或关闭：`BOTMUX_DEEPSEEK_STALL_ENABLED=0|false|off`、`BOTMUX_DEEPSEEK_STALL_THRESHOLD_MS`、`BOTMUX_DEEPSEEK_STALL_MAX_STEERS`、`BOTMUX_DEEPSEEK_STALL_MAX_RECOVERIES`、`BOTMUX_DEEPSEEK_STALL_RECOVERY_MS`、`BOTMUX_DEEPSEEK_STALL_TOOL_RECOVERY_MS`、`BOTMUX_DEEPSEEK_STALL_INTERVAL_MS`、`BOTMUX_DEEPSEEK_STALL_REQUEST_TIMEOUT_MS`。看门狗在每轮结束、连接关闭或运行器收尾时清理，不跨用户请求累计状态。
+
 验证命令：
 
 ```bash
-corepack pnpm exec vitest run --project unit test/traex-adaptive-model.test.ts test/shared-bot-context.test.ts test/session-model.test.ts test/codex-app-runner.test.ts
+corepack pnpm exec vitest run --project unit test/deepseek-stall-watchdog.test.ts test/deepseek-stall-continuation.test.ts test/deepseek-stall-runner.test.ts test/traex-adaptive-model.test.ts test/shared-bot-context.test.ts test/session-model.test.ts test/codex-app-runner.test.ts
 corepack pnpm exec tsc --noEmit
 ```

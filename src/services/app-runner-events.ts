@@ -185,8 +185,15 @@ export function handleAppNotification(msg: JsonObject, context: NotificationCont
       activeTurn.adaptiveNextModel = undefined;
     }
     const errorMessage = String(turn?.error?.message ?? '').trim();
-    activeTurn.providerError = errorMessage;
+    const stallInterrupted = !!activeTurn.stallRecovery && turn?.status === 'interrupted'
+      && !activeTurn.criticalHookFailure && !activeTurn.userInterrupted;
+    if (activeTurn.stallRecovery && !stallInterrupted) activeTurn.stallRecovery = false;
+    activeTurn.providerError = stallInterrupted ? undefined : errorMessage;
     activeTurn.turnFailed = !!errorMessage || turn?.status === 'failed' || turn?.status === 'interrupted';
+    if (stallInterrupted) {
+      activeTurn.resolveDone();
+      return;
+    }
     if (activeTurn.criticalHookFailure) {
       activeTurn.finalText = activeTurn.criticalHookFailure;
     } else if (activeExecutor === 'traex' && isTraexDailyQuotaExhausted(errorMessage)) {

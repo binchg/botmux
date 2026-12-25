@@ -15,6 +15,7 @@ import { preparePlanTurnContext } from './agent-plan-context.js';
 import { isAgentPlanExecutor, isAgentPlanRouteExecutor, stableAgentPlanRoot } from './agent-plan-provider.js';
 import { startAppRunnerPlanGuard } from './app-runner-plan-guard.js';
 import { pendingPlanGuard } from './agent-plan-guard-state.js';
+import { isDeepSeekModel, readDeepSeekStallPolicy, startDeepSeekStallWatchdog, type DeepSeekStallWatchdog } from './deepseek-stall-watchdog.js';
 
 function isModelNotFound(message?: string): boolean {
   if (!message) return false;
@@ -120,6 +121,7 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
   context.activeTurn = turn;
   let queueReader: TraexQueueReader | undefined;
   let queueTimer: ReturnType<typeof setInterval> | undefined;
+  let stallWatchdog: DeepSeekStallWatchdog | undefined;
   let mixedRejection: MixedProviderUnavailable | undefined;
   if (traex && selection.model && client.pid) {
     let fixedQueueNotified = false;
@@ -209,6 +211,17 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
       ...(outputSchema ? { outputSchema } : {}),
     });
     turn.turnId = result.turn?.id ?? turn.turnId;
+    if (activeExecutor === 'traex' && isDeepSeekModel(selection.model)) {
+      stallWatchdog = startDeepSeekStallWatchdog({
+        turn,
+        threadId: tid,
+        client,
+        model: selection.model,
+        locale: args.locale,
+        policy: readDeepSeekStallPolicy(),
+        emitMarker,
+      });
+    }
     budgetHint?.confirm();
     turn.modelSwitchCheck?.();
     context.pendingHandoff = ''; persistExecutor();
@@ -263,13 +276,16 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
     modelReceipt(failed ? 'failed' : 'completed', turn.turnId);
     if (!failed && !turn.userInterrupted && !turn.modelSwitchPending) packet.confirm();
 
+    const stallRecovery = !!turn.stallRecovery && !turn.userInterrupted && !turn.modelSwitchPending
+      && !turn.criticalHookFailure && !turn.adaptiveNextModel && !turn.finalText.trim();
     const finalText = (turn.finalText || turn.allAgentText).trim();
     // 已执行的工具、助手输出或追问都不能随原请求重放。
     const unavailableModelReply = activeExecutor === 'codex-app' && !mixed && !handoff && !turn.adaptiveActivityAt
       && !turn.guidanceEpoch && !turn.userInterrupted && !turn.modelSwitchPending && !turn.criticalHookFailure
       && isModelNotFound(turn.providerError) ? finalText : undefined;
     const completedAtMs = Date.now();
-    if (!turn.rateLimitError && !turn.authRotationError && !turn.adaptiveNextModel && !turn.modelSwitchPending && !unavailableModelReply && finalText) {
+    if (!turn.rateLimitError && !turn.authRotationError && !turn.adaptiveNextModel && !turn.modelSwitchPending
+      && !unavailableModelReply && !stallRecovery && finalText) {
       emitMarker('final', {
         turnId: turn.turnId ?? `codex-app-${completedAtMs}`,
         content: finalText,
@@ -285,12 +301,14 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
       authRotationError: turn.modelSwitchPending ? undefined : turn.authRotationError,
       unavailableModelReply,
       adaptiveNextModel: turn.userInterrupted || turn.modelSwitchPending ? undefined : turn.adaptiveNextModel,
+      stallRecovery: turn.userInterrupted || turn.modelSwitchPending ? false : stallRecovery,
     };
   } catch (error) {
     modelReceipt('failed', turn.turnId);
     throw error;
   } finally {
     budgetGuard?.close();
+    stallWatchdog?.close();
     turn.adaptiveCheck = undefined;
     if (queueTimer) clearInterval(queueTimer);
     queueReader?.close();

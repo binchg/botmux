@@ -61,6 +61,8 @@ export interface ActiveTurn {
   modelSwitchInFlight?: boolean;
   modelSwitchRequested?: boolean;
   modelSwitchCheck?: () => void;
+  /** DeepSeek 长时间无进展，已请求中断并由续跑循环有限恢复。 */
+  stallRecovery?: boolean;
 }
 
 export interface TurnOutcome {
@@ -70,4 +72,6 @@ export interface TurnOutcome {
   rateLimitError?: string;
   authRotationError?: string;
   unavailableModelReply?: string;
+  /** DeepSeek 长时间无进展已中断，需要续跑循环有限恢复。 */
+  stallRecovery?: boolean;
 }

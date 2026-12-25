@@ -4,6 +4,7 @@ import { writeLine } from './app-runner-protocol.js';
 import { beginSessionModelReplyEpoch } from './session-model-reply-budget.js';
 import { CODEX_APP_RATE_LIMIT_MAX_CONTINUES, codexAppAutoContinueDelayMs, codexAppAutoContinuePrompt } from './codex-app-auto-continue.js';
 import { codexAuthRecoveryFailed, codexAuthRecoveryNotice } from './codex-app-auth-recovery.js';
+import { deepseekStallRecoveryPrompt, readDeepSeekStallPolicy } from './deepseek-stall-watchdog.js';
 
 /** 一个用户请求的有限续跑；已尝试模型集合跨所有续轮保留。 */
 export interface RunContext {
@@ -22,11 +23,14 @@ export async function runTurn(content: string, context: RunContext): Promise<voi
   let authRecoveryCount = 0;
   let checkedClientVersion = false;
   let silentRetry = false;
+  let stallRecoveryCount = 0;
+  const stallPolicy = readDeepSeekStallPolicy();
   const attempted = new Set<string>();
   let forcedModel: string | undefined;
 
   while (true) {
-    const outcome = await runSingleTurn(nextContent, autoContinueCount > 0 || !!forcedModel || silentRetry, attempted, forcedModel);
+    const outcome = await runSingleTurn(nextContent,
+      autoContinueCount > 0 || stallRecoveryCount > 0 || !!forcedModel || silentRetry, attempted, forcedModel);
     silentRetry = false;
     if (outcome.unavailableModelReply) {
       if (!checkedClientVersion && await context.recoverUpdatedClient()) {
@@ -81,6 +85,37 @@ export async function runTurn(content: string, context: RunContext): Promise<voi
     if (outcome.adaptiveNextModel) {
       forcedModel = outcome.adaptiveNextModel;
       nextContent = '上一轮因服务端排队或额度准入限制已中断，模型已自动重选。请沿当前线程继续完成用户最新请求；保留所有追问、已完成操作和工具结果，不要重放已完成的操作。';
+      continue;
+    }
+    if (outcome.stallRecovery) {
+      if (stallRecoveryCount >= stallPolicy.maxRecoveries) {
+        const message = args.locale === 'zh'
+          ? `DeepSeek 模型长时间无新进展，自动恢复已达上限（${stallPolicy.maxRecoveries} 次），已停止自动继续。`
+          : `DeepSeek model made no progress for too long; auto-recovery reached its limit (${stallPolicy.maxRecoveries} attempts) and stopped.`;
+        writeLine(`[deepseek-stall] ${message}`);
+        const completedAtMs = Date.now();
+        emitMarker('final', {
+          turnId: outcome.turnId ?? `deepseek-stall-${completedAtMs}`,
+          content: message,
+          startedAtMs: outcome.startedAtMs,
+          completedAtMs,
+        });
+        return;
+      }
+      stallRecoveryCount += 1;
+      const notice = args.locale === 'zh'
+        ? `检测到 DeepSeek 模型长时间无新进展，已中断当前轮并自动继续（${stallRecoveryCount}/${stallPolicy.maxRecoveries}）。`
+        : `DeepSeek model made no progress for too long; interrupted the stalled turn and auto-continuing (${stallRecoveryCount}/${stallPolicy.maxRecoveries}).`;
+      writeLine(`[deepseek-stall] ${notice}`);
+      emitMarker('progress', {
+        content: notice,
+        turnId: outcome.turnId,
+        startedAtMs: outcome.startedAtMs,
+        updatedAtMs: Date.now(),
+      });
+      // 允许自适应模式重新尝试同一 DeepSeek 模型，避免因已尝试集合直接判定候选耗尽。
+      attempted.clear();
+      nextContent = deepseekStallRecoveryPrompt(args.locale);
       continue;
     }
     if (!outcome.rateLimitError) return;
