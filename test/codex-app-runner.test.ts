@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 describe('codex-app runner steering', () => {
   const steering = readFileSync(join(process.cwd(), 'src/services/app-runner-steering.ts'), 'utf8');
-  const source = ['src/codex-app-runner.ts', ...['types', 'client', 'protocol', 'events', 'turn', 'continuation', 'input']
+  const source = ['src/codex-app-runner.ts', ...['types', 'client', 'protocol', 'events', 'turn', 'continuation', 'input', 'thread-setup']
     .map(name => `src/services/app-runner-${name}.ts`)]
     .map(path => readFileSync(join(process.cwd(), path), 'utf8')).join('\n');
 
@@ -84,10 +84,7 @@ describe('codex-app runner steering', () => {
 
   it('uses the local Botmux title through app-server without adding a naming prompt', () => {
     expect(source).toContain("else if (key === '--title'");
-    expect(source).toContain("client.request('thread/name/set'");
-    expect(source).toContain('name: prefixCodexAppThreadTitle(args.title?.trim()');
-    expect(source).toContain('name: prefixCodexAppThreadTitle(args.title, args.botName)');
-    expect(source).toContain('恢复旧 Botmux 会话时同步迁移');
+    expect(source).toContain("request('thread/name/set'");
     expect(source).not.toContain('请生成会话标题');
   });
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import type { Args, ActiveTurn, JsonObject } from './services/app-runner-types.js';
 import { AppServerClient } from './services/app-runner-client.js';
-import { isMissingThreadRolloutError, resumeStoredAppThread } from './services/app-runner-thread-resume.js';
-import { prefixCodexAppThreadTitle } from './services/codex-app-thread-title.js';
+import { isMissingThreadRolloutError } from './services/app-runner-thread-resume.js';
+import { codexStartupBinding, openRunnerThread, type StartupBinding } from './services/app-runner-thread-setup.js';
 import { asError, parseArgs, b64Json, writeLine, prompt, appDeveloperInstructions } from './services/app-runner-protocol.js';
 import { handleAppServerRequest, handleAppNotification } from './services/app-runner-events.js';
 import { runSingleTurn, type SingleTurnContext } from './services/app-runner-turn.js';
@@ -18,7 +18,7 @@ import { readTraexAdaptivePolicy, TraexAdaptiveRouter } from './services/traex-a
 import { TraexAdmission } from './services/traex-admission.js';
 import { runWithTraexFallback } from './services/traex-executor-fallback.js';
 import { createModelAppClient, executorModels, modelExecutorEnv, type ModelExecutor } from './services/model-executor.js';
-import { agentPlanRoot, agentPlanShell, isAgentPlanExecutor, isAgentPlanRouteExecutor } from './services/agent-plan-provider.js';
+import { agentPlanRoot, isAgentPlanExecutor, isAgentPlanRouteExecutor } from './services/agent-plan-provider.js';
 import { readMixedPolicy, mixedModels, retainedPlanRoute } from './services/mixed-model-policy.js';
 import { MixedModelRouter } from './services/mixed-model-router.js';
 import { fetchTraexCatalog } from './services/traex-model-catalog.js';
@@ -224,78 +224,19 @@ async function loadDefaultThreadModel(): Promise<void> {
   }
 }
 
-async function ensureThread(model = defaultThreadModel, allowEmptyThreadRecovery = true): Promise<string> {
+/** 空闲恢复与新线程共用选模参数，只有原生回执一致才确认启动时的配置版本。 */
+async function ensureThread(model = defaultThreadModel, allowEmptyThreadRecovery = true, binding?: StartupBinding): Promise<string> {
   if (threadReady && threadId) return threadId;
-
-  if (threadId) {
-    try {
-      const resumed = await resumeStoredAppThread((method, params) => client.request(method, params), threadId, {
-        cwd: args.cwd,
-        model,
-        modelProvider: defaultThreadModelProvider,
-        approvalPolicy: 'never',
-        sandbox: 'danger-full-access',
-        config: { shell_environment_policy: isAgentPlanRouteExecutor(activeExecutor) && mixedPolicy?.plan ? agentPlanShell : { inherit: 'all' }, bypass_hook_trust: activeHookTrust === 'always' },
-        developerInstructions: appDeveloperInstructions(args, sharedContext?.instructions()),
-        excludeTurns: true,
-        // Keep Codex App's rich history in sync with turns created by this
-        // external runner so the desktop UI can render follow-up messages.
-        persistExtendedHistory: true,
-      });
-      const resumedThreadId = String(resumed.thread.id);
-      threadId = resumedThreadId;
-      threadReady = true;
-      emitMarker('thread', { threadId: resumedThreadId });
-      // 恢复旧 Botmux 会话时同步迁移为本地生成的可读标题，不写入对话上下文。
-      if (args.title?.trim()) {
-        try {
-          await client.request('thread/name/set', {
-            threadId: resumedThreadId,
-            name: prefixCodexAppThreadTitle(args.title, args.botName),
-          });
-        } catch { /* 命名失败不阻塞会话恢复 */ }
-      }
-      return resumedThreadId;
-    } catch (err: any) {
-      if (activeExecutor !== 'traex' || !isMissingThreadRolloutError(err) || !allowEmptyThreadRecovery) {
-        // A database, ownership, provider, or transient error must never silently
-        // discard the user's history. Keep the ID so a later input can retry.
-        throw err;
-      }
-      // TraeX 的 thread/start 只登记线程，首次 turn 后才写 rollout；
-      // 空线程无法恢复，改为新建线程并沿用 pendingHandoff 保留可见对话。
-      writeLine(`[codex-app] TraeX 线程 ${threadId} 尚无 rollout 记录，创建新线程继续。`);
-      threadId = undefined;
-      threadReady = false;
-    }
-  }
-
-  const started = await client.request('thread/start', {
-    cwd: args.cwd,
-    model,
-    modelProvider: defaultThreadModelProvider,
-    approvalPolicy: 'never',
-    sandbox: 'danger-full-access',
-    config: { shell_environment_policy: isAgentPlanRouteExecutor(activeExecutor) && mixedPolicy?.plan ? agentPlanShell : { inherit: 'all' }, bypass_hook_trust: activeHookTrust === 'always' },
-    serviceName: 'botmux',
-    developerInstructions: appDeveloperInstructions(args, sharedContext?.instructions()),
-    ephemeral: false,
-    experimentalRawEvents: false,
-    // Keep Codex App's rich history in sync with turns created by this
-    // external runner so the desktop UI can render follow-up messages.
-    persistExtendedHistory: true,
+  const opened = await openRunnerThread({
+    args, threadId, model, binding, allowEmptyThreadRecovery, executor: activeExecutor,
+    modelProvider: defaultThreadModelProvider, hookTrust: activeHookTrust, plan: !!mixedPolicy?.plan,
+    instructions: appDeveloperInstructions(args, sharedContext?.instructions()),
+    request: (method, params) => client.request(method, params),
   });
-  const startedThreadId = String(started.thread.id);
-  threadId = startedThreadId;
+  threadId = opened;
   threadReady = true;
-  emitMarker('thread', { threadId: startedThreadId });
-  try {
-    await client.request('thread/name/set', {
-      threadId: startedThreadId,
-      name: prefixCodexAppThreadTitle(args.title?.trim() || args.sessionId.slice(0, 8), args.botName),
-    });
-  } catch { /* naming is cosmetic */ }
-  return startedThreadId;
+  emitMarker('thread', { threadId });
+  return opened;
 }
 
 function persistExecutor(): void {
@@ -472,6 +413,8 @@ async function main(): Promise<void> {
   let startupError: unknown;
   let deferredThread = false;
   const previous = readSessionModelRuntime(config.session.dataDir, args.sessionId)?.selection;
+  const binding = codexStartupBinding(readSessionModel(config.session.dataDir, args.sessionId),
+    activeExecutor, !!mixedPolicy || !!planRoot, activeHookTrust);
   if (deferredPlanMigration) {
     // 旧套餐执行器会话保持原绑定，等新会话或下一次追问再切换到 TraeX。
     deferredThread = true;
@@ -482,7 +425,7 @@ async function main(): Promise<void> {
         : planRoot ? mixedPolicy?.routes.find(route => route.executor === activeExecutor && route.model === previous?.model)?.model
         ?? mixedPolicy?.routes.find(route => route.executor === activeExecutor)?.model : previous?.model;
       try {
-        await ensureThread(model ?? defaultThreadModel, false);
+        await ensureThread(model ?? defaultThreadModel, false, binding);
         persistExecutor();
       } catch (error) {
         // TraeX 空线程在启动阶段不新建线程，保留到下一次追问再创建。
@@ -496,10 +439,11 @@ async function main(): Promise<void> {
       writeLine(`[codex-app] ${asError(error).message}`);
     }
   }
-  const readySelection = deferredThread ? previous
+  const readySelection = deferredThread || startupError ? previous : binding ? binding.selection ?? previous
     : planSelection?.executor === activeExecutor ? { executor: activeExecutor, model: planSelection.model, effort: planSelection.effort, serviceTier: 'default' } : undefined;
   writeSessionModelRuntime(config.session.dataDir, { sessionId: args.sessionId, pid: process.pid,
     threadId: deferredPlanMigration ? priorExecutor?.threadId : threadId, phase: startupError ? 'failed' : 'ready',
+    revision: startupError || deferredThread ? undefined : binding?.revision,
     selection: readySelection ?? (defaultThreadModel && defaultThreadEffort ? { executor: activeExecutor, hookTrust: activeHookTrust, model: defaultThreadModel,
       effort: defaultThreadEffort, serviceTier: defaultServiceTier } : undefined) });
   if (startupError) {

@@ -1,5 +1,58 @@
 import { describe, expect, it, vi } from 'vitest';
 import { isMissingThreadRolloutError, resumeStoredAppThread } from '../src/services/app-runner-thread-resume.js';
+import { codexStartupBinding, openRunnerThread } from '../src/services/app-runner-thread-setup.js';
+import type { SessionModelRequest } from '../src/services/session-model-store.js';
+
+/** 检验恢复前旧模型、目标配置与原生回执不一致时，卡片不会提前确认切换。 */
+describe('个人 Codex 原线程启动选模', () => {
+  const wanted: SessionModelRequest = {
+    sessionId: 'session', revision: 'new', updatedAt: '2026-12-26', executor: 'codex-app',
+    model: 'gpt-6.3-astra', effort: 'xhigh', serviceTier: 'default', routingMode: 'fixed', hookTrust: 'always',
+  };
+  const options = {
+    args: { sessionId: 'session', cwd: '/tmp', codexBin: 'codex', traexBin: 'traex' },
+    threadId: 'old', model: 'gpt-6.2-sol', plan: false, executor: 'codex-app' as const,
+    hookTrust: 'always' as const, instructions: 'same', allowEmptyThreadRecovery: false,
+  };
+  const result = { thread: { id: 'old' }, model: wanted.model, reasoningEffort: 'xhigh', serviceTier: 'default' };
+
+  it('仅恢复原线程，不触发新推理，确认三项参数和原权限', async () => {
+    const binding = codexStartupBinding(wanted, 'codex-app', false, 'always')!;
+    const request = vi.fn().mockResolvedValue(result);
+    expect(await openRunnerThread({ ...options, binding, request })).toBe('old');
+    expect(request).toHaveBeenCalledExactlyOnceWith('thread/resume', expect.objectContaining({
+      threadId: 'old', model: wanted.model, serviceTier: 'default',
+      config: expect.objectContaining({ model_reasoning_effort: 'xhigh', service_tier: 'default', bypass_hook_trust: true }),
+    }));
+    expect(binding.revision).toBe('new');
+    expect(binding.selection).toMatchObject({ model: wanted.model, effort: 'xhigh', serviceTier: 'default' });
+  });
+
+  it.each([{ model: 'gpt-6.2-sol' }, { reasoningEffort: 'ultra' }, { serviceTier: 'priority' },
+    { serviceTier: undefined }])('收到不匹配的返回值时保留待生效状态 %j', async override => {
+    const binding = codexStartupBinding(wanted, 'codex-app', false, 'always')!;
+    const request = vi.fn().mockResolvedValue({ ...result, ...override });
+    await openRunnerThread({ ...options, binding, request });
+    expect(binding.revision).toBeUndefined();
+    if ('model' in override) expect(binding.selection?.model).toBe(override.model);
+  });
+
+  it('混合路由、不同执行器及权限变更均不预先确认', () => {
+    expect(codexStartupBinding(wanted, 'traex', false, 'always')).toBeUndefined();
+    expect(codexStartupBinding(wanted, 'codex-app', true, 'always')).toBeUndefined();
+    expect(codexStartupBinding(wanted, 'codex-app', false, 'review')).toBeUndefined();
+    expect(codexStartupBinding({ ...wanted, executor: 'traex' }, 'codex-app', false, 'always')).toBeUndefined();
+  });
+
+  it.each([['old', '原会话', 'bot雪球 原会话'], [undefined, '', 'bot雪球 session']])(
+    '直接为线程设置本地标题，不发送命名请求给模型 %s', async (threadId, title, name) => {
+      const request = vi.fn().mockResolvedValue(result);
+      const args = { ...options.args, botName: '雪球', title };
+      await openRunnerThread({ ...options, args, threadId, request });
+      expect(request.mock.calls.map(call => call[0])).toEqual([threadId ? 'thread/resume' : 'thread/start', 'thread/name/set']);
+      expect(request.mock.calls[1][1]).toEqual({ threadId: 'old', name });
+    });
+});
 
 describe('stored conversation recovery', () => {
   it('returns the same thread and forwards resume options', async () => {
