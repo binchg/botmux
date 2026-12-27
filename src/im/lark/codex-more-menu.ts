@@ -63,18 +63,17 @@ export function codexMenuParts(session: Session | undefined, final: boolean, loc
   } catch { return; }
 }
 
-/** 即时卡用内容模块的右侧插槽，保持发送对象与菜单同行。 */
-export function instantCodexMenu(session?: Session, locale?: Locale): any[] {
+/** 即时卡直接在末行统计右侧放菜单，窄屏也不另起收件人行。 */
+export function instantCodexMenu(summary: any[], session?: Session, locale?: Locale): any[] {
   const parts = codexMenuParts(session, false, locale);
-  if (!parts || !session) return [];
-  const sender = session.lastCallerOpenId ?? session.ownerOpenId;
-  const en = locale === 'en';
-  const content = sender && /^ou_[a-zA-Z0-9_]+$/.test(sender)
-    ? (en ? 'Sent to ' : '发送给：') + '<at id=' + sender + '></at>'
-    : en ? 'This session' : '仅本会话生效';
-  const row = { tag: 'div', text: { tag: 'lark_md', content: "<font color='grey'>" + content + '</font>' }, extra: parts.menu };
+  if (!parts || !session || !summary.length) return summary;
+  const rows = summary.slice(0, -1);
   const state = expanded.get(session.sessionId);
   const select = state && state.until > Date.now() && parts.control(state.field);
-  if (!select) return [row];
-  return [{ tag: 'column_set', columns: [{ tag: 'column', width: 'weighted', weight: 1, elements: [select] }] }, row];
+  if (select) rows.push({ tag: 'column_set', columns: [{ tag: 'column', width: 'weighted', weight: 1, elements: [select] }] });
+  rows.push({ tag: 'column_set', flex_mode: 'none', horizontal_spacing: 'small', columns: [
+    { tag: 'column', width: 'weighted', weight: 1, vertical_align: 'center', elements: [summary.at(-1)] },
+    { tag: 'column', width: 'auto', vertical_align: 'center', elements: [parts.menu] },
+  ] });
+  return rows;
 }

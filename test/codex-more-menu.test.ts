@@ -70,7 +70,7 @@ function instantCard() {
 }
 
 async function instantField(field: string) {
-  const menu = instantCard().elements.at(-1).extra;
+  const menu = instantCard().elements.at(-1).columns[1].elements[0];
   expect((await handleSessionModelAction(callback(menu, field))).toast.type).toBe('info');
   const control = instantCard().elements.at(-2).columns[0].elements[0];
   expect(control).toMatchObject({ tag: 'select_static', value: { field } });
@@ -83,11 +83,13 @@ function callback(select: any, option: string) {
     larkAppId: 'snow', cardMessageId: 'msg-a', ds: { larkAppId: 'snow', chatId: 'chat', session: { ...f.session }, scope: f.session.scope } } as any;
 }
 
-it('即时卡发送给和原生省略号同行，原链接可用，推理和 Fast 依据模型目录显示', async () => {
+it('即时卡不显示收件人，末行右侧保留原生菜单、原链接及模型选择', async () => {
   const card = instantCard();
   const footer = card.elements.at(-1);
-  expect(footer.text.content).toContain('发送给：<at id=ou_owner>');
-  const menu = footer.extra;
+  expect(JSON.stringify(card)).not.toMatch(/发送给|Sent to|<at\b|ou_owner/);
+  expect(footer).toMatchObject({ tag: 'column_set', flex_mode: 'none' });
+  expect(footer.columns[0].elements[0].text.content).toBeTruthy();
+  const menu = footer.columns[1].elements[0];
   expect(menu.tag).toBe('overflow');
   expect(menu.options.slice(0, 3).map((opt: any) => opt.value)).toEqual(['model', 'effort', 'serviceTier']);
   expect(JSON.stringify(menu)).toContain('https://terminal/s/session-a');

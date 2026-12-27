@@ -65,8 +65,8 @@ export function sessionModelCardElements(sessionId: string, cliId?: string, loca
       ? ` → ${executorLabel(state.desired.executor)} · ${compactCodexModel(state.desired)}${phase}` : '';
     const quota = snapshotKey ? sessionCardCodexQuota(config.session.dataDir, sessionId, locale ?? 'zh', snapshotKey) : undefined;
     const lines = sessionCardStatistics(config.session.dataDir, sessionId, state, locale, snapshotKey);
-    return [...codexSessionCardRows(workingDir, status + pending, lines, quota, locale, compact), ...plan,
-      ...(settings ? [] : instantCodexMenu(session, locale))];
+    const summary = codexSessionCardRows(workingDir, status + pending, lines, quota, locale, compact);
+    return [...(settings ? summary : instantCodexMenu(summary, session, locale)), ...plan];
   } catch { return [text(en ? 'Model status unavailable' : '模型状态暂不可用')]; }
 }
 

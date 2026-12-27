@@ -49,8 +49,12 @@ export function customizeSessionCard(content: string, prefs: SessionCardCustomiz
   }
   // 只处理含 Web 终端入口的会话卡，保留提问、审批和模型选择面板。
   const elements = card.elements;
+  // 统计尚未送达时，目录行本身也可能与省略号同列布局。
+  const footer = prefs.codexModelMenu && Array.isArray(elements) && elements.find((row: any) =>
+    row.columns?.[1]?.elements?.[0]?.value?.surface === 'codex_instant');
+  const menu = footer?.columns?.[1]?.elements?.[0];
   const sessionCard = Array.isArray(elements)
-    && elements.some((row: any) => row.text?.content?.startsWith('📁 '))
+    && (menu?.tag === 'overflow' || elements.some((row: any) => row.text?.content?.startsWith('📁 ')))
     && elements.some((row: any) => row.tag === 'action'
       && row.actions?.some((action: any) => action.tag === 'button' && action.multi_url));
   if (prefs.taskContext && sessionCard && dataDir && card.header?.title) {
@@ -86,10 +90,8 @@ export function customizeSessionCard(content: string, prefs: SessionCardCustomiz
       });
     }
     // 只合并保留的跳转按钮，保留原来各端的打开方式和其他卡片的管理回调。
-    const footer = prefs.codexModelMenu && elements.find((row: any) => row.extra?.tag === 'overflow'
-      && row.extra.value?.surface === 'codex_instant');
-    if (footer && actions.every((button: any) => !button.value && (button.multi_url || button.url))) {
-      footer.extra.options.push(...actions.map((button: any, index: number) => ({
+    if (menu?.tag === 'overflow' && actions.every((button: any) => !button.value && (button.multi_url || button.url))) {
+      menu.options.push(...actions.map((button: any, index: number) => ({
         text: { tag: 'plain_text', content: button.text.content }, value: 'link_' + index,
         ...(button.multi_url ? { multi_url: button.multi_url } : { url: button.url }),
       })));
