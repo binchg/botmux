@@ -2,6 +2,7 @@ import { CARD_ACTION_UNHANDLED, type SessionCardContext } from './card-action-co
 import { config } from '../../config.js';
 import { cardModelCatalog, codexMenuSession, menuModels } from '../../services/codex-card-models.js';
 import { refreshedCodexReply } from './codex-reply-menu.js';
+import { showInstantField } from './codex-more-menu.js';
 import { sessionAnchorId } from '../../core/types.js';
 import { readSessionModel, readSessionModelRuntime, sessionModelStatus, writeSessionModel } from '../../services/session-model-store.js';
 import { validateModelSelection } from '../../services/session-model-selection.js';
@@ -39,6 +40,17 @@ export async function handleSessionModelAction(context: SessionCardContext): Pro
     const models = inline ? menuModels(available) : available;
     if (ds.session.status !== 'active' || inline && !bound()) return error('会话已关闭或已切换');
     if (inline && !models.length) return error('当前没有可用的 Codex 6.3 或 6.2 模型');
+    if (actionType === 'session_model_open' && inline && action?.option !== undefined) {
+      if (typeof action.option !== 'string' || !['model', 'effort', 'serviceTier'].includes(action.option)) return error('无效的菜单选项');
+      if (value.surface === 'codex_instant') {
+        if (ds.streamCardId && ds.streamCardId !== context.cardMessageId) return error('请使用当前会话卡');
+        showInstantField(id, action.option);
+        requestSessionModelCardRefresh(ds.larkAppId, id);
+        return { toast: { type: 'info', content: '请在卡片中选择，下一轮生效' } };
+      }
+      const card = refreshedCodexReply(ds.session, context.cardMessageId, models, localeForBot(ds.larkAppId), action.option);
+      if (card) return { card };
+    }
     if (actionType === 'session_model_set') {
       if (!['model', 'effort', 'serviceTier'].includes(value.field) || typeof action?.option !== 'string') return error('无效的会话配置');
       const option = action.option;
@@ -56,6 +68,7 @@ export async function handleSessionModelAction(context: SessionCardContext): Pro
       writeSessionModel(dir, id, validateModelSelection(patch, models, latest));
       if (sessionModelStatus(dir, id).status === 'pending_runner_reload' && ds.worker && !ds.worker.killed) ds.worker.send({ type: 'reload_app_runner_when_idle' });
       if (inline) {
+        showInstantField(id);
         requestSessionModelCardRefresh(ds.larkAppId, id);
         const card = value.surface === 'codex_final'
           ? refreshedCodexReply(ds.session, context.cardMessageId, models, localeForBot(ds.larkAppId)) : undefined;

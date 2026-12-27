@@ -1,5 +1,6 @@
 /** 沙盒落盘与主人授权操作；由 card-handler.ts 拆分，来源 c397c9af。 */
 import { CardActionContext, CARD_ACTION_UNHANDLED } from './card-action-context.js';
+import { reviewExternalDm } from './external-dm-access.js';
 import { localeForBot, t } from '../../i18n/index.js';
 import { getOwnerOpenId } from '../../bot-registry.js';
 import { logger } from '../../utils/logger.js';
@@ -15,6 +16,7 @@ import { join } from 'node:path';
 /** 沙盒落盘与主人授权操作；未命中时交给下一处理器。 */
 export async function handleGrantActions(context: CardActionContext): Promise<any> {
   const { larkAppId, action, value, cardMessageId, operatorOpenId } = context;
+  if (value?.action === 'external_dm_review') return reviewExternalDm(context);
   if (value?.action && (value.action === 'land_apply' || value.action === 'land_discard') && larkAppId) {
     const loc = localeForBot(larkAppId);
     const owner = getOwnerOpenId(larkAppId);

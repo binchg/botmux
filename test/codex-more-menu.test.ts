@@ -18,7 +18,7 @@ import { sessionModelCardNeedsRefresh } from '../src/services/session-model-card
 
 const f = vi.hoisted(() => ({
   session: { sessionId: 'session-a', rootMessageId: 'root', larkAppId: 'snow', cliId: 'codex-app',
-    status: 'active', chatId: 'chat', workingDir: '/work', scope: 'thread' },
+    status: 'active', chatId: 'chat', workingDir: '/work', scope: 'thread', ownerOpenId: 'ou_owner' },
   refresh: vi.fn(), canOperate: vi.fn(),
   models: ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-sol'].map(model => ({
     model, defaultReasoningEffort: 'medium', serviceTiers: [{ id: 'priority' }],
@@ -69,9 +69,12 @@ function instantCard() {
   return JSON.parse(privateCardContent(customizeSessionCard(raw, prefs)));
 }
 
-function controls(menu: any) {
-  return menu.elements.flatMap((r: any) => r.columns?.flatMap((c: any) => c.elements) ?? [])
-    .filter((item: any) => item.tag === 'select_static');
+async function instantField(field: string) {
+  const menu = instantCard().elements.at(-1).extra;
+  expect((await handleSessionModelAction(callback(menu, field))).toast.type).toBe('info');
+  const control = instantCard().elements.at(-2).columns[0].elements[0];
+  expect(control).toMatchObject({ tag: 'select_static', value: { field } });
+  return control;
 }
 
 function callback(select: any, option: string) {
@@ -80,13 +83,15 @@ function callback(select: any, option: string) {
     larkAppId: 'snow', cardMessageId: 'msg-a', ds: { larkAppId: 'snow', chatId: 'chat', session: { ...f.session }, scope: f.session.scope } } as any;
 }
 
-it('即时卡只保留一个右下角更多，原链接可用，推理和 Fast 依据模型目录显示', () => {
+it('即时卡发送给和原生省略号同行，原链接可用，推理和 Fast 依据模型目录显示', async () => {
   const card = instantCard();
-  expect(card.elements.filter((r: any) => r.tag === 'collapsible_panel')).toHaveLength(1);
-  const menu = card.elements.at(-1);
-  expect(menu).toMatchObject({ expanded: false, header: { title: { content: '更多', text_align: 'right' } } });
+  const footer = card.elements.at(-1);
+  expect(footer.text.content).toContain('发送给：<at id=ou_owner>');
+  const menu = footer.extra;
+  expect(menu.tag).toBe('overflow');
+  expect(menu.options.slice(0, 3).map((opt: any) => opt.value)).toEqual(['model', 'effort', 'serviceTier']);
   expect(JSON.stringify(menu)).toContain('https://terminal/s/session-a');
-  const [model, effort, fast] = controls(menu);
+  const model = await instantField('model'), effort = await instantField('effort'), fast = await instantField('serviceTier');
   expect(model.options.map((o: any) => o.value)).toEqual(f.models.slice(0, 3).map(m => m.model));
   expect([model, effort, fast].map(o => o.initial_option)).toEqual(['gpt-6.3-astra', 'xhigh', 'default']);
   expect(fast.options.map((o: any) => o.value)).toEqual(['default', 'priority']);
@@ -94,28 +99,41 @@ it('即时卡只保留一个右下角更多，原链接可用，推理和 Fast �
   expect(JSON.parse(customizeSessionCard(JSON.stringify(card), prefs))).toEqual(card);
 });
 
-it('最终卡回调只更新原菜单，保留回复正文、页脚、兼容选项和权限设置', async () => {
+it('最终卡发送给和原生省略号同行，原位选择后恢复正文和页脚，兼容选项及权限保留', async () => {
   const raw = finalCard(), original = JSON.parse(raw).body.elements;
   rememberCodexReply('snow', 'msg-a', raw);
-  const [model, effort, fast] = controls(original.at(-1));
-  expect(model.behaviors[0].type).toBe('callback');
-  expect(model.value).toBeUndefined();
-  for (const [control, option] of [[fast, 'priority'], [effort, 'persistent'], [model, 'gpt-6.2-sol']]) {
+  const footer = original.at(-1);
+  expect(footer).toMatchObject({ tag: 'column_set', flex_mode: 'none' });
+  expect(footer.columns[0].elements[0].content).toContain('recipient');
+  const menu = footer.columns[1].elements[0];
+  expect(menu.tag).toBe('overflow');
+  expect(menu.options.map((o: any) => o.value)).toEqual(['model', 'effort', 'serviceTier']);
+  expect(raw).not.toContain('collapsible_panel');
+  const choose = async (field: string) => {
+    const panel = await handleSessionModelAction(callback(menu, field));
+    const rows = panel.card.data.body.elements;
+    expect(rows.at(-1)).toEqual(footer);
+    expect(rows.at(-2)).toMatchObject({ tag: 'select_static' });
+    return rows.at(-2);
+  };
+  for (const [field, option] of [['serviceTier', 'priority'], ['effort', 'persistent'], ['model', 'gpt-6.2-sol']]) {
+    const control = await choose(field);
+    expect(control.behaviors[0].value.field).toBe(field);
     const result = await handleSessionModelAction(callback(control, option));
     expect(result.toast.type).toBe('success');
     const updated = result.card.data.body.elements;
-    expect(updated.slice(0, -1)).toEqual(original.slice(0, -1));
-    expect(updated.at(-1).expanded).toBe(true);
-    if (control === model) expect(JSON.stringify(updated.at(-1))).not.toContain('persistent');
+    expect(updated).toEqual(original);
   }
   expect(readSessionModel(config.session.dataDir, 'session-a')).toMatchObject({ ...selection,
     model: 'gpt-6.2-sol', effort: 'medium', serviceTier: 'priority' });
   expect(f.refresh).toHaveBeenCalledWith('snow', 'session-a');
+  const effort = await choose('effort');
+  expect(JSON.stringify(effort)).not.toContain('persistent');
   expect((await handleSessionModelAction(callback(effort, 'persistent'))).toast.type).toBe('error');
 });
 
 it('即时卡变更只刷新本会话，Fast 单项变化可触发回执补刷', async () => {
-  const [, , fast] = controls(instantCard().elements.at(-1));
+  const fast = await instantField('serviceTier');
   const result = await handleSessionModelAction(callback(fast, 'priority'));
   expect(result.card).toBeUndefined();
   expect(readSessionModel(config.session.dataDir, 'session-a')).toMatchObject({ ...selection, serviceTier: 'priority' });
@@ -124,7 +142,7 @@ it('即时卡变更只刷新本会话，Fast 单项变化可触发回执补刷',
 });
 
 it('原有权限门禁拦截旁观者，错误机器人、旧根消息、错会话和目录外模型均不能写入', async () => {
-  const [model] = controls(JSON.parse(finalCard()).body.elements.at(-1));
+  const model = await instantField('model');
   const ctx = callback(model, 'gpt-6.2-astra');
   f.canOperate.mockReturnValue(false);
   const denied = await checkCardActionPermission({ ...ctx, activeSessions: new Map([['root::snow', ctx.ds]]), operatorOpenId: 'observer' });

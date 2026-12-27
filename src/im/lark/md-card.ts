@@ -24,7 +24,7 @@ import { t, type Locale } from '../../i18n/index.js';
 import { enrichOutboundMarkdownLinks } from '../../services/outbound-link-enrichment.js';
 import type { CodexMenuFooter } from '../../services/session-model-reply-budget.js';
 import { getSession } from '../../services/session-store.js';
-import { codexMoreMenu } from './codex-more-menu.js';
+import { withCodexFooter } from './codex-reply-menu.js';
 
 /** Default footer brand when a bot has no custom `brandLabel` configured. */
 export const DEFAULT_BRAND_LABEL = '[botmux](https://github.com/binchg/botmux/tree/dev)';
@@ -274,7 +274,7 @@ export function buildMarkdownCard(md: string, recipientOpenId?: string, brand?: 
       content: `<font color='grey'>${footerParts.join(' · ')}</font>`,
     });
   }
-  if (typeof footerModel === 'object') elements.push(...codexMoreMenu(getSession(footerModel.sessionId), true, locale));
+  if (typeof footerModel === 'object') withCodexFooter(elements, getSession(footerModel.sessionId), locale);
   return JSON.stringify({
     schema: '2.0',
     config: { update_multi: true },
@@ -394,7 +394,7 @@ export function buildContextualReplyCard(opts: {
     });
   }
 
-  if (typeof footerModel === 'object') elements.push(...codexMoreMenu(getSession(footerModel.sessionId), true, locale));
+  if (typeof footerModel === 'object') withCodexFooter(elements, getSession(footerModel.sessionId), locale);
   return JSON.stringify({
     schema: '2.0',
     config: { update_multi: true },

@@ -14,6 +14,7 @@ import { buildRepoSelectCard } from './card-builder.js';
 import { localeForBot } from '../../i18n/index.js';
 import { mixedModels } from '../../services/mixed-model-policy.js';
 import { planTopicPolicy, preparePlanTopic, renderPlanTopicCard } from './plan-topic-start.js';
+import { codexTopicCard, prepareCodexTopic } from './codex-topic-start.js';
 
 export function requiresNewSessionModelSetup(ds: DaemonSession): boolean {
   return !!getBot(ds.larkAppId).config.requireWorkingDirSelection
@@ -116,6 +117,10 @@ export async function buildNewSessionSetupCard(ds: DaemonSession, projects: Proj
       return JSON.stringify(renderPlanTopicCard(ds, rootId, scoped));
     }
     const { models, defaults } = await newSessionModelCatalog(ds);
+    if (prepareCodexTopic(ds, models, defaults)) {
+      announcePendingRepoSession(ds);
+      return JSON.stringify(codexTopicCard(ds, models));
+    }
     if (!readSessionModel(config.session.dataDir, ds.session.sessionId)) {
       const previous = readSessionStartPreferences(config.session.dataDir, ds.larkAppId)?.selection;
       const candidates = [previous, ...(defaults.model ? [{ model: defaults.model, effort: defaults.model_reasoning_effort, serviceTier: defaults.service_tier ?? 'default' }] : [])];

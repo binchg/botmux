@@ -99,6 +99,7 @@ export async function commitRepoSelection(
     sessionStore.updateSession(ds.session);
     const selfBot = getBot(ds.larkAppId);
     const botCfg = selfBot.config;
+    const codexStart = ds.session.pendingRepoSelection?.codexStart;
     const effectiveCliId = sessionCliId(ds);
     // First-time repo selection — now spawn CLI with the original prompt
     ds.pendingRepo = false;
@@ -152,7 +153,8 @@ export async function commitRepoSelection(
     ds.pendingFollowUps = undefined;
     forkWorker(ds, prompt);
     const chosenModel = readSessionModel(config.session.dataDir, ds.session.sessionId);
-    if (chosenModel && botCfg.requireWorkingDirSelection) rememberSessionStartPreferences(config.session.dataDir, ds.larkAppId, chosenModel, dirPath);
+    // 限时选模从本人最近的运行回执继承，不写入全机器人的共同偏好。
+    if (!codexStart && chosenModel && botCfg.requireWorkingDirSelection) rememberSessionStartPreferences(config.session.dataDir, ds.larkAppId, chosenModel, dirPath);
     // A card click has no turn of its own — anchor the confirmation to the
     // session's current reply-target turn so a shared fold-back topic keeps
     // it in-thread (same leak as the /repo command path).

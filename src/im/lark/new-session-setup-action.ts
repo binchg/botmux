@@ -9,6 +9,9 @@ import { deleteMessage } from './client.js';
 import { validateWorkingDir } from '../../core/working-dir.js';
 import { commitRepoSelection } from './card-action-repo-selection.js';
 import { planTopicPolicy, renderPlanTopicCard, startPlanTopic } from './plan-topic-start.js';
+import { codexTopicCard, startCodexTopic } from './codex-topic-start.js';
+import { menuModels } from '../../services/codex-card-models.js';
+import { sessionAnchorId } from '../../core/types.js';
 
 export async function handleNewSessionSetupAction(ctx: SessionCardContext): Promise<any> {
   const { actionType, ds, value, action, rootId, activeSessions, sKey, cardMessageId, larkAppId, operatorOpenId, sessionReply, lastRepoScan } = ctx;
@@ -17,6 +20,12 @@ export async function handleNewSessionSetupAction(ctx: SessionCardContext): Prom
   if (!ds?.pendingRepo || ds.session.status !== 'active') return error('此创建卡片已过期，请使用当前会话卡片');
   const id = ds.session.sessionId;
   const stillActive = () => activeSessions.get(sKey) === ds && ds.session.sessionId === id && !!ds.pendingRepo && ds.session.status === 'active';
+  const codex = ds.session.pendingRepoSelection?.codexStart;
+  if (codex && (!stillActive() || larkAppId !== ds.larkAppId || value.session_id !== id || rootId !== sessionAnchorId(ds)
+      || !cardMessageId || cardMessageId !== ds.repoCardMessageId || !codex.deadline
+      || !['new_session_model_retry', 'new_session_quick_start', 'new_session_model_set'].includes(actionType))) {
+    return error('此创建卡片已过期');
+  }
   if (actionType === 'new_session_directory_select') {
     if (pendingNewSessionModelSetup(ds)) return error('请先确认模型、推理和 Fast');
     const path = action?.option ?? value.working_dir;
@@ -31,11 +40,20 @@ export async function handleNewSessionSetupAction(ctx: SessionCardContext): Prom
   if (actionType === 'new_session_model_retry') {
     const pending = ds.session.pendingRepoSelection;
     if (pending?.planStart?.deadline && Date.now() >= pending.planStart.deadline) pending.planStart = undefined;
+    if (codex && pending) {
+      if (Date.now() < codex.deadline!) return error('当前配置仍在等待确认');
+      pending.codexStart = undefined;
+    }
     const card = await buildNewSessionSetupCard(ds, lastRepoScan.get(ds.chatId) ?? [], rootId, getSessionWorkingDir(ds));
     if (!stillActive()) return error('会话已关闭或更新');
     return { card: { type: 'raw', data: JSON.parse(card) } };
   }
   try {
+    if (codex && actionType === 'new_session_quick_start') {
+      const receipt = await startCodexTopic(ds, activeSessions);
+      return receipt ? { toast: { type: 'success', content: '已确认并启动会话' }, card: { type: 'raw', data: receipt } }
+        : error('此创建卡片已过期');
+    }
     const scoped = planTopicPolicy(ds);
     if (scoped && ds.session.pendingRepoSelection?.planStart && actionType === 'new_session_quick_start') {
       const option = action?.option;
@@ -46,7 +64,10 @@ export async function handleNewSessionSetupAction(ctx: SessionCardContext): Prom
       return receipt ? { toast: { type: 'success', content: '已确认套餐模型并启动会话' }, card: { type: 'raw', data: receipt } }
         : error('此创建卡片已过期');
     }
-    const { models } = await newSessionModelCatalog(ds);
+    const available = await newSessionModelCatalog(ds);
+    const models = codex ? menuModels(available.models) : available.models;
+    if (codex && (ds.session.pendingRepoSelection?.codexStart !== codex || Date.now() >= codex.deadline!
+        || ds.repoCardMessageId !== cardMessageId)) return error('确认时间已结束，请在会话卡中调整下一轮模型');
     if (!stillActive() || !pendingNewSessionModelSetup(ds)) return error('此创建卡片已过期');
     const previous = readSessionModel(config.session.dataDir, id);
     if (actionType === 'new_session_customize') return { card: { type: 'raw', data: JSON.parse(buildNewSessionModelCard(ds, rootId, models, true)) } };
@@ -71,7 +92,8 @@ export async function handleNewSessionSetupAction(ctx: SessionCardContext): Prom
         patch.serviceTier = previous?.serviceTier === 'priority' && target.serviceTiers?.some(t => t.id === 'priority') ? 'priority' : 'default';
       }
       writeSessionModel(config.session.dataDir, id, validateModelSelection(patch, models, previous));
-      const card = scoped ? renderPlanTopicCard(ds, rootId, scoped) : JSON.parse(buildNewSessionModelCard(ds, rootId, models, true));
+      const card = codex ? codexTopicCard(ds, models)
+        : scoped ? renderPlanTopicCard(ds, rootId, scoped) : JSON.parse(buildNewSessionModelCard(ds, rootId, models, true));
       return { toast: { type: 'success', content: '已保存本次会话配置' }, card: { type: 'raw', data: card } };
     }
     if (!previous) return error('请先选择模型');

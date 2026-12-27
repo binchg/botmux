@@ -56,6 +56,7 @@ function resolvedAfterRemoval(larkAppId: string, openId: string): string[] {
 
 export async function addChatGrant(
   larkAppId: string, chatId: string, openId: string, quota?: number,
+  options?: { hideSessionCard?: boolean },
 ): Promise<{ ok: true; created: boolean } | Fail> {
   let bot; try { bot = getBot(larkAppId); } catch { return { ok: false, reason: 'bot_not_registered' }; }
   const qk = chatQuotaKey(chatId, openId);
@@ -66,11 +67,17 @@ export async function addChatGrant(
     if (created) cur.push(openId);
     map[chatId] = cur;
     entry.chatGrants = map;
+    // 外部私聊不展示终端等会话入口，与授权在同一锁内落盘。
+    const hide = options?.hideSessionCard && !entry.noCardChats?.includes(chatId);
+    if (hide) entry.noCardChats = [...(entry.noCardChats ?? []), chatId];
     // 带额度即（重）设记录；无额度则删除已有记录（转无限）。重新授权 = 续杯/重置。
     const qChanged = applyGrantQuota(entry, qk, quota);
-    return { write: created || qChanged, result: { created } };
+    return { write: created || qChanged || !!hide, result: { created } };
   });
   if (!r.ok) return r;
+  if (options?.hideSessionCard && !bot.config.noCardChats?.includes(chatId)) {
+    bot.config.noCardChats = [...(bot.config.noCardChats ?? []), chatId];
+  }
   if (r.result.created) {
     const map = (bot.config.chatGrants ??= {});
     if (!map[chatId]?.includes(openId)) map[chatId] = [...(map[chatId] ?? []), openId];

@@ -10,7 +10,7 @@ import { sessionCardCodexQuota } from '../../services/session-card-codex-quota.j
 import { sessionAgentPlanCardElements } from './session-agent-plan-card.js';
 import { getBot } from '../../bot-registry.js';
 import { stableAgentPlanRoot, executorLabel } from '../../services/agent-plan-provider.js';
-import { codexMoreMenu } from './codex-more-menu.js';
+import { instantCodexMenu } from './codex-more-menu.js';
 
 const text = (content: string) => ({ tag: 'div', text: { tag: 'lark_md', content } });
 const safe = (value?: string) => value?.replace(/[^\w.:-]/g, '') || '未知';
@@ -63,7 +63,7 @@ export function sessionModelCardElements(sessionId: string, cliId?: string, loca
     const quota = snapshotKey ? sessionCardCodexQuota(config.session.dataDir, sessionId, locale ?? 'zh', snapshotKey) : undefined;
     const lines = sessionCardStatistics(config.session.dataDir, sessionId, state, locale, snapshotKey);
     return [...codexSessionCardRows(workingDir, status + pending, lines, quota, locale, compact), ...plan,
-      ...(settings ? [] : codexMoreMenu(session, false, locale))];
+      ...(settings ? [] : instantCodexMenu(session, locale))];
   } catch { return [text(en ? 'Model status unavailable' : '模型状态暂不可用')]; }
 }
 

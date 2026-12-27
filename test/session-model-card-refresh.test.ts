@@ -83,6 +83,14 @@ it('不触碰其它机器人、关闭会话、发卡中、在途 PATCH 或下一
   expect(f.patch).not.toHaveBeenCalled();
 });
 
+it('仅用户点选的当前卡可以在进度更新中排队，不跳到新卡', () => {
+  f.sessions = [live('clicked', { cardPatchInFlight: true }), live('other', { pendingCardJson: '{}' })];
+  expect(refreshSessionModelCards('selected', 'clicked')).toBe(1);
+  expect(f.patch.mock.calls[0][0].session.sessionId).toBe('clicked');
+  f.sessions[0].streamCardPending = true;
+  expect(refreshSessionModelCards('selected', 'clicked')).toBe(0);
+});
+
 it('保留卡片禁用和私有模式；显式强制卡仍可补齐', () => {
   f.prefs = { disableStreamingCard: true, privateCard: true };
   f.sessions = [live('disabled')];

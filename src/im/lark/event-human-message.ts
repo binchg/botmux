@@ -1,6 +1,7 @@
 /** 人类消息准入与会话投递；由 event-dispatcher.ts 拆分，来源 c397c9af。 */
 import { IncomingMessageContext } from './event-message-context.js';
 import { prepareHumanRouting } from './event-human-routing.js';
+import { requestExternalDm } from './external-dm-access.js';
 import { resolveSummaryCommandMatch } from './event-summary-command.js';
 import { getGroupStats } from './event-group-stats.js';
 import { resolveGroupMentionMode } from '../../services/chat-reply-mode-store.js';
@@ -142,6 +143,7 @@ export async function handleHumanMessage(context: IncomingMessageContext): Promi
             }
           }
         } else if (!isAllowed) {
+          await requestExternalDm(context);
           logger.debug(`Ignoring p2p message from non-allowed user: ${senderOpenId}`);
           return;
         }

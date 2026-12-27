@@ -35,6 +35,14 @@ beforeEach(() => {
 afterEach(() => { delete process.env.BOTS_CONFIG; vi.restoreAllMocks(); });
 
 describe('grant-store', () => {
+  it('私聊授权同一事务隐藏会话卡，不修改管理白名单和已有群组', async () => {
+    writeConfig({ allowedUsers: ['ou_owner'], noCardChats: ['other'] });
+    const { registry, store } = await freshModules();
+    await store.addChatGrant('a1', 'oc_dm', 'ou_guest', undefined, { hideSessionCard: true });
+    const expected = { allowedUsers: ['ou_owner'], noCardChats: ['other', 'oc_dm'], chatGrants: { oc_dm: ['ou_guest'] } };
+    expect(readConfig()).toMatchObject(expected);
+    expect(registry.getBot('a1').config).toMatchObject(expected);
+  });
   it('addChatGrant persists & syncs in-memory; only affects given chat', async () => {
     writeConfig({ allowedUsers: ['ou_owner'] });
     const { registry, store } = await freshModules();

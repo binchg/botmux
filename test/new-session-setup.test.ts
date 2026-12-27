@@ -40,6 +40,79 @@ beforeEach(() => { vi.clearAllMocks(); dir = mkdtempSync(join(tmpdir(), 'new-ses
   vi.mocked(readCodexAppModelSetup).mockResolvedValue({ models, defaults: { model: 'model-a', model_reasoning_effort: 'medium', service_tier: 'default' } });
 });
 afterEach(() => { vi.useRealTimers(); config.session.dataDir = originalDir; rmSync(dir, { recursive: true, force: true }); });
+describe('原生 Codex 话题确认', () => {
+  afterEach(() => { vi.mocked(getBot).mockReset(); });
+  /** 首条和追问保留在同一待启动会话，使用和线上相同的目录校验与回调绑定。 */
+  async function pending(automatic = false) {
+    vi.useFakeTimers();
+    writeFileSync(join(dir, 'session-card-customization.json'), JSON.stringify({ bots: { nene: { codexTopicWait: true } } }));
+    vi.mocked(getBot).mockReturnValue({ config: { cliId: 'codex-app', requireWorkingDirSelection: true, defaultWorkingDir: dir } } as any);
+    const choice = { model: 'gpt-6.2-sol', executor: 'codex-app' as const, effort: 'high', serviceTier: 'priority' };
+    vi.mocked(readCodexAppModelSetup).mockResolvedValue({
+      defaults: { model: 'gpt-6.3-astra', model_reasoning_effort: 'medium' },
+      models: ['gpt-6.3-astra', 'gpt-6.2-sol'].map(model => ({ ...models[0], model })),
+    });
+    writeSessionModelRuntime(dir, { sessionId: 'last', pid: process.pid, phase: 'completed', selection: choice });
+    const d = ds();
+    Object.assign(d.session, { larkAppId: 'nene', rootMessageId: 'root', title: '任务', creatorOpenId: automatic ? 'owner' : undefined });
+    if (!automatic) vi.mocked(listSessions).mockReturnValueOnce([{ ...d.session, sessionId: 'last' }]);
+    vi.mocked(getActiveSessionsRegistry).mockReturnValue(new Map([['root::nene', d]]));
+    const card = JSON.parse(await buildNewSessionSetupCard(d, [], 'root', dir));
+    expect(d.session.pendingRepoSelection.codexStart.deadline).toBeUndefined();
+    d.repoCardMessageId = 'old-card';
+    announcePendingRepoSession(d);
+    const click = (option?: string) => handleNewSessionSetupAction(context(d, option ? 'new_session_model_set' : 'new_session_quick_start',
+      { action: { option }, value: { session_id: d.session.sessionId, field: 'model' } }));
+    return { d, card, choice, click };
+  }
+  it('发卡后等待 30 秒，追加消息不续时，使用本人上次模型和速度', async () => {
+    const { d, card, choice } = await pending();
+    expect(JSON.stringify(card)).toContain('30 秒');
+    expect(readSessionModel(dir, d.session.sessionId)).toMatchObject(choice);
+    await vi.advanceTimersByTimeAsync(15_000);
+    d.pendingFollowUps = ['追加']; announcePendingRepoSession(d);
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(commitRepoSelection).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(commitRepoSelection).toHaveBeenCalledTimes(1);
+    expect(d.pendingFollowUps).toEqual(['追加']);
+    expect((await handleNewSessionSetupAction(context(d, 'new_session_quick_start'))).toast.type).toBe('error');
+  });
+  it('修改后立即开始，定时器不重复启动', async () => {
+    const { d, click } = await pending();
+    expect((await click('gpt-6.3-astra')).toast.type).toBe('success');
+    expect((await click()).toast.type).toBe('success');
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(commitRepoSelection).toHaveBeenCalledTimes(1);
+    expect(readSessionModel(dir, d.session.sessionId)?.model).toBe('gpt-6.3-astra');
+  });
+  it('Botmux 自建会话直接使用默认', async () => {
+    const { d, card } = await pending(true);
+    expect(JSON.stringify(card)).toContain('快速启动');
+    expect(readSessionModel(dir, d.session.sessionId)?.model).toBe('gpt-6.3-astra');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(commitRepoSelection).toHaveBeenCalledTimes(1);
+    expect(d.pendingRepo).toBe(false);
+  });
+  it('会话被替换后迟到的定时器不能启动旧任务', async () => {
+    const { d } = await pending();
+    vi.mocked(getActiveSessionsRegistry).mockReturnValue(new Map([['root::nene', { ...d }]]));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(commitRepoSelection).not.toHaveBeenCalled();
+  });
+  it('恢复时只等剩余时间，使用已保存的修改', async () => {
+    const { d, click } = await pending();
+    expect((await click('gpt-6.3-astra')).toast.type).toBe('success');
+    await vi.advanceTimersByTimeAsync(12_000);
+    const restored = structuredClone(d);
+    vi.mocked(getActiveSessionsRegistry).mockReturnValue(new Map([['root::nene', restored]]));
+    announcePendingRepoSession(restored);
+    await vi.advanceTimersByTimeAsync(18_000);
+    expect(commitRepoSelection).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(commitRepoSelection).mock.calls[0][0].ds).toBe(restored);
+  });
+});
+
 describe('model before working-directory session setup', () => {
   it('starts with model/effort/Fast, keeps current defaults, buffers prompt and never starts CLI', async () => {
     const d = ds(); const card = await buildNewSessionSetupCard(d, [], 'root', tmpdir());

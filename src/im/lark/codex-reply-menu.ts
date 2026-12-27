@@ -2,9 +2,23 @@
 import type { Session } from '../../types.js';
 import type { Locale } from '../../i18n/index.js';
 import type { AvailableSessionModel } from '../../services/session-model-selection.js';
-import { codexMoreMenu } from './codex-more-menu.js';
+import { codexMenuParts } from './codex-more-menu.js';
 
 const recent = new Map<string, string>();
+
+/** 直接使用飞书原生「…」，左侧页脚可自然换行，右侧菜单固定在同一行末尾。 */
+export function withCodexFooter(elements: any[], session: Session | undefined, locale?: Locale): void {
+  const parts = codexMenuParts(session, true, locale);
+  if (!parts) return;
+  const { menu } = parts;
+  const last = elements.at(-1);
+  const footer = last?.tag === 'markdown' && last.text_size === 'notation_small_v2' && elements.at(-2)?.tag === 'hr'
+    ? elements.pop() : { tag: 'markdown', text_size: 'notation_small_v2', content: 'Codex' };
+  elements.push({ tag: 'column_set', flex_mode: 'none', horizontal_spacing: 'small', columns: [
+    { tag: 'column', width: 'weighted', weight: 1, vertical_align: 'center', elements: [footer] },
+    { tag: 'column', width: 'auto', vertical_align: 'center', elements: [menu] },
+  ] });
+}
 
 /** 飞书消息回读会丢失交互参数，按机器人和真实消息 ID 记录原卡，不持久化回复内容。 */
 export function rememberCodexReply(appId: string, messageId: string, content: string): void {
@@ -13,21 +27,23 @@ export function rememberCodexReply(appId: string, messageId: string, content: st
   recent.set(JSON.stringify([appId, messageId]), content);
 }
 
-/** 只接受本会话已发送的回复；重启或缓存淘汰后仅提示保存结果，避免覆盖正文。 */
+/** 打开时只插入所选字段，保存后返回原始页脚。快照缺失则交给独立配置卡。 */
 export function refreshedCodexReply(session: Session, messageId: string | undefined,
-  models: AvailableSessionModel[], locale: Locale) {
+  models: AvailableSessionModel[], locale: Locale, field?: string) {
   const content = messageId && recent.get(JSON.stringify([session.larkAppId, messageId]));
   if (!content) return;
   try {
     const data = JSON.parse(content);
     const elements = data.body?.elements;
     const original = elements?.at(-1);
-    const binding = original?.elements?.[0]?.columns?.[0]?.elements?.[0]?.behaviors?.[0]?.value;
-    if (data.schema !== '2.0' || original?.tag !== 'collapsible_panel'
+    const binding = original?.columns?.[1]?.elements?.[0]?.behaviors?.[0]?.value;
+    if (data.schema !== '2.0' || original?.tag !== 'column_set'
         || binding?.surface !== 'codex_final' || binding.session_id !== session.sessionId) return;
-    const [menu] = codexMoreMenu(session, true, locale, models);
-    if (!menu) return;
-    elements[elements.length - 1] = menu;
+    if (field) {
+      const control = codexMenuParts(session, true, locale, models)?.control(field);
+      if (!control) return;
+      elements.splice(elements.length - 1, 0, control);
+    }
     return { type: 'raw', data };
   } catch { return; }
 }

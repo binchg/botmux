@@ -39,7 +39,9 @@ const isSensitive = value?.action && ['new_session_model_set', 'new_session_mode
     // chat-granted 用户借「开自己的 pending 卡」绕过去改 bot 配置。
     const pendingRepoOwnerException =
       (['new_session_model_set', 'new_session_model_next', 'new_session_model_retry', 'new_session_directory_select', 'new_session_quick_start', 'new_session_customize'].includes(value.action) || value.action === 'skip_repo' || value.action === 'repo_manual_submit' || value.action === 'repo_worktree_submit') && !!ds?.pendingRepo &&
-      !!operatorOpenId && operatorOpenId === ds.session.ownerOpenId;
+      !!operatorOpenId && operatorOpenId === ds.session.ownerOpenId &&
+      (!ds.session.pendingRepoSelection?.codexStart ||
+        ['new_session_model_set', 'new_session_model_retry', 'new_session_quick_start'].includes(value.action));
     if (effectiveAppId) {
       if (!pendingRepoOwnerException && !canOperate(effectiveAppId, chatId, operatorOpenId)) {
         logger.info(`Card action "${value.action}" blocked for non-operator user: ${operatorOpenId} (chat=${chatId})`);

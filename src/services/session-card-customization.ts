@@ -12,6 +12,8 @@ export interface SessionCardCustomization {
   modelInCard?: boolean;
   /** 仅对指定机器人的原生 Codex 会话开放卡内模型菜单。 */
   codexModelMenu?: boolean;
+  /** 新会话先展示模型选择，超时沿用上次可用配置。 */
+  codexTopicWait?: boolean;
   taskContext?: boolean;
   /** 仅显式启用的机器人显示 Agent Plan，月费不默认当作可消费额度。 */
   agentPlan?: AgentPlanSettings;
@@ -83,13 +85,15 @@ export function customizeSessionCard(content: string, prefs: SessionCardCustomiz
         columns: actions.slice(i, i + 2).map((action: any) => ({ tag: 'column', width: 'auto', elements: [action] })),
       });
     }
-    // 即时卡已有选模面板时复用同一个「更多」，链接仍在原有顺序。
-    const menu = prefs.codexModelMenu && elements.find((row: any) => row.tag === 'collapsible_panel'
-      && row.elements?.some((group: any) => group.columns?.some((col: any) =>
-        col.elements?.some((item: any) => item.value?.surface === 'codex_instant'))));
-    if (menu) {
-      menu.elements.push(...rows);
-      card.elements = [...elements.filter((row: any) => row !== menu && row.tag !== 'action'), menu];
+    // 只合并保留的跳转按钮，保留原来各端的打开方式和其他卡片的管理回调。
+    const footer = prefs.codexModelMenu && elements.find((row: any) => row.extra?.tag === 'overflow'
+      && row.extra.value?.surface === 'codex_instant');
+    if (footer && actions.every((button: any) => !button.value && (button.multi_url || button.url))) {
+      footer.extra.options.push(...actions.map((button: any, index: number) => ({
+        text: { tag: 'plain_text', content: button.text.content }, value: 'link_' + index,
+        ...(button.multi_url ? { multi_url: button.multi_url } : { url: button.url }),
+      })));
+      card.elements = [...elements.filter((row: any) => row !== footer && row.tag !== 'action'), footer];
       return JSON.stringify(card);
     }
     card.elements = [...elements.filter((row: any) => row.tag !== 'action'), {

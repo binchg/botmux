@@ -32,6 +32,7 @@ export function codexMenuSession(session?: Session): session is Session & { lark
       || session.wrapperCli || session.adoptedFrom || session.agentTeam?.role === 'worker') return false;
   try {
     const bin = launcher(session.larkAppId);
+    if (bin && getBot(session.larkAppId).config.noCardChats?.includes(session.chatId)) return false;
     return !!bin && (!session.cliPathOverride || session.cliPathOverride === bin);
   } catch { return false; }
 }

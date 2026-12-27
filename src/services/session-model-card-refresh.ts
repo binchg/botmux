@@ -34,7 +34,9 @@ export function refreshSessionModelCards(appId: string, sessionId?: string): num
     const internalPlan = cli === 'traex' && bot.env?.ARK_AGENT_PLAN_BYTECLOUD_APP_ID === appId;
     if (ds.larkAppId !== appId || ds.session.status !== 'active' || ds.adoptedFrom
       || (cli !== 'codex-app' && !internalPlan) || !ds.streamCardId
-      || ds.streamCardId === CARD_POSTING_SENTINEL || ds.streamCardPending || ds.cardPatchInFlight || ds.pendingCardJson
+      || ds.streamCardId === CARD_POSTING_SENTINEL || ds.streamCardPending
+      // 点击操作排入原有串行队列，避免正好与进度更新重叠时下拉框不出现。
+      || (!sessionId && (ds.cardPatchInFlight || ds.pendingCardJson))
       || !(ds.workerPort ?? ds.session.webPort)
       || (!ds.streamingCardForced && (bot.disableStreamingCard || bot.privateCard || (ds.chatId && bot.noCardChats?.includes(ds.chatId))))) continue;
     const key = ds.streamCardNonce || sessionAnchorId(ds);

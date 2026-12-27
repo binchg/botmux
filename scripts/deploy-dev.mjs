@@ -132,6 +132,7 @@ function main() {
   run('corepack', ['pnpm', 'exec', 'vitest', 'run', '--project', 'unit', '--maxWorkers', '4',
     'test/session-card-customization.test.ts', 'test/session-model-card-status.test.ts', 'test/session-model-card-refresh.test.ts',
     'test/codex-more-menu.test.ts',
+    'test/external-dm-access.test.ts',
     'test/session-card-statistics.test.ts', 'test/agent-plan-workday-budget.test.ts',
     'test/agent-plan-billing.test.ts', 'test/session-agent-plan.test.ts', 'test/session-agent-plan-card.test.ts',
     'test/agent-plan-cost.test.ts', 'test/ark-agent-plan.test.ts', 'test/bytecloud-agent-plan.test.ts', 'test/agent-plan-prices.test.ts', 'test/traex-plan-telemetry.test.ts',

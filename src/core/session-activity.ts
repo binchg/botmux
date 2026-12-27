@@ -59,6 +59,9 @@ export function announceSessionRow(ds: DaemonSession): void {
   if (ds.session.pendingRepoSelection?.planStart?.deadline) {
     void import('../im/lark/plan-topic-start.js').then(({ armPlanTopicStart }) => armPlanTopicStart(ds));
   }
+  if (ds.session.pendingRepoSelection?.codexStart?.deadline) {
+    void import('../im/lark/codex-topic-start.js').then(({ armCodexTopic }) => armCodexTopic(ds));
+  }
 }
 
 /** Announce a repo-selection-pending session to dashboard SSE subscribers.
@@ -75,6 +78,8 @@ export function announcePendingRepoSession(ds: DaemonSession): void {
   ds.session.pendingRepoSelection = { ...ds.session.pendingRepoSelection, prompt: ds.pendingPrompt, rawInput: ds.pendingRawInput, cardMessageId: ds.repoCardMessageId, attachments: ds.pendingAttachments, mentions: ds.pendingMentions, sender: ds.pendingSender, followUps: ds.pendingFollowUps };
   const setup = ds.session.pendingRepoSelection.planStart;
   if (ds.repoCardMessageId && setup?.workingDir && !setup.deadline) setup.deadline = Date.now() + 60_000;
+  const codex = ds.session.pendingRepoSelection.codexStart;
+  if (ds.repoCardMessageId && codex && !codex.deadline) codex.deadline = Date.now() + (codex.quick ? 0 : 30_000);
   sessionStore.updateSession(ds.session);
   announceSessionRow(ds);
 }
