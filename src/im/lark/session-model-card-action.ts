@@ -3,6 +3,7 @@ import { config } from '../../config.js';
 import { cardModelCatalog, codexMenuSession, menuModels } from '../../services/codex-card-models.js';
 import { refreshedCodexReply } from './codex-reply-menu.js';
 import { showInstantField } from './codex-more-menu.js';
+import { requestLiveModelSwitch } from '../../services/session-live-model-switch.js';
 import { sessionAnchorId } from '../../core/types.js';
 import { readSessionModel, readSessionModelRuntime, sessionModelStatus, writeSessionModel } from '../../services/session-model-store.js';
 import { validateModelSelection } from '../../services/session-model-selection.js';
@@ -46,7 +47,7 @@ export async function handleSessionModelAction(context: SessionCardContext): Pro
         if (ds.streamCardId && ds.streamCardId !== context.cardMessageId) return error('请使用当前会话卡');
         showInstantField(id, action.option);
         requestSessionModelCardRefresh(ds.larkAppId, id);
-        return { toast: { type: 'info', content: '请在卡片中选择，下一轮生效' } };
+        return { toast: { type: 'info', content: '请在卡片中选择' } };
       }
       const card = refreshedCodexReply(ds.session, context.cardMessageId, models, localeForBot(ds.larkAppId), action.option);
       if (card) return { card };
@@ -65,16 +66,19 @@ export async function handleSessionModelAction(context: SessionCardContext): Pro
         patch.effort = target.supportedReasoningEfforts.some(e => e.reasoningEffort === latest?.effort) ? latest!.effort : target.defaultReasoningEffort;
         patch.serviceTier = latest?.serviceTier === 'priority' && target.serviceTiers?.some(t => t.id === 'priority') ? 'priority' : 'default';
       }
-      writeSessionModel(dir, id, validateModelSelection(patch, models, latest));
+      const saved = writeSessionModel(dir, id, validateModelSelection(patch, models, latest));
+      const switching = requestLiveModelSwitch(dir, ds, saved);
+      const notice = switching ? '已保存，正在切换当前任务' : sessionModelStatus(dir, id).runtime?.revision === saved.revision
+        ? '本会话已应用' : '仅本会话已保存，下一轮生效';
       if (sessionModelStatus(dir, id).status === 'pending_runner_reload' && ds.worker && !ds.worker.killed) ds.worker.send({ type: 'reload_app_runner_when_idle' });
       if (inline) {
         showInstantField(id);
         requestSessionModelCardRefresh(ds.larkAppId, id);
         const card = value.surface === 'codex_final'
           ? refreshedCodexReply(ds.session, context.cardMessageId, models, localeForBot(ds.larkAppId)) : undefined;
-        return { toast: { type: 'success', content: '仅本会话已保存，下一轮生效' }, ...(card ? { card } : {}) };
+        return { toast: { type: 'success', content: notice }, ...(card ? { card } : {}) };
       }
-      return { toast: { type: 'success', content: '仅本会话已保存，下一轮生效' },
+      return { toast: { type: 'success', content: notice },
         card: { type: 'raw', data: JSON.parse(buildSessionModelCard(id, rootId, models, localeForBot(ds.larkAppId))) } };
     }
     await sessionReply(rootId, buildSessionModelCard(id, rootId, models, localeForBot(ds.larkAppId)), 'interactive');

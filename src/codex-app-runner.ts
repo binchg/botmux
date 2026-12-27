@@ -305,7 +305,7 @@ async function replaceCodexAuthClient(initialized?: AppServerClient): Promise<vo
   if (activeExecutor !== 'codex-app') throw new Error('当前执行器不是 Codex');
   const stale = client;
   if (!initialized && !await stale.closeAndWait()) throw new Error('Previous Codex auth process did not exit');
-  client = initialized ?? new AppServerClient(args.codexBin, args.cwd, modelExecutorEnv(activeExecutor));
+  client = initialized ?? createModelAppClient(activeExecutor, args.cwd, args.codexBin, args.traexBin);
   client.onRequest(handleServerRequest);
   client.onNotification(handleNotification);
   threadReady = false;
@@ -395,7 +395,13 @@ const modelSwitch = new SessionModelTurnSwitch({ active: () => activeTurn, proce
 const modelInput = new SessionModelInput({ dataDir: config.session.dataDir, sessionId: args.sessionId,
   defaults: () => ({ executor: activeExecutor, model: defaultThreadModel ?? '', effort: defaultThreadEffort ?? 'xhigh', serviceTier: defaultServiceTier }),
   models: executor => mixedPolicy ? Promise.resolve(mixedModels(mixedPolicy)) : executorModels(executor, args.cwd, args.codexBin, process.env, args.traexBin),
-  deliver: (content, changed) => changed ? modelSwitch.schedule(content) : handleUserMessage(content), notice: modelNotice });
+  deliver: (content, changed) => {
+    const runtime = activeTurn?.modelRuntime;
+    const desired = changed && runtime?.liveSettings && runtime.liveUpdate?.status !== 'deferred'
+      ? readSessionModel(config.session.dataDir, args.sessionId) : undefined;
+    if (changed && !(desired?.executor === 'codex-app' && desired.routingMode !== 'adaptive')) modelSwitch.schedule(content);
+    else handleUserMessage(content);
+  }, notice: modelNotice });
 
 async function main(): Promise<void> {
   if (mixedPolicy?.keepSessionRoute) rememberSuccessfulRoute(config.session.dataDir, args.sessionId);

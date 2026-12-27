@@ -1,6 +1,7 @@
 import type { ModelExecutor } from './model-executor.js';
 import { config } from '../config.js';
 import type { AppServerClient } from './app-runner-client.js';
+import { watchLiveCodexModel } from './app-runner-live-model.js';
 import type { ActiveTurn, Args, TurnOutcome } from './app-runner-types.js';
 import { asError, displayUserContent, makeTurn, userTextInput, writeLine } from './app-runner-protocol.js';
 import { readSessionModel, readSessionModelRuntime, writeSessionModelRuntime, type ModelSelection, type SessionModelRequest, type SessionModelRuntime } from './session-model-store.js';
@@ -56,7 +57,7 @@ export interface SingleTurnContext {
 export async function runSingleTurn(context: SingleTurnContext, content: string, autoContinue: boolean, attempted = new Set<string>(), forcedModel?: string): Promise<TurnOutcome> {
   const { args, adaptiveRouter, admission, ensureExecutor, currentHookTrustIssue, ensureThread, persistExecutor,
     emitMarker, sharedContextPrefix, flushSteers, queuePendingSteersAsNextTurns } = context;
-  // 当前轮冻结期望配置；切换只发生在两个 turn 之间。
+  // 冻结启动参数。原生 Codex 在 turn/start 确认后另行监听本会话的热切换。
   const requested = readSessionModel(config.session.dataDir, args.sessionId);
   try { await ensureExecutor(requested); } catch (error) {
     writeSessionModelRuntime(config.session.dataDir, { sessionId: args.sessionId, pid: process.pid,
@@ -109,7 +110,7 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
     state?: 'requested' | 'queued', position?: number) => {
     const metrics = phase === 'completed' && turn.firstTokenAtMs ? { elapsedMs: Date.now() - turn.startedAtMs,
       firstSegmentMs: turn.firstTokenAtMs - turn.startedAtMs, outputTokens: turn.outputTokens } : undefined;
-    turn.modelRuntime = { ...selectedRuntime, phase, turnId, ...(metrics ? { metrics } : {}),
+    turn.modelRuntime = { ...(turn.modelRuntime ?? selectedRuntime), phase, turnId, ...(metrics ? { metrics } : {}),
       ...(selectedRuntime.routing ? { routing: { ...selectedRuntime.routing, state, position } } : {}) };
     writeSessionModelRuntime(config.session.dataDir, turn.modelRuntime);
   };
@@ -122,6 +123,7 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
   let queueReader: TraexQueueReader | undefined;
   let queueTimer: ReturnType<typeof setInterval> | undefined;
   let stallWatchdog: DeepSeekStallWatchdog | undefined;
+  let stopLiveModel: (() => void) | undefined;
   let mixedRejection: MixedProviderUnavailable | undefined;
   if (traex && selection.model && client.pid) {
     let fixedQueueNotified = false;
@@ -226,6 +228,9 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
     turn.modelSwitchCheck?.();
     context.pendingHandoff = ''; persistExecutor();
     modelReceipt('running', turn.turnId, turn.adaptiveActivityAt ? undefined : 'requested');
+    if (activeExecutor === 'codex-app' && !context.mixedEnabled && !turn.structuredOutput) {
+      stopLiveModel = watchLiveCodexModel(config.session.dataDir, args.sessionId, turn, client);
+    }
     if (activeExecutor === 'traex' && !mixed && !turn.structuredOutput) {
       const notice = readSessionModelDisplay(config.session.dataDir, args.sessionId)?.label;
       if (notice) {
@@ -307,6 +312,7 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
     modelReceipt('failed', turn.turnId);
     throw error;
   } finally {
+    stopLiveModel?.();
     budgetGuard?.close();
     stallWatchdog?.close();
     turn.adaptiveCheck = undefined;

@@ -87,10 +87,14 @@ export class AppServerClient {
     return undefined;
   }
 
-  request(method: string, params: unknown): Promise<any> {
+  request(method: string, params: unknown, timeoutMs?: number): Promise<any> {
     const id = this.nextId++;
-    return new Promise((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const result = new Promise<any>((resolve, reject) => {
       this.pending.set(id, { resolve, reject, method });
+      if (timeoutMs) timer = setTimeout(() => {
+        if (this.pending.delete(id)) reject(new Error('app_server_request_timeout'));
+      }, timeoutMs);
       try {
         this.write({ jsonrpc: '2.0', id, method, params });
       } catch (err) {
@@ -98,6 +102,7 @@ export class AppServerClient {
         reject(asError(err));
       }
     });
+    return timeoutMs ? result.finally(() => clearTimeout(timer)) : result;
   }
 
   respond(id: number, result: unknown): void {

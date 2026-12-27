@@ -71,7 +71,7 @@ export function instantCodexMenu(session?: Session, locale?: Locale): any[] {
   const en = locale === 'en';
   const content = sender && /^ou_[a-zA-Z0-9_]+$/.test(sender)
     ? (en ? 'Sent to ' : '发送给：') + '<at id=' + sender + '></at>'
-    : en ? 'This session · Next turn' : '仅本会话 · 下一轮生效';
+    : en ? 'This session' : '仅本会话生效';
   const row = { tag: 'div', text: { tag: 'lark_md', content: "<font color='grey'>" + content + '</font>' }, extra: parts.menu };
   const state = expanded.get(session.sessionId);
   const select = state && state.until > Date.now() && parts.control(state.field);

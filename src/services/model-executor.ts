@@ -3,6 +3,8 @@ import { isAbsolute } from 'node:path';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { AppServerClient } from './app-runner-client.js';
+import { config } from '../config.js';
+import { readSessionCardCustomization } from './session-card-customization.js';
 import { agentPlanLaunch, agentPlanRoot, isAgentPlanExecutor } from './agent-plan-provider.js';
 import { listCodexAppModels } from './codex-app-threads.js';
 import type { AvailableSessionModel } from './session-model-selection.js';
@@ -53,6 +55,11 @@ export async function executorModels(executor: ModelExecutor, cwd = process.cwd(
 
 /** 套餐执行器从独立入口启动，旧执行器继续使用其既有启动路径。 */
 export function createModelAppClient(executor: ModelExecutor, cwd: string, codexBin: string, traexBin: string): AppServerClient {
+  // 0.180.0 虽有协议定义，但默认没有开启同轮切换。仅对启用该菜单的原生子进程开启。
+  if (executor === 'codex-app' && readSessionCardCustomization(config.session.dataDir, process.env.BOTMUX_LARK_APP_ID).codexModelMenu) {
+    return new AppServerClient(codexBin, cwd, modelExecutorEnv(executor),
+      ['app-server', '--listen', 'stdio://', '-c', 'features.step_model_switching=true']);
+  }
   const plan = isAgentPlanExecutor(executor) ? agentPlanLaunch(executor) : undefined;
   return plan ? new AppServerClient(plan.bin, cwd, plan.env, plan.args, false)
     : new AppServerClient(executor === 'traex' ? traexBin : codexBin, cwd, modelExecutorEnv(executor));

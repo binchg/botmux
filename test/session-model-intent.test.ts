@@ -15,6 +15,7 @@ it.each(['比较 gpt6.1 和 gpt5.5', 'gpt6.1 会不会更快', 'gpt6.1 好用吗
   expect(parseSessionModelIntent(text)).toBeUndefined();
 });
 it('速度和自动模式可独立修改', () => {
+  expect(parseSessionModelIntent('开启fast')).toEqual({ serviceTier: 'priority' });
   expect(parseSessionModelIntent('本会话关闭 fast')).toEqual({ serviceTier: 'default' });
   expect(parseSessionModelIntent('恢复自动选模')).toEqual({ routingMode: 'adaptive' });
   expect(parseSessionModelIntent('用 gpt6.1 high fast')).toMatchObject({ effort: 'high', serviceTier: 'priority' });

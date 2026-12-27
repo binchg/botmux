@@ -58,8 +58,11 @@ export function sessionModelCardElements(sessionId: string, cliId?: string, loca
     const status = sessionModelCardStatus(config.session.dataDir, sessionId, state, snapshotKey)
       ?? (current ? `${state.runnerAlive ? '' : (en ? 'last ' : '上次 ')}${executorLabel(current.executor)} · ${compactCodexModel(current)}`
         : (en ? 'awaiting receipt' : '待回执'));
+    const update = state.runtime?.liveUpdate;
+    const changing = state.runtime?.phase === 'running' && update?.status === 'updating' && update.revision === state.desired?.revision;
+    const phase = changing ? (en ? ' applying' : ' 切换中') : (en ? ' next' : ' 待生效');
     const pending = state.desired && state.desired.revision !== state.runtime?.revision
-      ? ` → ${executorLabel(state.desired.executor)} · ${compactCodexModel(state.desired)}${en ? ' next' : ' 待生效'}` : '';
+      ? ` → ${executorLabel(state.desired.executor)} · ${compactCodexModel(state.desired)}${phase}` : '';
     const quota = snapshotKey ? sessionCardCodexQuota(config.session.dataDir, sessionId, locale ?? 'zh', snapshotKey) : undefined;
     const lines = sessionCardStatistics(config.session.dataDir, sessionId, state, locale, snapshotKey);
     return [...codexSessionCardRows(workingDir, status + pending, lines, quota, locale, compact), ...plan,

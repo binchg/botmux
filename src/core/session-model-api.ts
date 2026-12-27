@@ -12,6 +12,7 @@ import { fetchTraexCatalog } from '../services/traex-model-catalog.js';
 import { normalizeSessionExecutor, validateModelSelection } from '../services/session-model-selection.js';
 import { readSessionModel, readSessionModelRuntime, readSuccessfulRoute, sessionModelStatus, writeSessionModel } from '../services/session-model-store.js';
 import type { Session } from '../types.js';
+import { requestLiveModelSwitch } from '../services/session-live-model-switch.js';
 
 export function assertSessionModelScope(session: Session | undefined, appId: string, adopted = false): asserts session is Session {
   if (!session || session.larkAppId !== appId) throw new Error('session_not_found');
@@ -123,14 +124,15 @@ export function registerSessionModelApi(appId: string): void {
       // 探测期间可能关闭了会话；落盘前再次核对，不能复活已停用会话。
       scope(params.sessionId);
       const selection = validateModelSelection(body, models, previous);
-      writeSessionModel(config.session.dataDir, params.sessionId, selection);
+      const saved = writeSessionModel(config.session.dataDir, params.sessionId, selection);
+      const switching = requestLiveModelSwitch(config.session.dataDir, live, saved);
       const status = sessionModelStatus(config.session.dataDir, params.sessionId);
       let reloadQueued = false;
       if (status.status === 'pending_runner_reload' && live?.worker && !live.worker.killed) {
         try { live.worker.send({ type: 'reload_app_runner_when_idle' }); reloadQueued = true; }
         catch { /* 期望配置已持久保存；状态明确保持 pending，可安全重试。 */ }
       }
-      jsonRes(res, 200, { ok: true, ...status, reloadQueued, appliesTo: 'next_turn', historyTransfer: 'recent_visible_messages_on_executor_change', globalConfigChanged: false });
+      jsonRes(res, 200, { ok: true, ...status, reloadQueued, appliesTo: switching ? 'active_turn_requested' : 'next_turn', historyTransfer: 'recent_visible_messages_on_executor_change', globalConfigChanged: false });
     } catch (e) { jsonRes(res, 409, { ok: false, error: (e as Error).message }); }
   });
 }

@@ -30,6 +30,9 @@ export interface SessionModelRuntime {
   selection?: ModelSelection;
   routing?: { executor: 'traex'; state?: 'selecting' | 'waiting' | 'requested' | 'queued'; effort: string; loadPercent?: number; position?: number };
   turnId?: string;
+  /** 运行中变更的回执与下一轮的期望值分开，只有原生协议确认后才推进 revision。 */
+  liveUpdate?: { revision: string; status: 'updating' | 'applied' | 'deferred' };
+  liveSettings?: boolean;
   mixed?: { displayName?: string };
   metrics?: { elapsedMs: number; firstSegmentMs?: number; outputTokens?: number };
   updatedAt: string;
@@ -50,6 +53,7 @@ function write(dir: string, id: string, kind: string, value: unknown): void {
   atomicWriteFileSync(filename(dir, id, kind), JSON.stringify(value, null, 2), { mode: 0o600 });
 }
 export const readSessionModel = (dir: string, id: string) => read<SessionModelRequest>(dir, id, 'desired');
+export const desiredModelPath = (dir: string, id: string) => filename(dir, id, 'desired');
 export const readSessionModelRuntime = (dir: string, id: string) => read<SessionModelRuntime>(dir, id, 'runtime');
 export function writeSessionModel(dir: string, sessionId: string, selection: ModelSelection): SessionModelRequest {
   const previous = readSessionModel(dir, sessionId);
