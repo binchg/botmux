@@ -109,6 +109,51 @@ it('新运行器自行换档，旧会话已换轮也不能再发送兼容命令'
   expect(ds.worker.send).not.toHaveBeenCalled();
 });
 
+it('长工具超过一分钟仍只排一次，恢复后同一轮不重发，回执确认后等队列稳定空闲再升级', async () => {
+  vi.useFakeTimers();
+  vi.mocked(requestSessionModelCardRefresh).mockClear();
+  const ds = daemon();
+  ds.worker.send.mockImplementation((_message: unknown, ack?: () => void) => ack?.());
+  const target = { ...after, effort: 'ultra', routingMode: 'fixed' as const };
+  const request = writeSessionModel(dir, id, target);
+  requestLiveModelSwitch(dir, ds, request);
+  await vi.advanceTimersByTimeAsync(120_000);
+  requestLiveModelSwitch(dir, ds, request);
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(ds.worker.send).toHaveBeenCalledTimes(1);
+  expect(state().runtime?.selection).toEqual(before);
+  ds.worker.killed = true;
+  const restored = daemon();
+  requestLiveModelSwitch(dir, restored, request);
+  await vi.advanceTimersByTimeAsync(90_000);
+  expect(restored.worker.send).not.toHaveBeenCalled();
+  writeSessionModelRuntime(dir, { ...state().runtime!, revision: request.revision, selection: target, turnId: 'resumed' });
+  await vi.advanceTimersByTimeAsync(16_000);
+  expect(requestSessionModelCardRefresh).toHaveBeenCalledExactlyOnceWith(app, id);
+  writeSessionModelRuntime(dir, { ...state().runtime!, phase: 'completed' });
+  await vi.advanceTimersByTimeAsync(1_000);
+  writeSessionModelRuntime(dir, { ...state().runtime!, phase: 'running', turnId: 'follow-up' });
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(restored.worker.send).not.toHaveBeenCalled();
+  writeSessionModelRuntime(dir, { ...state().runtime!, phase: 'completed' });
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(restored.worker.send).toHaveBeenCalledExactlyOnceWith({ type: 'reload_app_runner_when_idle' });
+});
+
+it('派发失败后可以重试，旧轮次的记录不阻止新轮次接续', async () => {
+  vi.useFakeTimers();
+  const ds = daemon();
+  ds.worker.send.mockImplementationOnce((_msg: unknown, ack: (e: Error) => void) => ack(new Error('ipc')))
+    .mockImplementation((_msg: unknown, ack: () => void) => ack());
+  const request = writeSessionModel(dir, id, after);
+  for (const turnId of ['turn', 'turn', 'new-turn']) {
+    writeSessionModelRuntime(dir, { ...state().runtime!, turnId });
+    requestLiveModelSwitch(dir, ds, request);
+    await vi.advanceTimersByTimeAsync(1_000);
+  }
+  expect(ds.worker.send).toHaveBeenCalledTimes(3);
+});
+
 it('只改 Fast 后老运行器补齐 fixed 时按新版本回执刷新一次，接续期间不提前结束', async () => {
   vi.useFakeTimers();
   vi.mocked(requestSessionModelCardRefresh).mockClear();

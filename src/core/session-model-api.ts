@@ -12,7 +12,7 @@ import { fetchTraexCatalog } from '../services/traex-model-catalog.js';
 import { normalizeSessionExecutor, validateModelSelection } from '../services/session-model-selection.js';
 import { readSessionModel, readSessionModelRuntime, readSuccessfulRoute, sessionModelStatus, writeSessionModel } from '../services/session-model-store.js';
 import type { Session } from '../types.js';
-import { requestLiveModelSwitch } from '../services/session-live-model-switch.js';
+import { deferLegacyRunnerReload, requestLiveModelSwitch } from '../services/session-live-model-switch.js';
 
 export function assertSessionModelScope(session: Session | undefined, appId: string, adopted = false): asserts session is Session {
   if (!session || session.larkAppId !== appId) throw new Error('session_not_found');
@@ -52,7 +52,11 @@ export function registerSessionModelApi(appId: string): void {
       if (s.larkAppId !== modelApiAppId || s.status !== 'active' || !['codex-app','codex','traex'].includes(s.cliId ?? '') || live.adoptedFrom || live.initConfig?.adoptMode) continue;
       try {
         if (!live.worker || live.worker.killed) throw new Error('worker_unavailable');
-        live.worker.send({ type: 'reload_app_runner_when_idle' }); queued.push(s.sessionId);
+        // 指定旧会话且 Hook 策略未变时，等原进程完全消费追问队列再升级。
+        if (!sessionId || !deferLegacyRunnerReload(config.session.dataDir, live, hookTrust)) {
+          live.worker.send({ type: 'reload_app_runner_when_idle' });
+        }
+        queued.push(s.sessionId);
       } catch { failed.push(s.sessionId); }
     }
     jsonRes(res, 200, { ok: true, hookTrust, queued, failed });

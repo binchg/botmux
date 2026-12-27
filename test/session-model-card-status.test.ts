@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sessionModelCardStatus, sessionModelCardNeedsRefresh } from '../src/services/session-model-card-status.js';
-import { sessionModelStatus, writeSessionModelRuntime } from '../src/services/session-model-store.js';
+import { sessionModelStatus, writeSessionModel, writeSessionModelRuntime } from '../src/services/session-model-store.js';
 import { sessionModelCardElements } from '../src/im/lark/session-model-card.js';
 import { config } from '../src/config.js';
 
@@ -33,6 +33,24 @@ it('首卡不等待回执，稍后补齐到文件夹行；同卡负载波动不�
   expect(sessionModelCardNeedsRefresh(d, 's', 'card', 90_000)).toBe(false);
   expect(sessionModelCardStatus(d, 's', sessionModelStatus(d, 's'), 'card', 90_000)).toContain('负载 109%');
   expect(JSON.stringify(sessionModelCardElements('s', 'codex-app', 'zh', 'new-card'))).toContain('TraeX · GPT-6.1-Sol · xhigh · 负载 111%');
+});
+
+it('旧版长任务显示等待接续，原轮更新时刷新，收到 Ultra 回执才移除箭头', () => {
+  const d = setup();
+  writeFileSync(join(d, 'session-card-customization.json'), '{"bots":{"selected":{"modelInCard":true,"codexModelMenu":true}}}');
+  const selection = { model: 'gpt-6.3-astra', effort: 'max', executor: 'codex-app' as const, serviceTier: 'priority' };
+  const running = { sessionId: 's', pid: process.pid, phase: 'running' as const, threadId: 't', turnId: 'a', selection };
+  const desired = writeSessionModel(d, 's', { ...selection, effort: 'ultra' });
+  writeSessionModelRuntime(d, running);
+  const card = () => JSON.stringify(sessionModelCardElements('s', 'codex-app', 'zh'));
+  expect(card()).toContain('6.3-astra max F√ → Codex · 6.3-astra U F√ 等待安全接续');
+  sessionModelCardStatus(d, 's', sessionModelStatus(d, 's'), 'card', 0);
+  writeSessionModelRuntime(d, { ...running, liveSettings: true, liveUpdate: { revision: desired.revision, status: 'updating' } });
+  expect(sessionModelCardNeedsRefresh(d, 's', 'card', 15_000)).toBe(true);
+  expect(card()).toContain('U F√ 切换中');
+  writeSessionModelRuntime(d, { ...running, selection: desired, revision: desired.revision });
+  expect(card()).toContain('6.3-astra U F√');
+  expect(card()).not.toContain('→ Codex');
 });
 
 it('模型切换至少间隔三十秒，未定制的机器人不触发刷新', () => {

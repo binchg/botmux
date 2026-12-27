@@ -55,6 +55,13 @@ function write(dir: string, id: string, kind: string, value: unknown): void {
 export const readSessionModel = (dir: string, id: string) => read<SessionModelRequest>(dir, id, 'desired');
 export const desiredModelPath = (dir: string, id: string) => filename(dir, id, 'desired');
 export const readSessionModelRuntime = (dir: string, id: string) => read<SessionModelRuntime>(dir, id, 'runtime');
+/** 仅记录旧运行器的接续命令已派发，不能替代 Codex 的模型回执。每个会话只留最后一次。 */
+type ModelDispatch = Pick<SessionModelRuntime, 'sessionId' | 'pid' | 'threadId' | 'turnId'> & { revision: string };
+export const readModelDispatch = (dir: string, id: string) => read<ModelDispatch>(dir, id, 'dispatch');
+export function recordModelDispatch(dir: string, runtime: SessionModelRuntime, revision: string): void {
+  const { sessionId, pid, threadId, turnId } = runtime;
+  write(dir, sessionId, 'dispatch', { sessionId, pid, threadId, turnId, revision });
+}
 export function writeSessionModel(dir: string, sessionId: string, selection: ModelSelection): SessionModelRequest {
   const previous = readSessionModel(dir, sessionId);
   if (previous && previous.model === selection.model && previous.effort === selection.effort && previous.serviceTier === selection.serviceTier && previous.executor === selection.executor && previous.hookTrust === selection.hookTrust && previous.routingMode === selection.routingMode && previous.explicitAutoFallback === selection.explicitAutoFallback) return previous;

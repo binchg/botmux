@@ -10,7 +10,7 @@ import * as workers from '../src/core/worker-pool.js';
 import * as probe from '../src/services/codex-app-threads.js';
 import { registerSessionModelApi } from '../src/core/session-model-api.js';
 import { startIpcServer, type IpcServerHandle } from '../src/core/dashboard-ipc-server.js';
-import { readSessionModel, writeSessionModelRuntime } from '../src/services/session-model-store.js';
+import { readSessionModel, writeSessionModel, writeSessionModelRuntime } from '../src/services/session-model-store.js';
 let dir: string, previous: string, server: IpcServerHandle;
 beforeEach(async () => {
   // 测试目录由夹具提供，不继承启动本测试的机器人路由候选池。
@@ -97,6 +97,22 @@ it('reloads only owned active Codex-family sessions for explicit global consent'
   for(const target of live.slice(0,3)) expect(target.worker.send).toHaveBeenCalledExactlyOnceWith({type:'reload_app_runner_when_idle'});
   for(const target of [live[3],foreign,adopted]) expect(target.worker.send).not.toHaveBeenCalled();
   for(const target of live) expect(readSessionModel(dir,target.session.sessionId)).toBeUndefined();
+});
+
+it('定向恢复旧运行器升级时，已生效且运行中的会话不会收到重复消息或提前重载', async () => {
+  vi.spyOn(globals,'readGlobalConfig').mockReturnValue({ hookTrust: 'always' });
+  const s = session(), worker = { send: vi.fn(), killed: false };
+  const live = { session: s, larkAppId: s.larkAppId, worker };
+  vi.spyOn(workers,'listActiveSessions').mockReturnValue([live] as any);
+  writeFileSync(join(dir, 'session-card-customization.json'), '{"bots":{"model-test":{"codexModelMenu":true}}}');
+  const wanted = writeSessionModel(dir, s.sessionId, { executor: 'codex-app', hookTrust: 'always',
+    model: 'gpt-6.3-astra', effort: 'ultra', serviceTier: 'priority' });
+  writeSessionModelRuntime(dir, { sessionId: s.sessionId, threadId: 't', turnId: 'r', pid: process.pid,
+    selection: wanted, phase: 'running', revision: wanted.revision });
+  const r = await fetch(`http://127.0.0.1:${server.port}/api/hooks/reload?sessionId=${s.sessionId}`, { method: 'POST' });
+  expect((await r.json()).queued).toEqual([s.sessionId]);
+  expect(worker.send).not.toHaveBeenCalled();
+  worker.killed = true;
 });
 
 it('定向重载只排队指定会话，拒绝跨机器人目标', async () => {

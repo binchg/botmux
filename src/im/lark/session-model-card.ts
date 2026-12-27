@@ -3,7 +3,7 @@ import { sessionModelStatus } from '../../services/session-model-store.js';
 import type { AvailableSessionModel } from '../../services/session-model-selection.js';
 import type { Locale } from '../../i18n/index.js';
 import { getSession } from '../../services/session-store.js';
-import { sessionModelCardStatus } from '../../services/session-model-card-status.js';
+import { modelSwitchPhase, sessionModelCardStatus } from '../../services/session-model-card-status.js';
 import { sessionCardStatistics } from '../../services/session-card-statistics.js';
 import { sessionCardTaskLocation } from '../../services/session-card-task-context.js';
 import { sessionCardCodexQuota } from '../../services/session-card-codex-quota.js';
@@ -58,9 +58,9 @@ export function sessionModelCardElements(sessionId: string, cliId?: string, loca
     const status = sessionModelCardStatus(config.session.dataDir, sessionId, state, snapshotKey)
       ?? (current ? `${state.runnerAlive ? '' : (en ? 'last ' : '上次 ')}${executorLabel(current.executor)} · ${compactCodexModel(current)}`
         : (en ? 'awaiting receipt' : '待回执'));
-    const update = state.runtime?.liveUpdate;
-    const changing = state.runtime?.phase === 'running' && update?.status === 'updating' && update.revision === state.desired?.revision;
-    const phase = changing ? (en ? ' applying' : ' 切换中') : (en ? ' next' : ' 待生效');
+    const change = modelSwitchPhase(state);
+    const phase = change === 'applying' ? (en ? ' applying' : ' 切换中')
+      : change === 'waiting' ? (en ? ' waiting for safe switch' : ' 等待安全接续') : (en ? ' next' : ' 待生效');
     const pending = state.desired && state.desired.revision !== state.runtime?.revision
       ? ` → ${executorLabel(state.desired.executor)} · ${compactCodexModel(state.desired)}${phase}` : '';
     const quota = snapshotKey ? sessionCardCodexQuota(config.session.dataDir, sessionId, locale ?? 'zh', snapshotKey) : undefined;

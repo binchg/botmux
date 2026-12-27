@@ -10,6 +10,19 @@ interface Snapshot { identity: string; label?: string; nextAt: number }
 const snapshots = new Map<string, Snapshot>();
 const keyFor = (dir: string, id: string, card: string) => `${dir}:${id}:${card}`;
 
+/** 运行器没有原轮换档能力时，接续仍受工具执行边界约束。不能把已保存当成已生效。 */
+export function modelSwitchPhase({ runtime, desired, runnerAlive }: State) {
+  if (!desired || runtime?.revision === desired.revision) return;
+  if (!runnerAlive || runtime?.phase !== 'running' || !runtime.threadId || !runtime.turnId
+      || runtime.selection?.executor !== 'codex-app' || runtime.mixed || runtime.routing
+      || desired.executor !== 'codex-app' || desired.routingMode === 'adaptive'
+      || (desired.hookTrust && desired.hookTrust !== runtime.selection.hookTrust)) return 'next';
+  const update = runtime.liveUpdate?.revision === desired.revision ? runtime.liveUpdate.status : undefined;
+  if (update === 'updating') return 'applying';
+  if (runtime.protocol === 4 && (!runtime.liveSettings || update === 'deferred')) return 'waiting';
+  return 'next';
+}
+
 /** 仅使用运行回执；正常请求到运行、完成的过渡不产生展示刷新。 */
 function value(state: State, menuAppId?: string): Pick<Snapshot, 'identity' | 'label'> {
   const display = sessionModelDisplay(state.runtime ?? undefined, state.runnerAlive);
@@ -20,7 +33,7 @@ function value(state: State, menuAppId?: string): Pick<Snapshot, 'identity' | 'l
     // 目录预热晚于首卡时，用同一限频队列把备用入口替换成可直接选择的菜单。
     const models = cardModelCatalog(menuAppId)?.models.map(m => m.configName ?? m.model);
     return { identity: [current?.model, current?.effort, current?.serviceTier, state.runtime?.revision,
-      state.desired?.revision, models?.join(',')].join(':') };
+      state.desired?.revision, modelSwitchPhase(state), models?.join(',')].join(':') };
   }
   const phase = ['requested', 'running', 'completed'].includes(display.state) ? '' : display.state;
   return { identity: [display.model, display.effort, phase].join(':'), label: display.label };
