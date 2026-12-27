@@ -22,6 +22,9 @@
 import { buildMarkdownElements, MAX_NATIVE_TABLES, unescapeFenceLines } from './md-card-blocks.js';
 import { t, type Locale } from '../../i18n/index.js';
 import { enrichOutboundMarkdownLinks } from '../../services/outbound-link-enrichment.js';
+import type { CodexMenuFooter } from '../../services/session-model-reply-budget.js';
+import { getSession } from '../../services/session-store.js';
+import { codexMoreMenu } from './codex-more-menu.js';
 
 /** Default footer brand when a bot has no custom `brandLabel` configured. */
 export const DEFAULT_BRAND_LABEL = '[botmux](https://github.com/binchg/botmux/tree/dev)';
@@ -255,12 +258,12 @@ export function hasMarkdown(text: string): boolean {
  * suppressed, else custom. When brand and recipient are both absent the whole
  * footer (HR included) is omitted.
  */
-export function buildMarkdownCard(md: string, recipientOpenId?: string, brand?: string, locale?: Locale, imageKeys: string[] = [], footerModel?: string): string {
+export function buildMarkdownCard(md: string, recipientOpenId?: string, brand?: string, locale?: Locale, imageKeys: string[] = [], footerModel?: string | CodexMenuFooter): string {
   const elements = md ? buildImageCardElements(md, imageKeys) : buildImageCardElements('', imageKeys);
   const footerParts: string[] = [];
   const brandSeg = brandFooterSegment(brand);
   if (brandSeg) footerParts.push(brandSeg);
-  if (footerModel) footerParts.push(footerModel);
+  if (typeof footerModel === 'string' && footerModel) footerParts.push(footerModel);
   if (recipientOpenId) footerParts.push(`${t('card.sent_to', undefined, locale)}<at id=${recipientOpenId}></at>`);
   // Empty brand + no recipient → no footer at all (skip the orphan HR too).
   if (footerParts.length > 0) {
@@ -271,6 +274,7 @@ export function buildMarkdownCard(md: string, recipientOpenId?: string, brand?: 
       content: `<font color='grey'>${footerParts.join(' · ')}</font>`,
     });
   }
+  if (typeof footerModel === 'object') elements.push(...codexMoreMenu(getSession(footerModel.sessionId), true, locale));
   return JSON.stringify({
     schema: '2.0',
     config: { update_multi: true },
@@ -346,7 +350,7 @@ export function buildContextualReplyCard(opts: {
   brand?: string;
   locale?: Locale;
   imageKeys?: string[];
-  footerModel?: string;
+  footerModel?: string | CodexMenuFooter;
 }): string {
   const { title, userText, assistantText, assistantLabel, recipientOpenId, brand, locale, imageKeys = [], footerModel } = opts;
   const elements: any[] = [];
@@ -379,7 +383,7 @@ export function buildContextualReplyCard(opts: {
   const footerParts: string[] = [];
   const brandSeg = brandFooterSegment(brand);
   if (brandSeg) footerParts.push(brandSeg);
-  if (footerModel) footerParts.push(footerModel);
+  if (typeof footerModel === 'string' && footerModel) footerParts.push(footerModel);
   if (recipientOpenId) footerParts.push(`${t('card.sent_to', undefined, locale)}<at id=${recipientOpenId}></at>`);
   if (footerParts.length > 0) {
     elements.push({ tag: 'hr' });
@@ -390,6 +394,7 @@ export function buildContextualReplyCard(opts: {
     });
   }
 
+  if (typeof footerModel === 'object') elements.push(...codexMoreMenu(getSession(footerModel.sessionId), true, locale));
   return JSON.stringify({
     schema: '2.0',
     config: { update_multi: true },

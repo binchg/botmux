@@ -7,6 +7,7 @@ import { listActiveSessions, scheduleCardPatch, cardUsageLimit, writableTerminal
 import { sessionAnchorId } from '../core/types.js';
 import { buildTerminalUrl } from '../core/terminal-url.js';
 import { sessionModelCardNeedsRefresh } from './session-model-card-status.js';
+import { cardModelCatalog } from './codex-card-models.js';
 import { logger } from '../utils/logger.js';
 import { sessionCardStatisticsNeedsRefresh } from './session-card-statistics.js';
 import { sessionCardTaskContextNeedsRefresh } from './session-card-task-context.js';
@@ -41,7 +42,7 @@ export function refreshSessionModelCards(appId: string, sessionId?: string): num
     const planChanged = sessionAgentPlanNeedsRefresh(config.session.dataDir, ds.session.sessionId, key);
     const planOnly = internalPlan || !!stableAgentPlanRoot({ ...bot.env, BOTMUX_LARK_APP_ID: appId });
     if (planOnly && !planChanged) continue;
-    if (!planOnly && !sessionModelCardNeedsRefresh(config.session.dataDir, ds.session.sessionId, key)
+    if (!sessionId && !planOnly && !sessionModelCardNeedsRefresh(config.session.dataDir, ds.session.sessionId, key)
       && !sessionCardStatisticsNeedsRefresh(config.session.dataDir, ds.session.sessionId, locale, key)
       && !sessionCardTaskContextNeedsRefresh(config.session.dataDir, ds.session.sessionId, key)
       && !sessionCardCodexQuotaNeedsRefresh(config.session.dataDir, ds.session.sessionId, locale, key)
@@ -69,6 +70,8 @@ export function startSessionModelCardRefresh(appId: string): void {
   if (started.has(appId)) return;
   started.add(appId);
   setImmediate(() => {
+    try { cardModelCatalog(appId); }
+    catch (error) { logger.debug(`Codex menu prewarm deferred: ${error}`); }
     try { prewarmSessionCardCodexQuota(config.session.dataDir, appId); }
     catch (error) { logger.debug(`Quota prewarm deferred: ${error}`); }
   }).unref();

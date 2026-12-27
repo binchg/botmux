@@ -1,6 +1,8 @@
 import { CARD_ACTION_UNHANDLED, type SessionCardContext } from './card-action-context.js';
 import { config } from '../../config.js';
-import { listCodexAppModels } from '../../services/codex-app-threads.js';
+import { cardModelCatalog, codexMenuSession, menuModels } from '../../services/codex-card-models.js';
+import { refreshedCodexReply } from './codex-reply-menu.js';
+import { sessionAnchorId } from '../../core/types.js';
 import { readSessionModel, readSessionModelRuntime, sessionModelStatus, writeSessionModel } from '../../services/session-model-store.js';
 import { validateModelSelection } from '../../services/session-model-selection.js';
 import { buildSessionModelCard } from './session-model-card.js';
@@ -10,6 +12,7 @@ import { mixedModels, readMixedPolicy } from '../../services/mixed-model-policy.
 import { handleAgentPlanModelAction } from './session-agent-plan-action.js';
 import { requestSessionModelCardRefresh } from '../../services/session-model-card-refresh.js';
 
+/** 复用操作权限门禁与会话选择校验，原位菜单不允许用独立配置卡替换回复正文。 */
 export async function handleSessionModelAction(context: SessionCardContext): Promise<any> {
   const { actionType, ds, value, action, sessionReply, rootId } = context;
   if (actionType === 'session_agent_model_set') {
@@ -22,16 +25,28 @@ export async function handleSessionModelAction(context: SessionCardContext): Pro
   if (!ds || ds.session.status !== 'active' || ds.session.cliId !== 'codex-app' || ds.adoptedFrom || ds.initConfig?.adoptMode) return error('当前会话不支持此配置或已关闭');
   const id = ds.session.sessionId, dir = config.session.dataDir;
   try {
+    const inline = value.surface === 'codex_final' || value.surface === 'codex_instant';
+    const bound = () => context.larkAppId === ds.larkAppId && ds.session.larkAppId === ds.larkAppId
+      && value.session_id === id && ds.session.sessionId === id && rootId === sessionAnchorId(ds)
+      && !ds.adoptedFrom && !ds.initConfig?.adoptMode && codexMenuSession(ds.session);
+    if (inline && !bound()) return error('此卡片已失效，请使用当前会话卡');
     const previous = readSessionModel(dir, id) ?? readSessionModelRuntime(dir, id)?.selection;
     const env = { ...process.env, ...ds.initConfig?.env };
     const mixed = readMixedPolicy(env);
-    const models = mixed ? mixedModels(mixed) : await executorModels(previous?.executor ?? 'codex-app', ds.session.workingDir, ds.initConfig?.cliPathOverride, env);
-    if (ds.session.status !== 'active') return error('会话已关闭');
+    if (inline && (mixed || previous?.executor && previous.executor !== 'codex-app')) return error('当前会话已切换执行器');
+    const available = mixed ? mixedModels(mixed) : await executorModels(previous?.executor ?? 'codex-app',
+      ds.session.workingDir, ds.initConfig?.cliPathOverride ?? ds.session.cliPathOverride, env);
+    const models = inline ? menuModels(available) : available;
+    if (ds.session.status !== 'active' || inline && !bound()) return error('会话已关闭或已切换');
+    if (inline && !models.length) return error('当前没有可用的 Codex 6.3 或 6.2 模型');
     if (actionType === 'session_model_set') {
       if (!['model', 'effort', 'serviceTier'].includes(value.field) || typeof action?.option !== 'string') return error('无效的会话配置');
       const option = action.option;
-      const latest = readSessionModel(dir, id) ?? readSessionModelRuntime(dir, id)?.selection;
+      const latest = readSessionModel(dir, id) ?? readSessionModelRuntime(dir, id)?.selection
+        ?? (inline ? cardModelCatalog(ds.larkAppId)?.defaults : undefined);
+      if (inline && latest?.executor && latest.executor !== 'codex-app') return error('当前会话已切换执行器');
       const patch: Record<string, string> = { [value.field]: option };
+      if (inline) patch.executor = 'codex-app';
       if (value.field === 'model') {
         const target = models.find(m => (mixed ? m.id : m.configName ?? m.model) === option);
         if (!target) return error('该模型当前不可用');
@@ -40,6 +55,12 @@ export async function handleSessionModelAction(context: SessionCardContext): Pro
       }
       writeSessionModel(dir, id, validateModelSelection(patch, models, latest));
       if (sessionModelStatus(dir, id).status === 'pending_runner_reload' && ds.worker && !ds.worker.killed) ds.worker.send({ type: 'reload_app_runner_when_idle' });
+      if (inline) {
+        requestSessionModelCardRefresh(ds.larkAppId, id);
+        const card = value.surface === 'codex_final'
+          ? refreshedCodexReply(ds.session, context.cardMessageId, models, localeForBot(ds.larkAppId)) : undefined;
+        return { toast: { type: 'success', content: '仅本会话已保存，下一轮生效' }, ...(card ? { card } : {}) };
+      }
       return { toast: { type: 'success', content: '仅本会话已保存，下一轮生效' },
         card: { type: 'raw', data: JSON.parse(buildSessionModelCard(id, rootId, models, localeForBot(ds.larkAppId))) } };
     }

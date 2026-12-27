@@ -7,6 +7,8 @@ import { withFileLockSync } from '../utils/file-lock.js';
 import { isAgentTeamMachineOutput } from './agent-team-output-filter.js';
 import { agentPlanRoot, isAgentPlanExecutor } from './agent-plan-provider.js';
 import { withSessionModelDisplay, type SessionModelDisplay } from './session-model-display.js';
+import { getSession } from './session-store.js';
+import { codexMenuSession } from './codex-card-models.js';
 
 interface Budget { epoch: string; count: number }
 const header = /^> \*\*(?:模型：)?((TraeX|方舟|网关|Codex(?:（方舟套餐）)?|DeepSeek Harness) · ([^\r\n]+))\*\*(?:\r?\n){2}/u;
@@ -57,18 +59,29 @@ export function beginSessionModelReplyEpoch(dir: string, id: string): void {
     JSON.stringify({ epoch: randomUUID(), count: 0 }), { mode: 0o600 }));
 }
 /** 最终回复正文与页脚模型短码分离；页脚由卡片构造器放在「发送给」之前。 */
-export interface SessionModelReplyParts {
+export interface CodexMenuFooter { sessionId: string }
+export interface SessionModelReplyParts<Footer = string> {
   text: string;
-  footerModel?: string;
+  footerModel?: Footer;
 }
+/** 守护进程的最终卡片可以携带结构化会话标识，命令行显式传入展示值时只返回文字。 */
+export function formatSessionModelReplyParts(dir: string, id: string, content: string,
+  final: true): SessionModelReplyParts<string | CodexMenuFooter>;
+export function formatSessionModelReplyParts(dir: string, id: string, content: string,
+  final?: boolean, display?: SessionModelDisplay | null): SessionModelReplyParts;
 /** 调用点须在重复/内部/终态抑制之后；final 永远显示，发送重试复用已建卡片。 */
 export function formatSessionModelReplyParts(dir: string, id: string, content: string,
-  final = false, display: SessionModelDisplay | null = null): SessionModelReplyParts {
+  final = false, display?: SessionModelDisplay | null): SessionModelReplyParts<string | CodexMenuFooter> {
   if (!content.trim() || isAgentTeamMachineOutput(content)) return { text: content };
+  if (final && display === undefined) {
+    try {
+      if (codexMenuSession(getSession(id))) return { text: content, footerModel: { sessionId: id } };
+    } catch { /* 会话登记不可用时保留原回复。 */ }
+  }
   const match = header.exec(content);
   if (!display && !match) return { text: content };
   const body = match ? content.slice(match[0].length) : content;
-  const planDriver = planReplyDriver(match?.[2], display);
+  const planDriver = planReplyDriver(match?.[2], display ?? null);
   if (planDriver) {
     if (!final || !body.trim()) return { text: body };
     const stamped = match?.[2] === 'Codex（方舟套餐）' || match?.[2] === 'DeepSeek Harness' || match?.[2] === 'TraeX';

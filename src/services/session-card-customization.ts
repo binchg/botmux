@@ -10,6 +10,8 @@ export interface SessionCardCustomization {
   compactButtons?: boolean;
   collapseActions?: boolean;
   modelInCard?: boolean;
+  /** 仅对指定机器人的原生 Codex 会话开放卡内模型菜单。 */
+  codexModelMenu?: boolean;
   taskContext?: boolean;
   /** 仅显式启用的机器人显示 Agent Plan，月费不默认当作可消费额度。 */
   agentPlan?: AgentPlanSettings;
@@ -80,6 +82,15 @@ export function customizeSessionCard(content: string, prefs: SessionCardCustomiz
         tag: 'column_set',
         columns: actions.slice(i, i + 2).map((action: any) => ({ tag: 'column', width: 'auto', elements: [action] })),
       });
+    }
+    // 即时卡已有选模面板时复用同一个「更多」，链接仍在原有顺序。
+    const menu = prefs.codexModelMenu && elements.find((row: any) => row.tag === 'collapsible_panel'
+      && row.elements?.some((group: any) => group.columns?.some((col: any) =>
+        col.elements?.some((item: any) => item.value?.surface === 'codex_instant'))));
+    if (menu) {
+      menu.elements.push(...rows);
+      card.elements = [...elements.filter((row: any) => row !== menu && row.tag !== 'action'), menu];
+      return JSON.stringify(card);
     }
     card.elements = [...elements.filter((row: any) => row.tag !== 'action'), {
       tag: 'collapsible_panel',

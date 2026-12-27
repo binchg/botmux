@@ -6,6 +6,7 @@ import { repairThreadReply } from '../im/lark/thread-sync.js';
 import { decorateGroupSettings, GROUP_SETTING_ACTION } from '../im/lark/regular-group-settings-card.js';
 import { saveGroupCardSnapshot } from './regular-group-card-snapshots.js';
 import { logger } from '../utils/logger.js';
+import { rememberCodexReply } from '../im/lark/codex-reply-menu.js';
 
 const protectedClients = new WeakSet<object>();
 
@@ -43,6 +44,9 @@ export function protectLarkClientDelivery(client: any, outbox: LarkReplyOutbox, 
       try {
         const result = await original({ ...payload, data: request.data }, ...options);
         const deliveredId = result.data?.message_id ?? payload.path?.message_id;
+        if (result.code === 0 && larkAppId && deliveredId && request.data.msg_type === 'interactive') {
+          rememberCodexReply(larkAppId, deliveredId, request.data.content);
+        }
         if (result.code === 0 && larkAppId && deliveredId && request.data.content.includes(GROUP_SETTING_ACTION)) {
           try { saveGroupCardSnapshot(larkAppId, deliveredId, JSON.parse(request.data.content)); }
           catch { logger.warn('群设置卡快照保存失败，原消息已发送'); }

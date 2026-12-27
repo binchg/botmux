@@ -10,6 +10,7 @@ import { sessionCardCodexQuota } from '../../services/session-card-codex-quota.j
 import { sessionAgentPlanCardElements } from './session-agent-plan-card.js';
 import { getBot } from '../../bot-registry.js';
 import { stableAgentPlanRoot, executorLabel } from '../../services/agent-plan-provider.js';
+import { codexMoreMenu } from './codex-more-menu.js';
 
 const text = (content: string) => ({ tag: 'div', text: { tag: 'lark_md', content } });
 const safe = (value?: string) => value?.replace(/[^\w.:-]/g, '') || '未知';
@@ -41,7 +42,7 @@ function compactPlanCard(appId?: string): boolean {
 }
 
 /** 实际回执与待生效配置分别展示；即时卡中的模型信息按窗口限频。 */
-export function sessionModelCardElements(sessionId: string, cliId?: string, locale?: Locale, snapshotKey?: string): any[] {
+export function sessionModelCardElements(sessionId: string, cliId?: string, locale?: Locale, snapshotKey?: string, settings = false): any[] {
   if (cliId !== 'codex-app') return cliId === 'traex'
     ? sessionAgentPlanCardElements(config.session.dataDir, sessionId, snapshotKey) : [];
   const en = locale === 'en';
@@ -61,7 +62,8 @@ export function sessionModelCardElements(sessionId: string, cliId?: string, loca
       ? ` → ${executorLabel(state.desired.executor)} · ${compactCodexModel(state.desired)}${en ? ' next' : ' 待生效'}` : '';
     const quota = snapshotKey ? sessionCardCodexQuota(config.session.dataDir, sessionId, locale ?? 'zh', snapshotKey) : undefined;
     const lines = sessionCardStatistics(config.session.dataDir, sessionId, state, locale, snapshotKey);
-    return [...codexSessionCardRows(workingDir, status + pending, lines, quota, locale, compact), ...plan];
+    return [...codexSessionCardRows(workingDir, status + pending, lines, quota, locale, compact), ...plan,
+      ...(settings ? [] : codexMoreMenu(session, false, locale))];
   } catch { return [text(en ? 'Model status unavailable' : '模型状态暂不可用')]; }
 }
 
@@ -84,7 +86,7 @@ export function buildSessionModelCard(sessionId: string, rootId: string, models:
     options: choices.map(value => ({ text: { tag: 'plain_text', content: field === 'serviceTier' ? (value === 'priority' ? 'Fast ON' : 'Fast OFF') : value }, value })),
     value: { ...base, field } });
   const elements = [text(`仅修改本会话（${sessionId.slice(0, 8)}）。选择后自动保存，下一轮生效。`),
-    ...sessionModelCardElements(sessionId, 'codex-app', locale),
+    ...sessionModelCardElements(sessionId, 'codex-app', locale, undefined, true),
     { tag: 'action', actions: [select('model', [...new Set(models.map(modelKey))], selected ? modelKey(selected) : selection?.model)] }];
   if (selected) elements.push({ tag: 'action', actions: [
     select('effort', selected.supportedReasoningEfforts.map(e => e.reasoningEffort), selection?.effort),

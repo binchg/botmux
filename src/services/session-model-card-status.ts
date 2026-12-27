@@ -3,6 +3,7 @@ import { getSession } from './session-store.js';
 import { readSessionCardCustomization } from './session-card-customization.js';
 import { sessionModelDisplay } from './session-model-display.js';
 import { sessionModelStatus } from './session-model-store.js';
+import { cardModelCatalog } from './codex-card-models.js';
 
 type State = ReturnType<typeof sessionModelStatus>;
 interface Snapshot { identity: string; label?: string; nextAt: number }
@@ -10,17 +11,27 @@ const snapshots = new Map<string, Snapshot>();
 const keyFor = (dir: string, id: string, card: string) => `${dir}:${id}:${card}`;
 
 /** 仅使用运行回执；正常请求到运行、完成的过渡不产生展示刷新。 */
-function value(state: State): Pick<Snapshot, 'identity' | 'label'> {
+function value(state: State, menuAppId?: string): Pick<Snapshot, 'identity' | 'label'> {
   const display = sessionModelDisplay(state.runtime ?? undefined, state.runnerAlive);
-  if (!display) return { identity: '' };
+  // 原生 Codex 走短标签展示，Fast 单独切换与待生效被确认时也要刷新即时卡。
+  if (!display) {
+    if (!menuAppId) return { identity: '' };
+    const current = state.runtime?.selection;
+    // 目录预热晚于首卡时，用同一限频队列把备用入口替换成可直接选择的菜单。
+    const models = cardModelCatalog(menuAppId)?.models.map(m => m.configName ?? m.model);
+    return { identity: [current?.model, current?.effort, current?.serviceTier, state.runtime?.revision,
+      state.desired?.revision, models?.join(',')].join(':') };
+  }
   const phase = ['requested', 'running', 'completed'].includes(display.state) ? '' : display.state;
   return { identity: [display.model, display.effort, phase].join(':'), label: display.label };
 }
 
 /** 独立模型设置面板实时显示；同一即时卡保留快照，避免跟随负载频繁更新。 */
 export function sessionModelCardStatus(dir: string, id: string, state: State, card?: string, now = Date.now()): string | undefined {
-  if (!readSessionCardCustomization(dir, getSession(id)?.larkAppId).modelInCard) return undefined;
-  const current = value(state);
+  const appId = getSession(id)?.larkAppId;
+  const prefs = readSessionCardCustomization(dir, appId);
+  if (!prefs.modelInCard) return undefined;
+  const current = value(state, prefs.codexModelMenu ? appId : undefined);
   if (!card) return current.label;
   const key = keyFor(dir, id, card), previous = snapshots.get(key);
   if (!previous || (current.identity !== previous.identity && now >= previous.nextAt)) {
@@ -32,7 +43,10 @@ export function sessionModelCardStatus(dir: string, id: string, state: State, ca
 
 /** 后台只在身份变化且到达刷新窗口时补卡；恢复后的存量卡允许补齐一次。 */
 export function sessionModelCardNeedsRefresh(dir: string, id: string, card: string, now = Date.now()): boolean {
-  if (!readSessionCardCustomization(dir, getSession(id)?.larkAppId).modelInCard) return false;
+  const appId = getSession(id)?.larkAppId;
+  const prefs = readSessionCardCustomization(dir, appId);
+  if (!prefs.modelInCard) return false;
   const previous = snapshots.get(keyFor(dir, id, card));
-  return !previous || (now >= previous.nextAt && value(sessionModelStatus(dir, id)).identity !== previous.identity);
+  return !previous || (now >= previous.nextAt
+    && value(sessionModelStatus(dir, id), prefs.codexModelMenu ? appId : undefined).identity !== previous.identity);
 }
