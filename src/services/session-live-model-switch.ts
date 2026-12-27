@@ -35,9 +35,16 @@ export function requestLiveModelSwitch(dir: string, ds: DaemonSession | undefine
     try {
       if (ds.session.sessionId !== id || ds.session.status !== 'active' || ds.larkAppId !== app) return done();
       const current = sessionModelStatus(dir, id), runtime = current.runtime;
-      if (current.desired?.revision !== revision || !current.runnerAlive || !runtime) return done();
+      const desired = current.desired;
+      if (!desired || !current.runnerAlive || !runtime) return done();
+      // 老运行器解析命令时会补齐 fixed 等默认字段并换版本号。仅在已经派发且选项等价时
+      // 继续等新版本的真实回执，不二次派发，也不把上一轮短暂的 completed 当作切换完成。
+      if (desired.revision !== revision && !(dispatched && desired.executor === selection.executor
+          && desired.model === selection.model && desired.effort === selection.effort
+          && (desired.serviceTier ?? 'default') === (selection.serviceTier ?? 'default')
+          && desired.hookTrust === selection.hookTrust && desired.routingMode === 'fixed')) return done();
       const deferred = runtime.liveUpdate?.revision === revision && runtime.liveUpdate.status === 'deferred';
-      if (runtime.revision === revision || runtime.phase !== 'running' || (deferred && !canResume)) {
+      if (runtime.revision === desired.revision || (!dispatched && runtime.phase !== 'running') || (deferred && !canResume)) {
         requestSessionModelCardRefresh(app, id);
         return done();
       }

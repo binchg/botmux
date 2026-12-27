@@ -7,6 +7,7 @@ import { readSessionModelRuntime, sessionModelStatus, writeSessionModel, writeSe
 import { watchLiveCodexModel } from '../src/services/app-runner-live-model.js';
 import { requestLiveModelSwitch } from '../src/services/session-live-model-switch.js';
 import { parseSessionModelIntent } from '../src/services/session-model-intent.js';
+import { requestSessionModelCardRefresh } from '../src/services/session-model-card-refresh.js';
 
 vi.mock('../src/services/session-model-card-refresh.js', () => ({ requestSessionModelCardRefresh: vi.fn() }));
 let dir: string;
@@ -106,4 +107,23 @@ it('新运行器自行换档，旧会话已换轮也不能再发送兼容命令'
   requestLiveModelSwitch(dir, ds, request);
   await vi.advanceTimersByTimeAsync(3000);
   expect(ds.worker.send).not.toHaveBeenCalled();
+});
+
+it('只改 Fast 后老运行器补齐 fixed 时按新版本回执刷新一次，接续期间不提前结束', async () => {
+  vi.useFakeTimers();
+  vi.mocked(requestSessionModelCardRefresh).mockClear();
+  const ds = daemon(), fast = { ...before, serviceTier: 'priority' };
+  const first = writeSessionModel(dir, id, fast);
+  requestLiveModelSwitch(dir, ds, first);
+  await vi.advanceTimersByTimeAsync(900);
+  const canonical = writeSessionModel(dir, id, { ...fast, routingMode: 'fixed' });
+  expect(canonical.revision).not.toBe(first.revision);
+  writeSessionModelRuntime(dir, { ...state().runtime!, phase: 'completed' });
+  await vi.advanceTimersByTimeAsync(500);
+  expect(requestSessionModelCardRefresh).not.toHaveBeenCalled();
+  writeSessionModelRuntime(dir, { ...state().runtime!, phase: 'running', turnId: 'next',
+    revision: canonical.revision, selection: { ...fast, routingMode: 'fixed' } });
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(requestSessionModelCardRefresh).toHaveBeenCalledExactlyOnceWith(app, id);
+  expect(ds.worker.send).toHaveBeenCalledTimes(1);
 });
