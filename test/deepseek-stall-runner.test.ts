@@ -17,6 +17,7 @@ function decodeMarkers(output: string, kind: string): any[] {
 it.each([
   { name: 'DeepSeek 无响应后自动恢复并完成', mode: 'recover', model: DEEPSEEK, finalText: '恢复后完成' },
   { name: 'DeepSeek 持续无响应达到上限后停止', mode: 'max', model: DEEPSEEK, finalText: '自动恢复已达上限' },
+  { name: 'DeepSeek 持续工具活动但无可见回复时提醒并恢复', mode: 'visible', model: DEEPSEEK, finalText: '可见进展恢复完成' },
   { name: 'DeepSeek 正常完成不触发干预', mode: 'normal', model: DEEPSEEK, finalText: '正常完成' },
   { name: 'GPT 无响应不监控也不干预', mode: 'gpt', model: GPT, finalText: '' },
 ])('$name', async ({ mode, model, finalText }) => {
@@ -36,7 +37,8 @@ const db=new DatabaseSync(process.env.TRAE_HOME+'/cli/logs_2.sqlite');
 db.exec('CREATE TABLE IF NOT EXISTS logs(id INTEGER PRIMARY KEY,ts INTEGER,ts_nanos INTEGER,thread_id TEXT,process_uuid TEXT,feedback_log_body TEXT)');
 const send=x=>process.stdout.write(JSON.stringify(x)+'\\n');
 const record=x=>fs.appendFileSync(process.env.CALLS,JSON.stringify(x)+'\\n');
-let n=0,current='';
+let n=0,current='',toolTimer=null;
+const stopTools=()=>{if(toolTimer){clearInterval(toolTimer);toolTimer=null;}};
 const input=rl.createInterface({input:process.stdin});
 input.on('close',()=>process.exit(0));
 input.on('line',line=>{
@@ -48,8 +50,13 @@ input.on('line',line=>{
   if(m.method==='turn/start'){
     const id='turn-'+(++n);current=id;
     send({id:m.id,result:{turn:{id}}});
-    if(MODE==='normal'||(MODE==='recover'&&n>=2)){
+    if(MODE==='visible'&&n===1){
+      let k=0;
+      toolTimer=setInterval(()=>send({method:'item/completed',params:{threadId:'stall-thread',turnId:id,item:{type:'commandExecution',id:'tool-'+(++k)}}}),80);
+    }
+    if(MODE==='normal'||(MODE==='recover'&&n>=2)||(MODE==='visible'&&n>=2)){
       setTimeout(()=>{
+        stopTools();
         send({method:'item/completed',params:{threadId:'stall-thread',turnId:id,item:{type:'agentMessage',id:'answer',text:'${finalText || '正常完成'}',phase:'final_answer'}}});
         send({method:'turn/completed',params:{threadId:'stall-thread',turnId:id,turn:{id,status:'completed'}}});
       },50);
@@ -58,6 +65,7 @@ input.on('line',line=>{
   }
   if(m.method==='turn/steer'){send({id:m.id,result:{turnId:current}});return;}
   if(m.method==='turn/interrupt'){
+    stopTools();
     send({id:m.id,result:{}});
     send({method:'turn/completed',params:{threadId:'stall-thread',turnId:current,turn:{id:current,status:'interrupted'}}});
     return;
@@ -85,6 +93,7 @@ input.on('line',line=>{
       ARK_AGENT_PLAN_DENY_PERSONAL_CODEX: '',
       BOT_SHARED_CONTEXT_GROUP: '',
       BOTMUX_DEEPSEEK_STALL_THRESHOLD_MS: '300',
+      BOTMUX_DEEPSEEK_STALL_VISIBLE_THRESHOLD_MS: '450',
       BOTMUX_DEEPSEEK_STALL_INTERVAL_MS: '50',
       BOTMUX_DEEPSEEK_STALL_RECOVERY_MS: '700',
       BOTMUX_DEEPSEEK_STALL_TOOL_RECOVERY_MS: '1500',
@@ -124,6 +133,12 @@ input.on('line',line=>{
       expect(starts[1].params.input[0].text).toContain('上一轮因 DeepSeek 模型长时间无新进展已被中断并自动恢复');
       expect(output).toContain('[auto continue]');
       expect(decodeMarkers(output, 'progress').some(marker => String(marker.content).includes('自动继续（1/1）'))).toBe(true);
+    } else if (mode === 'visible') {
+      expect(starts).toHaveLength(2);
+      expect(steers.length).toBeGreaterThanOrEqual(1);
+      expect(steers[0].params.input[0].text).toContain('可见进展检查');
+      expect(interrupts).toHaveLength(1);
+      expect(decodeMarkers(output, 'progress').some(marker => String(marker.content).includes('可见进展'))).toBe(true);
     } else if (mode === 'max') {
       expect(starts).toHaveLength(2);
       expect(interrupts).toHaveLength(2);

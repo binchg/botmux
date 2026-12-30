@@ -143,6 +143,7 @@ export function handleAppNotification(msg: JsonObject, context: NotificationCont
     activeTurn.itemText.set(itemId, (activeTurn.itemText.get(itemId) ?? '') + delta);
     if (!activeTurn.structuredOutput) process.stdout.write(delta);
     if (itemEpoch !== activeTurn.guidanceEpoch) return;
+    if (delta) activeTurn.visibleActivityAt = Date.now();
     if (activeTurn.finalText && activeTurn.finalItemId !== itemId) {
       activeTurn.finalText = '';
       activeTurn.finalItemId = undefined;
@@ -162,6 +163,7 @@ export function handleAppNotification(msg: JsonObject, context: NotificationCont
       const itemId = String(item.id ?? '');
       const itemEpoch = activeTurn.itemEpoch.get(itemId) ?? activeTurn.guidanceEpoch;
       if (itemEpoch !== activeTurn.guidanceEpoch) return;
+      activeTurn.visibleActivityAt = Date.now();
       const completedText = String(item.text ?? activeTurn.itemText.get(itemId) ?? '');
       if (item.phase === 'final_answer') {
         activeTurn.finalText = String(item.text ?? '');

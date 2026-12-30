@@ -5,6 +5,7 @@ import { handleAppNotification, type NotificationContext } from '../src/services
 import {
   deepseekStallRecoveryPrompt,
   deepseekStallSteerPrompt,
+  deepseekStallVisibleSteerPrompt,
   isDeepSeekModel,
   readDeepSeekStallPolicy,
   startDeepSeekStallWatchdog,
@@ -77,6 +78,7 @@ describe('DeepSeek 无进展策略', () => {
     expect(readDeepSeekStallPolicy({})).toEqual({
       enabled: true,
       thresholdMs: 180_000,
+      visibleThresholdMs: 300_000,
       maxSteers: 2,
       maxRecoveries: 2,
       recoveryMs: 540_000,
@@ -112,6 +114,9 @@ describe('DeepSeek 无进展策略', () => {
     expect(deepseekStallSteerPrompt('zh', 180_000)).toContain('3 分钟');
     expect(deepseekStallSteerPrompt('zh')).toContain('不要调用 botmux send');
     expect(deepseekStallSteerPrompt('en')).toContain('do not call botmux send');
+    expect(deepseekStallVisibleSteerPrompt('zh', 300_000)).toContain('5 分钟');
+    expect(deepseekStallVisibleSteerPrompt('zh')).toContain('不要调用 botmux send');
+    expect(deepseekStallVisibleSteerPrompt('en')).toContain('not call botmux send');
     expect(deepseekStallRecoveryPrompt('zh')).toContain('自动恢复');
     expect(deepseekStallRecoveryPrompt('en')).toContain('auto-recovered');
   });
@@ -184,6 +189,64 @@ describe('DeepSeek 无进展看门狗', () => {
     await advance(1000, f.turn);
     expect(f.request).toHaveBeenCalledTimes(2);
     expect(f.request.mock.calls[1][0]).toBe('turn/steer');
+  });
+
+  it('只有助手可见消息刷新可见进展时间，工具事件不替代可见回复', () => {
+    const turn = makeTurn();
+    turn.turnId = 'turn';
+    const emitMarker = vi.fn();
+    handleAppNotification({
+      method: 'item/started',
+      params: { threadId: 'thread', turnId: 'turn', item: { id: 'tool', type: 'commandExecution' } },
+    }, notificationContext(turn, emitMarker));
+    expect(turn.adaptiveActivityAt).toBeDefined();
+    expect(turn.visibleActivityAt).toBeUndefined();
+    handleAppNotification({
+      method: 'item/agentMessage/delta',
+      params: { threadId: 'thread', turnId: 'turn', itemId: 'msg', delta: '进展' },
+    }, notificationContext(turn, emitMarker));
+    expect(turn.visibleActivityAt).toBeDefined();
+  });
+
+  it('工具持续活动但无助手可见回复时提醒进展，可见回复后停止计时', async () => {
+    const f = fixture({ policy: { thresholdMs: 1000, visibleThresholdMs: 1000, maxSteers: 2 } });
+    const tool = () => handleAppNotification({
+      method: 'item/completed',
+      params: { threadId: 'thread', turnId: 'turn', item: { id: 'tool', type: 'commandExecution' } },
+    }, notificationContext(f.turn, f.emitMarker));
+    await advance(500);
+    tool();
+    await advance(500, f.turn);
+    expect(f.request).toHaveBeenCalledTimes(1);
+    expect(f.request.mock.calls[0][0]).toBe('turn/steer');
+    expect(f.request.mock.calls[0][1].input[0].text).toContain('可见进展检查');
+    expect(f.emitMarker).toHaveBeenCalledWith('progress', expect.objectContaining({
+      content: expect.stringContaining('可见进展'),
+    }));
+    await advance(500);
+    handleAppNotification({
+      method: 'item/agentMessage/delta',
+      params: { threadId: 'thread', turnId: 'turn', itemId: 'msg', delta: '已确认下一步' },
+    }, notificationContext(f.turn, f.emitMarker));
+    tool();
+    await advance(500, f.turn);
+    expect(f.request).toHaveBeenCalledTimes(1);
+  });
+
+  it('工具持续活动且提醒无效时按恢复阈值中断，避免无限工具循环', async () => {
+    const f = fixture({ policy: { thresholdMs: 1000, visibleThresholdMs: 1000, maxSteers: 1, recoveryMs: 3000 } });
+    const tool = () => handleAppNotification({
+      method: 'item/completed',
+      params: { threadId: 'thread', turnId: 'turn', item: { id: 'tool', type: 'commandExecution' } },
+    }, notificationContext(f.turn, f.emitMarker));
+    for (let i = 0; i < 6; i += 1) {
+      await advance(500);
+      tool();
+      if (i % 2 === 0) await Promise.resolve();
+    }
+    await f.turn.steerChain;
+    expect(f.request.mock.calls.map(call => call[0])).toEqual(['turn/steer', 'turn/interrupt']);
+    expect(f.turn.stallRecovery).toBe(true);
   });
 
   it('同轮追问改变 guidanceEpoch 后重新计时并恢复 steer 次数', async () => {

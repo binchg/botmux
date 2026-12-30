@@ -53,6 +53,8 @@ export interface ActiveTurn {
   adaptiveChecking?: boolean;
   adaptiveCheck?: () => void;
   adaptiveActivityAt?: number;
+  /** 仅记录对用户可见的助手消息输出，用于识别持续执行工具但无可见进展。 */
+  visibleActivityAt?: number;
   userInterrupted?: boolean;
   finished?: boolean;
   adaptiveFloorNotified?: boolean;
