@@ -7,7 +7,6 @@ interface SteeringContext {
   dataDir: string;
   sessionId: string;
   activeTurn: ActiveTurn | null;
-  activeExecutor: string;
   threadId?: string;
   client: AppServerClient;
   enqueueNextTurn: (content: string) => void;
@@ -56,10 +55,6 @@ export function createAppRunnerSteering(context: SteeringContext) {
             at: Date.now(),
             turnId: turn.turnId ?? expectedTurnId,
           });
-          if (context.activeExecutor === 'traex' && !turn.structuredOutput) emitMarker('progress', {
-            content: '已接收追问，沿当前线程继续；如实际排队会自动重选模型。',
-            turnId: turn.turnId, startedAtMs: turn.startedAtMs, updatedAtMs: Date.now(), complete: true,
-          });
           writeLine();
         } catch (err: any) {
           writeLine(`[codex-app] steer failed, queued as next turn: ${err?.message ?? err}`);
@@ -83,7 +78,6 @@ export function createAppRunnerSteering(context: SteeringContext) {
     // 用户可能在 final_answer 已生成、turn/completed 尚未到达时继续追问。
     // 清除上一答案的终态闩锁，确保新阶段消息继续进入飞书进度卡，最终回包也采用新答案。
     beginSessionModelReplyEpoch(context.dataDir, context.sessionId);
-    turn.adaptiveCheck?.();
     turn.guidanceEpoch += 1;
     turn.finalText = '';
     turn.finalItemId = undefined;

@@ -138,7 +138,7 @@ function enqueueNextTurn(content: string): void {
 
 const { queuePendingSteersAsNextTurns, flushSteers, handleUserMessage } = createAppRunnerSteering({
   dataDir: config.session.dataDir, sessionId: args.sessionId, enqueueNextTurn, sharedContextPrefix, emitMarker,
-  get activeTurn() { return activeTurn; }, get activeExecutor() { return activeExecutor; },
+  get activeTurn() { return activeTurn; },
   get threadId() { return threadId; }, get client() { return client; },
 });
 
