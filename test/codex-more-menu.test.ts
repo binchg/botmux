@@ -20,6 +20,7 @@ const f = vi.hoisted(() => ({
   session: { sessionId: 'session-a', rootMessageId: 'root', larkAppId: 'snow', cliId: 'codex-app',
     status: 'active', chatId: 'chat', workingDir: '/work', scope: 'thread', ownerOpenId: 'ou_owner' },
   refresh: vi.fn(), canOperate: vi.fn(),
+  botConfig: { cliId: 'codex-app' } as { cliId: string; env?: Record<string, string> },
   models: ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-sol'].map(model => ({
     model, defaultReasoningEffort: 'medium', serviceTiers: [{ id: 'priority' }],
     supportedReasoningEfforts: ['medium', 'xhigh', ...(model === 'gpt-6.3-astra' ? ['persistent'] : [])]
@@ -35,7 +36,7 @@ vi.mock('../src/services/session-model-card-refresh.js', () => ({ requestSession
 vi.mock('../src/im/lark/event-dispatcher.js', () => ({ canOperate: f.canOperate }));
 vi.mock('../src/bot-registry.js', async importOriginal => ({
   ...await importOriginal<typeof import('../src/bot-registry.js')>(),
-  getBot: () => ({ config: { cliId: 'codex-app' } }),
+  getBot: () => ({ config: f.botConfig }),
 }));
 
 const original = config.session.dataDir;
@@ -45,6 +46,7 @@ const selection = { executor: 'codex-app' as const, model: 'gpt-6.3-astra', effo
 beforeEach(async () => {
   vi.stubEnv('MIXED_MODEL_ROUTES_FILE', undefined);
   vi.stubEnv('BOTMUX_BOT_INDEX', '2');
+  f.botConfig = { cliId: 'codex-app' };
   f.refresh.mockClear();
   const dir = config.session.dataDir = mkdtempSync(join(tmpdir(), 'codex-more-'));
   writeFileSync(join(dir, 'session-card-customization.json'), JSON.stringify({ bots: { snow: prefs } }));
@@ -163,4 +165,54 @@ it('无菜单配置的机器人、普通进度和独立命令行保留原样', (
   writeFileSync(join(config.session.dataDir, 'session-card-customization.json'), '{}');
   expect(finalCard()).not.toContain('codex_final');
   expect(JSON.stringify(instantCard())).not.toContain('codex_instant');
+});
+
+it('方舟套餐机器人最终回复复用右下角菜单，可切换手动候选并保留默认推理档', async () => {
+  const dir = config.session.dataDir, routes = join(dir, 'routes.json');
+  writeFileSync(routes, JSON.stringify({ version: 1, strictModelOrder: true,
+    modelOrder: ['deepseek-v4.1-flash-1214', 'gpt-6.2-sol'], executorOrder: ['traex'],
+    maxAttempts: 3, cooldownMs: 120000, routes: [
+      { executor: 'traex', model: 'deepseek-v4.1-flash-1214', policyModel: 'deepseek-v4.1-flash-1214',
+        displayName: 'DeepSeek-V4.1-Flash-1214', effort: 'max', automatic: true, efforts: ['low', 'high', 'max'] },
+      { executor: 'traex', model: 'doubao-seed-code-ultrafast', policyModel: 'doubao-seed-code-ultrafast',
+        displayName: 'Seed-Code-UltraFast', effort: 'max', automatic: false, efforts: ['max'] },
+    ] }));
+  vi.stubEnv('ARK_AGENT_PLAN_ROOT', dir);
+  vi.stubEnv('ARK_AGENT_PLAN_APP_ID', 'cli_snow');
+  vi.stubEnv('BOTMUX_LARK_APP_ID', undefined);
+  f.botConfig = { cliId: 'codex-app', env: { ARK_AGENT_PLAN_ROOT: dir, ARK_AGENT_PLAN_APP_ID: 'cli_snow',
+    ARK_AGENT_PLAN_STICK_TO_MODEL: '1', MIXED_MODEL_ROUTES_FILE: routes } };
+  writeFileSync(join(dir, 'session-card-customization.json'), JSON.stringify({ bots: { snow: prefs } }));
+  const plan = { executor: 'traex' as const, model: 'deepseek-v4.1-flash-1214', effort: 'max',
+    serviceTier: 'default', routingMode: 'fixed' as const };
+  writeSessionModelRuntime(dir, { sessionId: 'session-a', pid: process.pid, phase: 'running', selection: plan,
+    mixed: { displayName: 'DeepSeek-V4.1-Flash-1214' } });
+  const parts = formatSessionModelReplyParts(dir, 'session-a',
+    '> **TraeX · DeepSeek-V4.1-Flash-1214 · max**\n\n**原回复**', true);
+  expect(parts).toEqual({ text: '**原回复**', footerModel: { sessionId: 'session-a', label: 'TraeX-Flash-max' } });
+  const raw = privateCardContent(buildMarkdownCard(parts.text, 'recipient', 'brand', 'zh', [], parts.footerModel));
+  rememberCodexReply('snow', 'msg-plan', raw);
+  const original = JSON.parse(raw).body.elements, footer = original.at(-1);
+  expect(footer.columns[0].elements[0].content).toContain('TraeX-Flash-max');
+  const menu = footer.columns[1].elements[0];
+  expect(menu.options.map((o: any) => o.value)).toEqual(['model', 'effort', 'serviceTier']);
+  const planCallback = (select: any, option: string) => {
+    const value = select.value ?? select.behaviors[0].value;
+    return { actionType: value.action, value, action: { option, value }, rootId: value.root_id,
+      larkAppId: 'snow', cardMessageId: 'msg-plan', ds: { larkAppId: 'snow', chatId: 'chat',
+        session: { ...f.session }, scope: f.session.scope } } as any;
+  };
+  const modelPanel = await handleSessionModelAction(planCallback(menu, 'model'));
+  const modelControl = modelPanel.card.data.body.elements.at(-2);
+  expect(modelControl.options.map((o: any) => o.value))
+    .toEqual(['traex:deepseek-v4.1-flash-1214', 'traex:doubao-seed-code-ultrafast']);
+  expect(modelControl.initial_option).toBe('traex:deepseek-v4.1-flash-1214');
+  const saved = await handleSessionModelAction(planCallback(modelControl, 'traex:doubao-seed-code-ultrafast'));
+  expect(saved.toast.type).toBe('success');
+  expect(readSessionModel(dir, 'session-a')).toMatchObject({ executor: 'traex', model: 'doubao-seed-code-ultrafast',
+    effort: 'max', serviceTier: 'default', routingMode: 'fixed' });
+  const effortPanel = await handleSessionModelAction(planCallback(menu, 'effort'));
+  const effort = effortPanel.card.data.body.elements.at(-2);
+  expect(effort.options.map((o: any) => o.value)).toEqual(['max']);
+  expect(effort.initial_option).toBe('max');
 });

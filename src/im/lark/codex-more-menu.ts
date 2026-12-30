@@ -27,19 +27,31 @@ export function codexMenuParts(session: Session | undefined, final: boolean, loc
   try {
     const catalog = cardModelCatalog(session.larkAppId);
     if (!catalog) return;
+    const mixed = catalog.mode === 'mixed';
     const { desired, runtime } = sessionModelStatus(config.session.dataDir, session.sessionId);
     const selection = desired ?? runtime?.selection ?? catalog.defaults;
-    if (runtime?.mixed || selection?.executor && selection.executor !== 'codex-app') return;
+    if (mixed) {
+      const executors = new Set(catalog.models.map(m => m.executor ?? 'codex-app'));
+      if (selection?.executor && !executors.has(selection.executor)) return;
+    } else if (runtime?.mixed || selection?.executor && selection.executor !== 'codex-app') return;
     const models = refreshed ?? catalog.models;
-    const current = models.find(m => key(m) === selection?.model);
+    const key = (m: AvailableSessionModel) => mixed ? m.id ?? m.configName ?? m.model : m.configName ?? m.model;
+    const current = models.find(m => mixed
+      ? m.model === selection?.model && (!selection?.executor || !m.executor || m.executor === selection.executor)
+      : key(m) === selection?.model);
     const en = locale === 'en';
     const base = { root_id: session.scope === 'chat' ? session.chatId : session.rootMessageId,
       session_id: session.sessionId, cli_id: 'codex-app', surface: final ? 'codex_final' : 'codex_instant' };
     const callback = (value: object) => final ? { behaviors: [{ type: 'callback', value }] } : { value };
+    const modelLabel = (value: string) => {
+      if (!mixed) return label(value);
+      const found = models.find(m => key(m) === value);
+      return found?.displayName ?? found?.model ?? value;
+    };
     const select = (field: string, placeholder: string, choices: string[], initial?: string) => ({
       tag: 'select_static', placeholder: plain(placeholder), ...(final ? { width: 'fill' } : {}),
       ...(initial && choices.includes(initial) ? { initial_option: initial } : {}),
-      options: choices.map(value => ({ value, text: plain(field === 'model' ? label(value)
+      options: choices.map(value => ({ value, text: plain(field === 'model' ? modelLabel(value)
         : field === 'serviceTier' ? (value === 'priority' ? 'Fast ON' : 'Fast OFF')
           : (en ? 'Effort ' : '推理 ') + value) })),
       ...callback({ ...base, action: 'session_model_set', field }),
@@ -50,8 +62,9 @@ export function codexMenuParts(session: Session | undefined, final: boolean, loc
       { text: plain('Fast'), value: 'serviceTier' },
     ], ...callback({ ...base, action: 'session_model_open' }) };
     function control(field: string) {
-      if (field === 'model' && models.length) return select(field, en ? 'Codex model' : 'Codex 模型',
-        [...new Set(models.map(key))], selection?.model);
+      if (field === 'model' && models.length) return select(field,
+        mixed ? (en ? 'Plan model' : '套餐模型') : (en ? 'Codex model' : 'Codex 模型'),
+        [...new Set(models.map(key))], current ? key(current) : selection?.model);
       if (!current) return;
       if (field === 'effort') return select(field, en ? 'Reasoning effort' : '推理强度',
         current.supportedReasoningEfforts.map(e => e.reasoningEffort), selection?.effort);

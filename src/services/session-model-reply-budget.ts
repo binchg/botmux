@@ -8,12 +8,13 @@ import { isAgentTeamMachineOutput } from './agent-team-output-filter.js';
 import { agentPlanRoot, isAgentPlanExecutor } from './agent-plan-provider.js';
 import { withSessionModelDisplay, type SessionModelDisplay } from './session-model-display.js';
 import { getSession } from './session-store.js';
-import { codexMenuSession } from './codex-card-models.js';
+import { cardModelCatalog, codexMenuSession } from './codex-card-models.js';
 
 interface Budget { epoch: string; count: number }
 const header = /^> \*\*(?:模型：)?((TraeX|方舟|网关|Codex(?:（方舟套餐）)?|DeepSeek Harness) · ([^\r\n]+))\*\*(?:\r?\n){2}/u;
 const planAliases: Record<string, string> = {
   'gpt-6.2-sol': 'Sol', 'gpt-6.2-astra': 'Astra', 'gpt-6.2-astra-ap': 'Astra', 'deepseek-v4.1-flash-1214': 'Flash',
+  'doubao-seed-code-ultrafast': 'SeedUltraFast',
 };
 
 function planReplyTag(label: string, model?: string | null, effort?: string | null): string {
@@ -59,7 +60,7 @@ export function beginSessionModelReplyEpoch(dir: string, id: string): void {
     JSON.stringify({ epoch: randomUUID(), count: 0 }), { mode: 0o600 }));
 }
 /** 最终回复正文与页脚模型短码分离；页脚由卡片构造器放在「发送给」之前。 */
-export interface CodexMenuFooter { sessionId: string }
+export interface CodexMenuFooter { sessionId: string; label?: string }
 export interface SessionModelReplyParts<Footer = string> {
   text: string;
   footerModel?: Footer;
@@ -73,14 +74,24 @@ export function formatSessionModelReplyParts(dir: string, id: string, content: s
 export function formatSessionModelReplyParts(dir: string, id: string, content: string,
   final = false, display?: SessionModelDisplay | null): SessionModelReplyParts<string | CodexMenuFooter> {
   if (!content.trim() || isAgentTeamMachineOutput(content)) return { text: content };
-  if (final && display === undefined) {
-    try {
-      if (codexMenuSession(getSession(id))) return { text: content, footerModel: { sessionId: id } };
-    } catch { /* 会话登记不可用时保留原回复。 */ }
-  }
   const match = header.exec(content);
-  if (!display && !match) return { text: content };
   const body = match ? content.slice(match[0].length) : content;
+  if (final && display === undefined) {
+    let menu: { mode: 'codex' | 'mixed' } | undefined;
+    try {
+      const session = getSession(id);
+      if (codexMenuSession(session)) menu = cardModelCatalog(session!.larkAppId);
+    } catch { /* 会话登记不可用时保留原回复。 */ }
+    if (menu?.mode === 'mixed') {
+      if (match?.[2] !== 'TraeX') return { text: content, footerModel: { sessionId: id } };
+      if (!body.trim()) return { text: body };
+      const [stampedModel, stampedEffort] = match[3]?.split(' · ', 2) ?? [];
+      const tag = stampedModel ? planReplyTag('TraeX', stampedModel, stampedEffort) : undefined;
+      return { text: body.trimEnd(), footerModel: { sessionId: id, ...(tag ? { label: tag } : {}) } };
+    }
+    if (menu?.mode === 'codex') return { text: content, footerModel: { sessionId: id } };
+  }
+  if (!display && !match) return { text: content };
   const planDriver = planReplyDriver(match?.[2], display ?? null);
   if (planDriver) {
     if (!final || !body.trim()) return { text: body };

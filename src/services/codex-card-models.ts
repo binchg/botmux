@@ -1,39 +1,57 @@
-/** 按机器人的原生 Codex 入口共享卡片模型目录，首卡不等待 app-server。 */
+/** 按机器人的原生 Codex 或方舟套餐入口共享卡片模型目录，首卡不等待 app-server。 */
 import { getBot } from '../bot-registry.js';
 import { config } from '../config.js';
 import type { Session } from '../types.js';
 import { readSessionCardCustomization } from './session-card-customization.js';
-import { readMixedPolicy } from './mixed-model-policy.js';
+import { mixedModels, readMixedPolicy } from './mixed-model-policy.js';
 import type { AvailableSessionModel } from './session-model-selection.js';
 import type { ModelSelection } from './session-model-store.js';
 
 interface Catalog {
   models: AvailableSessionModel[];
   defaults?: ModelSelection;
+  mode: 'codex' | 'mixed';
   expires: number;
   pending?: Promise<void>;
+}
+interface MenuSource {
+  mode: 'codex' | 'mixed';
+  bin?: string;
+  models?: AvailableSessionModel[];
+  defaults?: ModelSelection;
 }
 
 const catalogs = new Map<string, Catalog>();
 
-/** 仅面向开启菜单的个人 Codex，排除同名企业路由和接管会话。 */
-function launcher(appId: string) {
+/** 仅面向开启菜单的个人 Codex 或显式配置的方舟套餐机器人，排除同名企业路由和接管会话。 */
+function menuSource(appId: string): MenuSource | undefined {
   if (!readSessionCardCustomization(config.session.dataDir, appId).codexModelMenu) return;
   const bot = getBot(appId).config;
+  if (bot.cliId !== 'codex-app' || bot.wrapperCli) return;
   const env = { ...process.env, ...bot.env };
-  if (bot.cliId !== 'codex-app' || bot.wrapperCli || env.ARK_AGENT_PLAN_DENY_PERSONAL_CODEX === '1'
-      || readMixedPolicy(env)) return;
-  return bot.cliPathOverride || 'codex';
+  let policy: ReturnType<typeof readMixedPolicy>;
+  try { policy = readMixedPolicy(env); } catch { policy = undefined; }
+  if (policy) {
+    const models = mixedModels(policy);
+    if (!models.length) return;
+    const first = policy.routes.find(route => route.automatic !== false) ?? policy.routes[0];
+    return { mode: 'mixed', models, defaults: { executor: first.executor, model: first.model,
+      effort: first.effort, serviceTier: 'default' } };
+  }
+  if (env.ARK_AGENT_PLAN_DENY_PERSONAL_CODEX === '1') return;
+  return { mode: 'codex', bin: bot.cliPathOverride || 'codex' };
 }
 
-/** 即时卡、最终回复和回调按同一会话身份及启动器过滤。 */
+/** 即时卡、最终回复和回调按同一会话身份及入口过滤。 */
 export function codexMenuSession(session?: Session): session is Session & { larkAppId: string } {
   if (!session?.larkAppId || session.cliId !== 'codex-app' || session.status !== 'active'
       || session.wrapperCli || session.adoptedFrom || session.agentTeam?.role === 'worker') return false;
   try {
-    const bin = launcher(session.larkAppId);
-    if (bin && getBot(session.larkAppId).config.noCardChats?.includes(session.chatId)) return false;
-    return !!bin && (!session.cliPathOverride || session.cliPathOverride === bin);
+    const source = menuSource(session.larkAppId);
+    if (!source) return false;
+    if (getBot(session.larkAppId).config.noCardChats?.includes(session.chatId)) return false;
+    if (source.mode === 'mixed') return true;
+    return !session.cliPathOverride || session.cliPathOverride === source.bin;
   } catch { return false; }
 }
 
@@ -45,16 +63,18 @@ export function menuModels(models: AvailableSessionModel[]): AvailableSessionMod
 
 /** 并发渲染只启动一次探测。失败限频重试，回调仍以真实模型能力为准。 */
 export function cardModelCatalog(appId: string): Catalog | undefined {
-  let bin: string | undefined;
-  try { bin = launcher(appId); } catch { return; }
-  if (!bin) return;
-  const key = JSON.stringify([appId, bin]);
-  const entry: Catalog = catalogs.get(key) ?? { models: [], expires: 0 };
+  let source: MenuSource | undefined;
+  try { source = menuSource(appId); } catch { return; }
+  if (!source) return;
+  if (source.mode === 'mixed') return { mode: 'mixed', models: source.models ?? [],
+    defaults: source.defaults, expires: Date.now() + 60_000 };
+  const key = JSON.stringify([appId, source.bin]);
+  const entry: Catalog = catalogs.get(key) ?? { mode: 'codex', models: [], expires: 0 };
   catalogs.set(key, entry);
   if (!entry.pending && Date.now() >= entry.expires) {
     // 禁用菜单的机器人无需加载 CLI 注册表，也不应在卡片模块初始化时拉起探测。
     entry.pending = import('./codex-app-threads.js').then(api =>
-      api.readCodexAppModelSetup({ codexBin: bin, timeoutMs: 2500 })).then(({ models, defaults }) => {
+      api.readCodexAppModelSetup({ codexBin: source!.bin, timeoutMs: 2500 })).then(({ models, defaults }) => {
       entry.models = menuModels(models);
       const active = entry.models.find(m => (m.configName ?? m.model) === defaults.model);
       entry.defaults = active && { model: defaults.model!, effort: defaults.model_reasoning_effort ?? active.defaultReasoningEffort,

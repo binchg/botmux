@@ -1,4 +1,5 @@
 import { CARD_ACTION_UNHANDLED, type SessionCardContext } from './card-action-context.js';
+import { getBot } from '../../bot-registry.js';
 import { config } from '../../config.js';
 import { cardModelCatalog, codexMenuSession, menuModels } from '../../services/codex-card-models.js';
 import { refreshedCodexReply } from './codex-reply-menu.js';
@@ -33,14 +34,16 @@ export async function handleSessionModelAction(context: SessionCardContext): Pro
       && !ds.adoptedFrom && !ds.initConfig?.adoptMode && codexMenuSession(ds.session);
     if (inline && !bound()) return error('此卡片已失效，请使用当前会话卡');
     const previous = readSessionModel(dir, id) ?? readSessionModelRuntime(dir, id)?.selection;
-    const env = { ...process.env, ...ds.initConfig?.env };
+    let botEnv: Record<string, string | undefined> = {};
+    try { botEnv = getBot(ds.larkAppId).config.env ?? {}; } catch { /* 测试或跨进程场景下机器人可能未注册 */ }
+    const env = { ...process.env, ...botEnv, ...ds.initConfig?.env };
     const mixed = readMixedPolicy(env);
-    if (inline && (mixed || previous?.executor && previous.executor !== 'codex-app')) return error('当前会话已切换执行器');
+    if (inline && !mixed && previous?.executor && previous.executor !== 'codex-app') return error('当前会话已切换执行器');
     const available = mixed ? mixedModels(mixed) : await executorModels(previous?.executor ?? 'codex-app',
       ds.session.workingDir, ds.initConfig?.cliPathOverride ?? ds.session.cliPathOverride, env);
-    const models = inline ? menuModels(available) : available;
+    const models = inline && !mixed ? menuModels(available) : available;
     if (ds.session.status !== 'active' || inline && !bound()) return error('会话已关闭或已切换');
-    if (inline && !models.length) return error('当前没有可用的 Codex 6.3 或 6.2 模型');
+    if (inline && !models.length) return error(mixed ? '当前没有可用的套餐模型' : '当前没有可用的 Codex 6.3 或 6.2 模型');
     if (actionType === 'session_model_open' && inline && action?.option !== undefined) {
       if (typeof action.option !== 'string' || !['model', 'effort', 'serviceTier'].includes(action.option)) return error('无效的菜单选项');
       if (value.surface === 'codex_instant') {
@@ -57,9 +60,9 @@ export async function handleSessionModelAction(context: SessionCardContext): Pro
       const option = action.option;
       const latest = readSessionModel(dir, id) ?? readSessionModelRuntime(dir, id)?.selection
         ?? (inline ? cardModelCatalog(ds.larkAppId)?.defaults : undefined);
-      if (inline && latest?.executor && latest.executor !== 'codex-app') return error('当前会话已切换执行器');
+      if (inline && !mixed && latest?.executor && latest.executor !== 'codex-app') return error('当前会话已切换执行器');
       const patch: Record<string, string> = { [value.field]: option };
-      if (inline) patch.executor = 'codex-app';
+      if (inline && !mixed) patch.executor = 'codex-app';
       if (value.field === 'model') {
         const target = models.find(m => (mixed ? m.id : m.configName ?? m.model) === option);
         if (!target) return error('该模型当前不可用');

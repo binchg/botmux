@@ -264,6 +264,7 @@ export function buildMarkdownCard(md: string, recipientOpenId?: string, brand?: 
   const brandSeg = brandFooterSegment(brand);
   if (brandSeg) footerParts.push(brandSeg);
   if (typeof footerModel === 'string' && footerModel) footerParts.push(footerModel);
+  else if (typeof footerModel === 'object' && footerModel?.label) footerParts.push(footerModel.label);
   if (recipientOpenId) footerParts.push(`${t('card.sent_to', undefined, locale)}<at id=${recipientOpenId}></at>`);
   // Empty brand + no recipient → no footer at all (skip the orphan HR too).
   if (footerParts.length > 0) {
@@ -384,6 +385,7 @@ export function buildContextualReplyCard(opts: {
   const brandSeg = brandFooterSegment(brand);
   if (brandSeg) footerParts.push(brandSeg);
   if (typeof footerModel === 'string' && footerModel) footerParts.push(footerModel);
+  else if (typeof footerModel === 'object' && footerModel?.label) footerParts.push(footerModel.label);
   if (recipientOpenId) footerParts.push(`${t('card.sent_to', undefined, locale)}<at id=${recipientOpenId}></at>`);
   if (footerParts.length > 0) {
     elements.push({ tag: 'hr' });
