@@ -2,6 +2,26 @@ import { expect, it } from 'vitest';
 import { normalizeModelAlias, parseSessionModelIntent } from '../src/services/session-model-intent.js';
 import { parseModelCommand } from '../src/cli/session-model-command.js';
 
+/** 公司套餐的别名应指向实际接入点，未指定档位时交给路由使用默认档。 */
+it.each([
+  ['切换到 Kimi', 'kimi-k3.1-pro-ap', undefined],
+  ['本会话使用 Kimi K3.1 Pro max，继续', 'kimi-k3.1-pro-ap', 'max'],
+  ['模型：kimi-k3.1-pro-ap high', 'kimi-k3.1-pro-ap', 'high'],
+  ['切到 GLM', 'glm-5.4-ap', undefined],
+  ['用 GLM5.4 最高档', 'glm-5.4-ap', 'max'],
+  ['使用 traex glm-5.4-ap medium', 'glm-5.4-ap', 'medium'],
+] as const)('识别套餐模型命令 %s', (text, model, effort) => {
+  const intent = parseSessionModelIntent(text, true);
+  expect(intent).toMatchObject({ model, executor: 'traex', routingMode: 'fixed' });
+  expect(intent?.effort).toBe(effort);
+});
+
+it.each(['用 Kimi 和 GLM 对比', '用 GLM 5.3 high', '用 Kimi K2.6', '> 切换到 GLM', '用 GLM 写一个 Kimi 客户端'])(
+  '讨论和非目录版本不触发套餐切换 %s', text => {
+    expect(parseSessionModelIntent(text, true)).toBeUndefined();
+    expect(parseSessionModelIntent('切换到 Kimi')).toBeUndefined();
+  });
+
 /** 用户口语、反向速度要求和示例隔离，防止普通模型讨论改写会话。 */
 it.each(['本会话切换成 gpt 6.1 xhigh 不是 fast。', '模型：gpt-6.1-sol xhigh，不要 fast',
   '<botmux_reminder>old</botmux_reminder><user_message>用 gpt6.1 xhigh，不是fast，继续分析故障</user_message>'])('识别明确指令：%s', text => {

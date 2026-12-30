@@ -13,6 +13,7 @@ const text = (content: string) => ({ tag: 'div', text: plain(content) });
 const shortName = (model: string) => ({
   'deepseek-v4.1-flash-1214': '4.1 Flash', 'gpt-6.2-sol': '6.2 Sol', 'gpt-6.2-astra': '6.2 Astra', 'gpt-6.2-astra-ap': '6.2 Astra',
   'doubao-seed-code-ultrafast': 'Seed UltraFast',
+  'kimi-k3.1-pro-ap': 'Kimi K3.1 Pro', 'glm-5.4-ap': 'GLM 5.4',
 } as Record<string, string>)[model] ?? model;
 const effortName = new Map([['low', 'L'], ['medium', 'M'], ['high', 'H'], ['xhigh', 'XH'], ['max', 'MAX']]);
 /** 模型名前显式标注执行器，区分 TraeX 与原生 Codex / DeepSeek Harness 驱动。 */

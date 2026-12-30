@@ -15,6 +15,8 @@ const header = /^> \*\*(?:模型：)?((TraeX|方舟|网关|Codex(?:（方舟套�
 const planAliases: Record<string, string> = {
   'gpt-6.2-sol': 'Sol', 'gpt-6.2-astra': 'Astra', 'gpt-6.2-astra-ap': 'Astra', 'deepseek-v4.1-flash-1214': 'Flash',
   'doubao-seed-code-ultrafast': 'SeedUltraFast',
+  'kimi-k3.1-pro-ap': 'Kimi-K3.1-Pro', 'kimi-k3.1-pro': 'Kimi-K3.1-Pro',
+  'glm-5.4-ap': 'GLM-5.4', 'glm-5.4': 'GLM-5.4',
 };
 
 function planReplyTag(label: string, model?: string | null, effort?: string | null): string {

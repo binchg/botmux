@@ -224,9 +224,10 @@ describe('套餐新话题的模型按钮和一分钟时限', () => {
     return { d, activeSessions, click, used, appId };
   }
 
-  it('一键使用同一人的最近成功模型，不受新保存配置或其他人的会话影响', async () => {
+  it.each(['', 'astra', 'removed'])('新话题优先使用已指定的可用默认项，其他情况沿用本人最近成功模型：%s', async preferred => {
     vi.useFakeTimers();
     const { d, click, used, appId } = plan();
+    if (preferred) getBot(appId).config.env!.ARK_AGENT_PLAN_DEFAULT_MODEL = preferred;
     const history = (sessionId: string, ownerOpenId: string, larkAppId = appId) => ({ sessionId, ownerOpenId, larkAppId, status: 'closed' }) as Session;
     vi.mocked(listSessions).mockReturnValueOnce([history('a', 'owner'), history('b', 'owner'), history('c', 'other'), history('e', 'owner', 'cli_other')]);
     used('a', 'sol'); await vi.advanceTimersByTimeAsync(5);
@@ -234,13 +235,13 @@ describe('套餐新话题的模型按钮和一分钟时限', () => {
     used('a', 'sol'); await vi.advanceTimersByTimeAsync(5);
     used('c', 'astra'); used('e', 'astra');
     writeSessionModel(dir, 'a', { executor: 'agent-plan-codex', model: 'astra', effort: 'xhigh', routingMode: 'fixed' });
-    expect(await buildNewSessionSetupCard(d, [], 'root', dir)).toContain('最近使用 · sol');
+    expect(await buildNewSessionSetupCard(d, [], 'root', dir)).toContain(preferred === 'astra' ? '套餐默认 · astra' : '最近使用 · sol');
     expect(readCodexAppModelSetup).not.toHaveBeenCalled();
     expect(d.session.pendingRepoSelection.planStart.deadline).toBeUndefined();
     const [result] = await Promise.all([click(), click('agent-plan-codex:astra')]);
     expect(result.card.data.header.title.content).toBe('已确认模型并开始');
     expect(commitRepoSelection).toHaveBeenCalledTimes(1);
-    expect(readSessionModel(dir, 'new-session')).toMatchObject({ executor: 'agent-plan-codex', model: 'sol', routingMode: 'fixed' });
+    expect(readSessionModel(dir, 'new-session')).toMatchObject({ executor: 'agent-plan-codex', model: preferred === 'astra' ? 'astra' : 'sol', routingMode: 'fixed' });
   });
 
   it('卡片送达后等满一分钟，恢复挂起的会话后也只按默认模型启动一次', async () => {

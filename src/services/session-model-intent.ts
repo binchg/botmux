@@ -37,12 +37,19 @@ export function parseSessionModelIntent(content: string, stablePlan = false): Se
     }
     if (stablePlan && /^(?:请\s*)?(?:本会话\s*)?(?:开启|允许)自动降级[。！!]?$/u.test(value)) return { routingMode: 'adaptive' };
     if (stablePlan && /^(?:请\s*)?(?:本会话\s*)?(?:保持当前模型|固定当前模型|(?:关闭|禁止)自动降级)[。！!]?$/u.test(value)) return { routingMode: 'fixed' };
-    const command = /^(?:请|麻烦|帮我)?\s*(?:(?:本|当前|这个|新建)会话\s*)?(?:的?模型\s*[:：]?\s*)?(?:(?:切换|设置|换|改)(?:成|到|为)?|指定(?:使用|为)?|使用|用)\s*(?:模型\s*)?/u.exec(value);
+    const command = /^(?:请|麻烦|帮我)?\s*(?:(?:本|当前|这个|新建)会话\s*)?(?:的?模型\s*[:：]?\s*)?(?:(?:切换|设置|换|改)(?:成|到|为)?|切到|指定(?:使用|为)?|使用|用)\s*(?:模型\s*)?/u.exec(value);
     const bare = /^(?:模型\s*[:：]\s*|gpt\s*[-_]?\s*\d)/iu.test(value);
     if (!command && !bare) continue;
     const body = command ? value.slice(command[0].length) : value.replace(/^模型\s*[:：]\s*/u, '');
     const clause = body.split(/[，,。；;]/u)[0];
     if (/[?？]|哪个|区别|是否|怎么样|会不会|能不能|对比|比较|吗/u.test(clause)) continue;
+    // 只接受套餐中明确指定的型号或单一品牌，保留 TraeX 的实际接入点后缀。目录校验由输入层完成。
+    if (stablePlan && /^(?:traex\s+)?(?:kimi|glm)/iu.test(clause)) {
+      const match = /^(?:traex\s+)?(kimi(?:[\s_-]*k?3\.1[\s_-]*pro)?|glm(?:[\s_-]*5\.4)?)(?:[-_]ap)?(?:\s+(low|medium|high|max)|\s*最高(?:档|强度)?)?\s*[!！.]?$/iu.exec(clause);
+      if (!match) continue;
+      return { model: /^kimi/iu.test(match[1]) ? 'kimi-k3.1-pro-ap' : 'glm-5.4-ap', executor: 'traex',
+        routingMode: 'fixed', ...(match[2] ? { effort: match[2].toLowerCase() } : /最高/u.test(clause) ? { effort: 'max' } : {}) };
+    }
     const flash = stablePlan && /\b(?:deepseek(?:[\s_-]*(?:v4\.1[\s_-]*)?flash(?:[\s_-]*1214)?)?|flash)\b/iu.test(clause);
     const model = flash ? 'deepseek-v4.1-flash-1214'
       : /\b(?:gpt\s*[-_]?\s*\d+(?:\.\d+)?(?:[\s_-]*(?:sol|terra|astra|luna))?(?:[-_][a-z][a-z0-9_.-]*)*|deepseek[\s_-]*(?:v\d+(?:\.\d+)?[\s_-]*)?pro)\b/iu.exec(body)?.[0];

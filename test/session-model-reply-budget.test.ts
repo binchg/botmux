@@ -65,6 +65,8 @@ describe('shared model reply budget', () => {
     ['deepseek-v4.1-flash-1214', 'DeepSeek-V4.1-Flash-1214', 'max', 'TraeX-Flash-max'],
     ['gpt-6.2-sol', 'GPT-6.2-Sol', 'xhigh', 'TraeX-Sol-xhigh'],
     ['gpt-6.2-astra-ap', 'GPT-6.2-Astra', 'high', 'TraeX-Astra-high'],
+    ['kimi-k3.1-pro-ap', 'Kimi-K3.1-Pro', 'max', 'TraeX-Kimi-K3.1-Pro-max'],
+    ['glm-5.4-ap', 'GLM-5.4', 'max', 'TraeX-GLM-5.4-max'],
   ] as const)('套餐 TraeX %s 的短码带执行器前缀，作为最终页脚模型短码返回', (model, displayName, effort, tag) => {
     vi.stubEnv('ARK_AGENT_PLAN_ROOT', '/tmp/agent-plan');
     vi.stubEnv('ARK_AGENT_PLAN_APP_ID', 'cli_plan');

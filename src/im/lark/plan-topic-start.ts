@@ -38,8 +38,11 @@ function previousRoute(ds: DaemonSession, policy: MixedPolicy) {
 export function preparePlanTopic(ds: DaemonSession, policy: MixedPolicy) {
   const pending = ds.session.pendingRepoSelection;
   if (pending?.planStart) return;
-  const recent = previousRoute(ds, policy);
-  const route = recent ?? retainedPlanRoute(policy);
+  // 仅新话题采用机器人显式指定的套餐默认项。未配置或型号下架时保留原有最近使用逻辑。
+  const preferredModel = getBot(ds.larkAppId).config.env?.ARK_AGENT_PLAN_DEFAULT_MODEL;
+  const pinned = policy.routes.find(row => row.model === preferredModel && row.automatic !== false);
+  const recent = pinned ? undefined : previousRoute(ds, policy);
+  const route = pinned ?? recent ?? retainedPlanRoute(policy);
   if (!route) throw new Error('没有可用于新话题的套餐模型');
   const preferred = ds.workingDir ?? findOncallChat(ds.larkAppId, ds.chatId)?.workingDir ?? effectiveDefaultWorkingDir(getBot(ds.larkAppId).config);
   // 带目录参数的 /repo 必须让用户完成目录选择，不能在默认目录中开始。

@@ -109,6 +109,22 @@ it('精简卡首屏去重，模型与当前推理档分开，真实按钮载荷�
   expect(readSessionModel(dir, 'one')).toMatchObject({ model: 'deepseek', effort: 'max', routingMode: 'fixed' });
 });
 
+/** 核验下拉展示与真实回传的接入点，不能把原会话的 xhigh 带到套餐模型。 */
+it.each([['kimi-k3.1-pro-ap', 'Kimi K3.1 Pro'], ['glm-5.4-ap', 'GLM 5.4']])('套餐卡片选择 %s 使用 max', (model, label) => {
+  const route = { executor: 'traex' as const, model, policyModel: model.replace(/-ap$/, ''), effort: 'max',
+    efforts: ['low', 'medium', 'high', 'max'] };
+  const options = agentPlanModels([], { routes: [route], plan: true, maxAttempts: 1, cooldownMs: 1000 },
+    {}, [], undefined, Date.now(), { policyOnly: true });
+  f.view.rows.push(...options.rows);
+  Object.assign(f.view, { explicitFallbackOnly: true, planSource: '方舟套餐', adaptive: false });
+  const elements = sessionAgentPlanCardElements(dir, 'one', 'stream-card', { workingDir: 'repo', state: sessionModelStatus(dir, 'one') });
+  const selector = elements[1].elements.find((row: any) => row.tag === 'column_set').columns[0].elements[0];
+  const choice = selector.options.find((item: any) => item.text.content === 'TraeX · ' + label);
+  expect(choice.value).toBe('traex:' + model);
+  expect(handleAgentPlanModelAction(ctx(choice.value)).toast.type).toBe('success');
+  expect(readSessionModel(dir, 'one')).toMatchObject({ model, effort: 'max', executor: 'traex', routingMode: 'fixed' });
+});
+
 it('手动选新目录中的 DeepSeek 调整推理档位，下轮生效且保留其它会话', () => {
   const other = writeSessionModel(dir, 'two', selection);
   const result = handleAgentPlanModelAction(ctx());
