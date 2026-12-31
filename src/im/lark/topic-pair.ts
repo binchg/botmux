@@ -9,7 +9,7 @@ import { observeTopicReplies } from '../../services/topic-pair-events.js';
 import { answerContent, instantSummary, pairedUserContent, uploadPairContent } from './topic-pair-content.js';
 import { activePairSelection, applyPairedChoice, pairCardAction, pairedEfforts, peerReplyCard, sessionFor } from './topic-pair-card.js';
 import { expandedCard, savePairedCard, recoverPairedMenu } from './topic-pair-menu.js';
-import { updateMessage } from './client.js';
+import { deleteMessage, updateMessage } from './client.js';
 import { pairedCommand, switchByText } from './topic-pair-switch.js';
 import { dispatchSessionMessage } from './regular-group-continuation.js';
 import { canTalk } from './event-access.js';
@@ -82,6 +82,11 @@ export class PairRuntime {
   answer(app: string, anchor: string, id: string, type: string, body: string) {
     if (this.side !== 'host' || this.endpoint.app !== app || !this.enabled()) return;
     try {
+      if (type === 'recall') {
+        if (this.store.topic('host', id)) this.store.enqueue({ side: 'host', anchor: id, origin: id, kind: 'answer',
+          content: { type: 'interactive', surface: 'recall', body: '' } });
+        return;
+      }
       const frame = instantSummary(body);
       if (type === 'patch' && !frame && !this.store.topic('host', id)) return;
       const root = frame?.root ?? anchor;
@@ -128,6 +133,11 @@ export class PairRuntime {
     if (job.kind !== 'answer' && (!job.sender || !this.store.pair[job.side].users.includes(job.sender))) throw new Error('pair_sender');
     const { app, chat, owner } = this.endpoint;
     const { kind, content } = job;
+    if (content.surface === 'recall') {
+      if (kind === 'answer' && this.side === 'peer' && job.sent && this.store.topic('peer', job.sent) === job.topic
+          && job.sent !== this.store.root(job.topic, 'peer')) await deleteMessage(app, job.sent);
+      return;
+    }
     if (kind === 'select') {
       if (!this.store.dispatch(job)) return;
       const status = await applyPairedChoice(this.store, job).catch(error => {

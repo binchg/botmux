@@ -284,5 +284,13 @@ it('即时卡只同步绑定的统计摘要，更新合并且在途刷新不丢�
   expect(patch).toHaveBeenCalledTimes(2);
   expect(patch).toHaveBeenLastCalledWith(pair.peer.app, 'om_' + first.uuid, expect.stringContaining('工具 4'));
   expect(send).toHaveBeenCalledTimes(2);
+  const recall = vi.spyOn(client, 'deleteMessage').mockResolvedValue(true);
+  host.answer(app, root, root, 'recall', '');
+  host.answer(app, root, 'om_stream', 'recall', '');
+  host.answer(app, root, 'om_stream', 'recall', '');
+  host.answer(app, 'om_stream', 'om_stream', 'patch', frame(5));
+  await peer.drain();
+  expect(recall).toHaveBeenCalledExactlyOnceWith(pair.peer.app, 'om_' + first.uuid);
+  expect(patch).toHaveBeenCalledTimes(2);
   expect(peer.store.claim('peer')).toBeUndefined();
 });

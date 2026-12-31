@@ -11,7 +11,7 @@ export interface PairContent {
   type: 'text' | 'post' | 'image' | 'file' | 'interactive';
   body: string;
   files?: string[];
-  surface?: 'progress' | 'instant' | 'final' | 'setup';
+  surface?: 'progress' | 'instant' | 'final' | 'setup' | 'recall';
   efforts?: Record<string, string[]>;
   footer?: string;
 }
@@ -51,6 +51,7 @@ export class TopicPairStore {
       CREATE TABLE IF NOT EXISTS anchors(side TEXT, message TEXT, topic TEXT, PRIMARY KEY(side,message));
       CREATE TABLE IF NOT EXISTS roots(topic TEXT,side TEXT,anchor TEXT, PRIMARY KEY(topic,side), UNIQUE(side,anchor));
       CREATE TABLE IF NOT EXISTS frames(key TEXT PRIMARY KEY, version TEXT);
+      CREATE TABLE IF NOT EXISTS status_cards(key TEXT PRIMARY KEY, closed INTEGER DEFAULT 0);
       CREATE TABLE IF NOT EXISTS jobs(seq INTEGER PRIMARY KEY, key TEXT UNIQUE, topic TEXT, dest TEXT,
         payload TEXT, state TEXT DEFAULT 'pending', attempts INTEGER DEFAULT 0, due INTEGER DEFAULT 0,
         sent TEXT, updated INTEGER);
@@ -83,8 +84,19 @@ export class TopicPairStore {
       const topic = this.topic(side, anchor) ?? (event.kind === 'user' ? digest(side + ':' + anchor) : undefined);
       if (!topic) { this.db.exec('ROLLBACK'); return; }
       this.bind(topic, side, this.root(topic, side) ?? anchor, origin);
-      const frame = event.kind === 'answer' && (event.content.surface === 'instant' || event.content.surface === 'setup');
+      const surface = event.content.surface;
+      const frame = event.kind === 'answer' && (surface === 'instant' || surface === 'setup' || surface === 'recall');
       if (frame) {
+        // 只允许已识别的即时状态卡被收起；首卡、用户消息、进度和最终答复不进入此表。
+        if (surface === 'instant') {
+          this.db.prepare('INSERT OR IGNORE INTO status_cards(key) VALUES(?)').run(key);
+          if (this.db.prepare('SELECT 1 FROM status_cards WHERE key=? AND closed=1').get(key)) {
+            this.db.exec('ROLLBACK'); return;
+          }
+        } else if (surface === 'recall') {
+          const closed = this.db.prepare('UPDATE status_cards SET closed=1 WHERE key=? AND closed=0').run(key);
+          if (!closed.changes) { this.db.exec('ROLLBACK'); return; }
+        }
         // 即时卡同一消息只占一行。相同内容不投递，已送达的消息 ID 用于下一帧原位更新。
         const changed = this.db.prepare(`INSERT INTO frames VALUES(?,?) ON CONFLICT(key) DO UPDATE
           SET version=excluded.version WHERE version<>excluded.version`).run(key, digest(event.content.body));
@@ -129,7 +141,7 @@ export class TopicPairStore {
       .run(Date.now(), job.seq).changes;
   }
   finish(job: Pending, ok = true) {
-    if (job.content.surface === 'instant' || job.content.surface === 'setup') {
+    if (['instant', 'setup', 'recall'].includes(job.content.surface ?? '')) {
       // 网络在途时可能收到更新。只有本次送达的版本可清空，更新版继续复用已获得的消息 ID。
       const version = digest(job.content.body);
       this.db.prepare(`UPDATE jobs SET state=CASE WHEN version=? THEN ? ELSE 'pending' END,

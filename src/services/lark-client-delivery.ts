@@ -16,6 +16,16 @@ export function protectLarkClientDelivery(client: any, outbox: LarkReplyOutbox, 
   if (protectedClients.has(client)) return;
   protectedClients.add(client);
   const methods = client.im.v1.message;
+  // 只有飞书已确认收起的临时卡才允许通知副端，具体类型由双端账本校验。
+  if (larkAppId && typeof methods.delete === 'function') {
+    const remove = methods.delete.bind(methods);
+    methods.delete = async (payload: any, ...options: any[]) => {
+      const result = await remove(payload, ...options);
+      const id = payload?.path?.message_id;
+      if (result?.code === 0 && id) recordTopicReply(larkAppId, id, id, 'recall', '');
+      return result;
+    };
+  }
   for (const [name, method] of Object.entries({ create: 'POST', reply: 'POST', patch: 'PATCH', update: 'PUT' })) {
     if (typeof methods[name] !== 'function') continue;
     const original = methods[name].bind(methods);

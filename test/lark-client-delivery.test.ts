@@ -1,8 +1,21 @@
 /** SDK 鉴权失败也必须保存回复，同时保持原输入和业务调用契约。 */
 import { describe, expect, it, vi } from 'vitest';
 import { protectLarkClientDelivery } from '../src/services/lark-client-delivery.js';
+import { observeTopicReplies } from '../src/services/topic-pair-events.js';
 
 describe('SDK 发送前失败保护', () => {
+  it('只通知飞书确认收起的卡片，失败保留原响应', async () => {
+    const handler = vi.fn();
+    observeTopicReplies(handler);
+    try {
+      const methods = { delete: vi.fn().mockResolvedValueOnce({ code: 1 }).mockResolvedValueOnce({ code: 0 }) };
+      protectLarkClientDelivery({ im: { v1: { message: methods } } }, {} as any, 'cli_self');
+      expect((await methods.delete({ path: { message_id: 'om_fail' } })).code).toBe(1);
+      await methods.delete({ path: { message_id: 'om_ok' } });
+      expect(handler).toHaveBeenCalledExactlyOnceWith('cli_self', 'om_ok', 'om_ok', 'recall', '');
+    } finally { observeTopicReplies(() => {}); }
+  });
+
   it('真实发送入口修复群副本锚点，队列与 SDK 使用相同目标及 UUID', async () => {
     const reply = vi.fn().mockResolvedValue({ code: 0, data: { message_id: 'om_delivered' } });
     const get = vi.fn(async ({ path }: any) => ({ code: 0, data: { items: [path.message_id === 'om_mirror'
