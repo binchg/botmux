@@ -31,6 +31,19 @@ async function request(content: string, failures: number[] = [], options: Record
 }
 
 describe('出站标题隐私', () => {
+  it('引用已脱敏地址或截断 Git 地址时仅替换卡片标题，正文保留可复制的三仓地址', async () => {
+    const remotes = ['android', 'ios', 'harmony'].map(os => `git@code.example.org:team/project_${os}.git`);
+    const reply = remotes.map((remote, i) => `${i + 1}. \`${remote}\``).join('\n');
+    for (const prompt of [reply.replaceAll('git@code.example.org', '［邮箱已隐藏］'), reply]) {
+      const title = codexAppProgressCardTitle(prompt);
+      const { calls } = await request(buildTitledMarkdownCard({ title, md: reply }));
+      const sent = JSON.parse(calls[0].data.content);
+      expect(sent.header.title.content).toBe('Git SSH 仓库地址');
+      for (const remote of remotes) expect(JSON.stringify(sent)).toContain(remote);
+      expect(JSON.stringify(sent)).not.toContain('邮箱已隐藏');
+    }
+  });
+
   it('SDK 发送编号列表时原样保留 Git SSH 地址，同域邮箱仍触发隐私保护', async () => {
     const remote = 'git@code.example.org:team/repo.git';
     const original = JSON.stringify({ header: { title: { tag: 'plain_text', content: remote } },

@@ -11,6 +11,11 @@ const notice = '本条回复被飞书内容审核拦截，原回复未送达。�
 /** 自动标题不得包含邮箱、手机或证件信息，包括被截断的邮箱。 */
 export function privateCardTitle(title: string): string {
   const plain = title.replace(/\\/g, '');
+  // 引用旧回复时，标题可能只剩脱敏占位符或半截仓库路径。使用固定标题，不猜测主机，也不改正文。
+  if (/［邮箱已隐藏］:[\w.-]+\/[\w.-]/u.test(plain)
+    || (plain.endsWith('…') && /(?:^|[\s`])(?:ssh:\/\/)?git@[\w.-]+[:/][\w.-]+\//u.test(plain))) {
+    return 'Git SSH 仓库地址';
+  }
   return /@|mailto:/i.test(maskTechnicalReferences(plain))
     || /(?<!\d)(?:\+?86[ -]?)?1[3-9]\d{9}(?!\d)|(?:身份证|证件|护照).{0,8}\d/i.test(plain)
     ? '任务进度（个人资料已隐藏）' : title;
