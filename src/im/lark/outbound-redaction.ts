@@ -1,6 +1,13 @@
 /** 出站内容脱敏：只删除个人资料和凭据，不修改传给后台任务的原始输入。 */
 const email = /[\p{L}\p{N}._%+\-]+@[\p{L}\p{N}.\-]+(?:\.[\p{L}]{2,})?/gu;
 const versionedGitReference = /(?<![\p{L}\p{N}._%+@-])[\p{L}\p{N}._-]+\/v?\d+(?:\.\d+){1,3}@[a-f\d]{7,40}(?![\p{L}\p{N}._%+@-])/giu;
+// 仅豁免带命名空间和 .git 后缀的 SSH 仓库地址，单独的 git@域名仍按邮箱处理。
+const gitHost = /git@(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}/.source;
+const gitSshReference = new RegExp(
+  String.raw`(?<![\p{L}\p{N}._%+@:/-])(?:${gitHost}:|ssh://${gitHost}(?::\d{1,5})?/)` +
+  /(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*\/)+[a-zA-Z0-9_][a-zA-Z0-9_.-]*\.git(?=$|[\s`'"*<>)\],;，。；、）】])/.source,
+  'gu',
+);
 // 仅识别有 scope 的 npm 包，以及常用标签或数字版本；邮箱域名和截断后缀不属于例外。
 const scopedNpmReference = /(?<![\p{L}\p{N}._%+@-])@[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*(?:@(?:latest|next|canary|alpha|beta|rc|stable|nightly|dev|[~^]?v?\d+(?:\.\d+){0,2}(?:-[a-z0-9-]+(?:\.[a-z0-9-]+)*)?(?:\+[a-z0-9-]+(?:\.[a-z0-9-]+)*)?))?(?![\p{L}\p{N}._%+@~^/-]|…)/gu;
 const mobile = /(?<!\d)(?:\+?86[ -]?)?1[3-9]\d[ -]?\d{4}[ -]?\d{4}(?!\d)/g;
@@ -17,9 +24,10 @@ export function maskVersionedGitReferences(text: string): string {
   return text.replace(versionedGitReference, value => ' '.repeat(value.length));
 }
 
-/** 邮箱和标题判定共用等长遮罩；命令、代码块、链接中的 npm 包引用保持原始字节。 */
+/** 邮箱和标题判定共用等长遮罩，保持技术引用前后其他邮箱的原始位置。 */
 export function maskTechnicalReferences(text: string): string {
-  return maskVersionedGitReferences(text).replace(scopedNpmReference, value => ' '.repeat(value.length));
+  const gitMasked = text.replace(gitSshReference, value => ' '.repeat(value.length));
+  return maskVersionedGitReferences(gitMasked).replace(scopedNpmReference, value => ' '.repeat(value.length));
 }
 
 /** 标记式替换不会保留仍可识别的邮箱域名或完整号码。 */

@@ -74,6 +74,8 @@ botmux 可以管理 CLI 无关的自定义 Skill Registry，并按 bot 配置在
 
 ### 实时流式卡片
 
+- 飞书正文和卡片标题会保留完整的 Git SSH 地址，例如 `git@code.example.org:team/repo.git` 和 `ssh://git@code.example.org/team/repo.git`。单独的 `git@code.example.org` 仍按邮箱脱敏。
+
 每轮对话一张实时更新的飞书卡片，是你在手机/飞书上感知并操控 CLI 的主窗口：
 
 - **终端画面实时截图刷新到卡片**（xterm 无头渲染成图，原样还原 CLI 的 TUI）；可一键「显示 / 隐藏输出」「导出文字」「上下翻屏」

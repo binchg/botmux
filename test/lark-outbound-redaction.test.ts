@@ -3,6 +3,30 @@ import { describe, expect, it } from 'vitest';
 import { redactOutboundContent, redactOutboundText } from '../src/im/lark/outbound-redaction.js';
 
 describe('出站正文自动脱敏', () => {
+  it.each([
+    'git@code.example.org:team/repo_name.git',
+    'git@github.com:owner/sub-group/my.repo.git',
+    'ssh://git@code.example.org/team/repo.git',
+    'ssh://git@code.example.org:2222/team/repo.git',
+  ])('保留完整 SSH 仓库地址，同行邮箱继续隐藏：%s', (remote) => {
+    const text = `1. ${remote}\n\`git clone ${remote}\`，联系 alice@example.org`;
+    const safe = text.replace('alice@example.org', '［邮箱已隐藏］');
+    expect(redactOutboundText(text)).toBe(safe);
+    expect(redactOutboundText(safe)).toBe(safe);
+  });
+
+  it.each([
+    'git@code.example.org',
+    'git@code.example.org:team/repo.gitx',
+    'git@code.example.org:team/repo.git@example.org',
+    'alice@code.example.org:team/repo.git',
+    'mygit@code.example.org:team/repo.git',
+    'https://git@code.example.org/team/repo.git',
+    'mailto:git@code.example.org:team/repo.git',
+  ])('普通邮箱、截断引用和非 SSH 链接不放行：%s', (text) => {
+    expect(redactOutboundText(text)).not.toContain('@code.example.org');
+  });
+
   it('邮箱、手机号、证件尾号和明确标注的姓名均从原文副本移除', () => {
     const original = '联系 test.person@example.invalid，+86 138 0013 8000，1234 身份证尾号，姓 a 名 a，姓名：张三';
     const text = redactOutboundText(original);

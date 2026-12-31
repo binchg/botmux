@@ -31,6 +31,18 @@ async function request(content: string, failures: number[] = [], options: Record
 }
 
 describe('出站标题隐私', () => {
+  it('SDK 发送编号列表时原样保留 Git SSH 地址，同域邮箱仍触发隐私保护', async () => {
+    const remote = 'git@code.example.org:team/repo.git';
+    const original = JSON.stringify({ header: { title: { tag: 'plain_text', content: remote } },
+      elements: [{ tag: 'markdown', content: `1. ${remote}\n2. git clone ${remote}` }] });
+    const { calls } = await request(original);
+    expect(calls[0].data.content).toBe(original);
+    const mixed = original.replaceAll(remote, `${remote} git@code.example.org`);
+    const safe = JSON.parse(privateCardContent(mixed));
+    expect(safe.header.title.content).toBe('任务进度（个人资料已隐藏）');
+    expect(safe.elements[0].content).toContain(`${remote} ［邮箱已隐藏］`);
+  });
+
   it('SDK 出站保留 npm 命令标题与正文，旁边的真实邮箱仍触发脱敏', async () => {
     const command = 'npm i -g @bytedance-dev/xgit@latest --registry=https://bnpm.byted.org';
     const original = JSON.stringify({ header: { title: { tag: 'plain_text', content: command } },
