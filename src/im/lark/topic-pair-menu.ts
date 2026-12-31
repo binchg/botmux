@@ -12,6 +12,20 @@ type Efforts = Record<string, string[]>;
 type Snapshot = { base: string; efforts?: Efforts; field?: string; until?: number };
 const cards = new Map<string, Snapshot>();
 
+/** 飞书单选可能由旧版或表单回调包裹。只规范化选项，绝不从控件中提取操作者或聊天身份。 */
+export function normalizeCardSelection(data: any) {
+  const action = data?.action;
+  if (!action) return data;
+  let value = action.value;
+  if (typeof value === 'string' && value.length < 4096) {
+    try { value = JSON.parse(value); } catch { return data; }
+  }
+  if (!['paired_model', 'session_model_open', 'session_model_set', 'new_session_model_set'].includes(value?.action)) return data;
+  const raw = action.option ?? (Array.isArray(action.options) && action.options.length === 1 ? action.options[0] : undefined);
+  const option = typeof raw?.value === 'string' ? raw.value : raw;
+  return { ...data, action: { ...action, value, option } };
+}
+
 function picker(s: ModelSelection, field: string, efforts?: Efforts, pending?: string) {
   const current = selectedKey(s);
   const model = field === 'model', fast = field === 'serviceTier';
@@ -65,4 +79,24 @@ export function togglePairedMenu(id: string, s: ModelSelection, field?: string) 
   cached.field = field;
   cached.until = Date.now() + 60_000;
   return { type: 'raw', data: JSON.parse(expandedCard(id, s) ?? cached.base) };
+}
+
+/** 进程升级后从本机器人已送达的消息恢复菜单；只还原可见正文，不使用飞书回读中的旧回调。 */
+export async function recoverPairedMenu(app: string, chat: string, id: string, selection: ModelSelection, field: string) {
+  if (cards.has(id)) return;
+  const { getMessageDetail } = await import('./client.js');
+  const result = await getMessageDetail(app, id);
+  const message = result?.items?.find((m: any) => m.message_id === id && m.chat_id === chat && m.msg_type === 'interactive');
+  if (!message) return;
+  const card = JSON.parse(message.body.content), elements = card.body?.elements;
+  if (card.schema !== '2.0' || !Array.isArray(elements) || elements.at(-1)?.tag !== 'column_set') return;
+  const label = elements.at(-1).columns?.[0]?.elements?.[0]?.content;
+  if (typeof label !== 'string') return;
+  const rows = elements.slice(0, -1).filter(row => row.tag === 'hr' || row.tag === 'markdown');
+  rows.push(pairedFooter(selection, label.replace(/<\/?font[^>]*>/gi, '')));
+  const header = card.header?.title?.content;
+  const base = JSON.stringify({ schema: '2.0', config: { update_multi: true }, body: { elements: rows },
+    ...(header ? { header: { title: text(header), template: card.header.template } } : {}) });
+  if (!cards.has(id)) savePairedCard(id, base);
+  return togglePairedMenu(id, selection, field);
 }

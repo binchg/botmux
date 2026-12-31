@@ -198,6 +198,36 @@ it('镜像副本不含通用审批入口，仅 Codex 显示 Fast，四个 TraeX 
   }
 });
 
+it('双端文字切换共用同一会话，独立切换不触发模型，后续任务正常转交', async () => {
+  await peer.receive(input('peer', 'om_switch'));
+  await host.drain();
+  const root = answers[0].ctx.anchor, app = pair.host.app, id = 'existing';
+  writeFileSync(join(dir, 'sessions-' + app + '.json'), JSON.stringify({ [id]: {
+    sessionId: id, rootMessageId: root, larkAppId: app, chatId: pair.host.chat, status: 'active', cliId: 'codex-app' } }));
+  writeSessionModel(dir, id, { model: 'gpt-6.3-astra', executor: 'codex-app', effort: 'xhigh', serviceTier: 'priority' });
+  const levels = [{ reasoningEffort: 'xhigh' }, { reasoningEffort: 'max' }];
+  vi.spyOn(menus, 'cardModelCatalog').mockReturnValue({ mode: 'codex', expires: Date.now() + 10000, models: [
+    { model: 'gpt-6.2-sol', id: 'traex:gpt-6.2-sol', executor: 'traex', companyRoute: true, defaultReasoningEffort: 'max', supportedReasoningEfforts: levels },
+    { model: 'gpt-6.2-sol', executor: 'codex-app', defaultReasoningEffort: 'xhigh', supportedReasoningEfforts: levels, serviceTiers: [{ id: 'priority' }] },
+  ] });
+  const ext = input('peer', 'om_cmd', 'om_switch');
+  ext.message.content = JSON.stringify({ text: '切换到 TraeX 6.2 sol XH' });
+  await peer.receive(ext);
+  await host.drain();
+  await peer.drain();
+  expect(readSessionModel(dir, id)).toMatchObject({ executor: 'traex', effort: 'xhigh', serviceTier: 'default' });
+  const local = input('host', 'om_cmd2', root);
+  local.message.content = JSON.stringify({ text: '切换到 Codex 6.2 sol XH Fast ON' });
+  expect(await host.receive(local, root)).toBe(true);
+  expect(readSessionModel(dir, id)).toMatchObject({ executor: 'codex-app', serviceTier: 'priority' });
+  expect(answers).toHaveLength(1);
+  await peer.receive(input('peer', 'om_more', 'om_switch'));
+  // 跟帖排在上一条切换指令的双端确认之后。
+  await peer.drain();
+  await host.drain();
+  expect(answers).toHaveLength(2);
+});
+
 it('普通进度只传正文，最终卡在同一页脚展开一项，固定选模不再重复投递准入通知', async () => {
   await peer.receive(input('peer', 'om_first'));
   await host.drain();

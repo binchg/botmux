@@ -107,12 +107,12 @@ export function pairCardAction(store: TopicPairStore, data: any) {
 }
 
 /** 只有主端能写模型设置。复用实时目录校验，拒绝旧菜单在切换后打开 Fast。 */
-export async function applyPairedChoice(store: TopicPairStore, job: Pending): Promise<string | undefined> {
+export async function applyPairedChoice(store: TopicPairStore, job: Pick<Pending, 'topic' | 'content'>): Promise<string | undefined> {
   const { host } = store.pair;
   const session = sessionFor(store, job.topic);
   if (!session || !getBot(host.app).resolvedAllowedUsers.includes(host.owner)) throw new Error('pair_no_session');
   const dir = config.session.dataDir, id = session.sessionId;
-  const { field, value, current, pending } = JSON.parse(job.content.body);
+  const { field, value, current, pending, effort, serviceTier } = JSON.parse(job.content.body);
   const active = getActiveSessionsRegistry();
   const ds = active?.get(sessionKey(session.rootMessageId, host.app));
   // 跟主端共用一次认领和原截止时间，启动之后的旧回调不能改下一轮，更不能再执行首条消息。
@@ -142,7 +142,8 @@ export async function applyPairedChoice(store: TopicPairStore, job: Pending): Pr
     effort: !next.companyRoute && old.executor === next.executor && next.supportedReasoningEfforts.some(e => e.reasoningEffort === old.effort)
       ? old.effort : next.defaultReasoningEffort,
     serviceTier: old.serviceTier === 'priority' && next.serviceTiers?.some(t => t.id === 'priority') ? 'priority' : 'default' } : { [field]: value };
-  const selection = validateModelSelection(patch, models, old);
+  const selection = validateModelSelection({ ...patch, ...(effort ? { effort } : {}),
+    ...(serviceTier ? { serviceTier } : {}) }, models, old);
   const setupCard = pending && await import('./codex-topic-start.js');
   if (pending && !waiting()) return '启动卡已过期，请使用最新回复。';
   if (sessionFor(store, job.topic)?.sessionId !== id) throw new Error('pair_stale_topic');

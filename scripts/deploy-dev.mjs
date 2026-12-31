@@ -140,7 +140,8 @@ function main() {
   // 同机还承载活跃会话；限制门禁并发，避免调度延迟污染缓存和进程时序断言。
   run('corepack', ['pnpm', 'exec', 'vitest', 'run', '--project', 'unit', '--maxWorkers', '4',
     'test/session-card-customization.test.ts', 'test/session-model-card-status.test.ts', 'test/session-model-card-refresh.test.ts',
-    'test/codex-more-menu.test.ts', 'test/topic-pair.test.ts', 'test/topic-pair-ui.test.ts', 'test/company-traex.test.ts', 'test/deploy-target.test.ts',
+    'test/codex-more-menu.test.ts', 'test/topic-pair.test.ts', 'test/topic-pair-ui.test.ts', 'test/topic-pair-switch.test.ts',
+    'test/company-traex.test.ts', 'test/deploy-target.test.ts',
     'test/external-dm-access.test.ts',
     'test/session-card-statistics.test.ts', 'test/agent-plan-workday-budget.test.ts',
     'test/agent-plan-billing.test.ts', 'test/session-agent-plan.test.ts', 'test/session-agent-plan-card.test.ts',

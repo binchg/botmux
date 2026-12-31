@@ -8,8 +8,9 @@ import { digest, readTopicPair, TopicPairStore, type Endpoint, type Pending, typ
 import { observeTopicReplies } from '../../services/topic-pair-events.js';
 import { answerContent, instantSummary, pairedUserContent, uploadPairContent } from './topic-pair-content.js';
 import { activePairSelection, applyPairedChoice, pairCardAction, pairedEfforts, peerReplyCard, sessionFor } from './topic-pair-card.js';
-import { expandedCard, savePairedCard } from './topic-pair-menu.js';
+import { expandedCard, savePairedCard, recoverPairedMenu } from './topic-pair-menu.js';
 import { updateMessage } from './client.js';
+import { pairedCommand, switchByText } from './topic-pair-switch.js';
 import { dispatchSessionMessage } from './regular-group-continuation.js';
 import { canTalk } from './event-access.js';
 import { parseEventMessage } from './message-parser.js';
@@ -43,7 +44,7 @@ export class PairRuntime {
   }
 
   /** 外部入口只接受列入本群名单的两端账号。消息可转入同一工作线程，不代理管理命令或权限变更。 */
-  async receive(ctx: IncomingMessageContext, hostAnchor?: string): Promise<void> {
+  async receive(ctx: IncomingMessageContext, hostAnchor?: string): Promise<boolean | undefined> {
     const { message, sender, chatId, messageId } = ctx;
     const { app, chat, users } = this.endpoint;
     const actor = sender?.sender_id?.open_id;
@@ -51,21 +52,31 @@ export class PairRuntime {
       || !actor || !users.includes(actor) || !canTalk(app, chat, actor) || !messageId
       || Number(message.create_time) < this.store.pair.since || !this.enabled()) return;
     const anchor = hostAnchor || message.root_id || message.parent_id || messageId;
+    let consumed = false;
     const work = this.input.then(async () => {
       await verifyEndpoint(this.endpoint);
       const { parsed } = parseEventMessage(ctx.data);
-      if (this.side === 'peer' && /^\s*(?:@\S+\s+)*\//u.test(parsed.content)) {
+      const content = await pairedUserContent(this.store.dir, app, message);
+      const command = pairedCommand(content);
+      if (this.side === 'peer' && !command && /^\s*(?:@\S+\s+)*\//u.test(parsed.content)) {
         await this.notice(messageId, '管理命令请在雪球原话题中使用。');
         return;
       }
-      const content = await pairedUserContent(this.store.dir, app, message);
-      this.store.enqueue({ kind: 'user', side: this.side, anchor, origin: messageId, sender: actor, content });
+      const key = this.store.enqueue({ kind: 'user', side: this.side, anchor, origin: messageId, sender: actor, content });
+      if (this.side === 'host' && command && key) {
+        const status = await switchByText(this.store, this.store.topic('host', anchor)!, command);
+        if (status) {
+          consumed = true;
+          await this.switchReceipt(anchor, status);
+        }
+      }
     });
     this.input = work.catch(() => {});
     try { await work; } catch {
       logger.warn('[topic-pair] 入站消息未能同步，未在副端创建会话');
       await this.notice(messageId, '本条未同步，请核对群成员、消息类型或附件后重试。').catch(() => {});
     }
+    return consumed;
   }
 
   answer(app: string, anchor: string, id: string, type: string, body: string) {
@@ -86,6 +97,15 @@ export class PairRuntime {
   private async notice(anchor: string, text: string) {
     return getBotClient(this.endpoint.app).im.v1.message.reply({ path: { message_id: anchor },
       data: { msg_type: 'text', content: JSON.stringify({ text }), reply_in_thread: true } });
+  }
+
+  /** 两个聊天入口都可查到选模结果，确认文本不会再次触发模型。 */
+  private async switchReceipt(root: string, status: string) {
+    const res = await this.notice(root, status);
+    const id = res.data?.message_id;
+    if (!id || res.code !== 0) throw new Error('pair_switch_receipt');
+    this.store.enqueue({ kind: 'answer', side: 'host', origin: id, anchor: root,
+      content: { type: 'interactive', surface: 'progress', body: JSON.stringify([status]) } });
   }
 
   /** 同一传输的重试使用相同 UUID。禁止将已撤回话题的跟帖降级为群顶层消息。 */
@@ -110,7 +130,11 @@ export class PairRuntime {
     const { kind, content } = job;
     if (kind === 'select') {
       if (!this.store.dispatch(job)) return;
-      const status = await applyPairedChoice(this.store, job).catch(() => '设置未生效，请在最新回复上重新选择。');
+      const status = await applyPairedChoice(this.store, job).catch(error => {
+        const code = error instanceof Error && /^(pair_|unsupported_)[a-z_]+$/.test(error.message) ? error.message : 'unavailable';
+        logger.warn(`[topic-pair] 模型切换未生效 seq=${job.seq} reason=${code}`);
+        return '设置未生效，请在最新回复上重新选择，或发送「切换到 Kimi Max」等明确指令。';
+      });
       if (!status) return;
       const body = JSON.stringify({ text: status });
       const id = await this.deliver(job, 'text', body);
@@ -130,6 +154,13 @@ export class PairRuntime {
     if (content.type === 'interactive') savePairedCard(messageId, body, content.efforts);
     if (this.side !== 'host' || kind !== 'user') return;
     const anchor = this.store.root(job.topic, 'host')!;
+    const command = pairedCommand(content);
+    if (command && sessionFor(this.store, job.topic)) {
+      if (!this.store.dispatch(job)) return;
+      const status = await switchByText(this.store, job.topic, command);
+      await this.switchReceipt(anchor, status ?? '会话尚未就绪，请使用启动卡选择模型。');
+      return;
+    }
     const data = {
       sender: { sender_type: 'user', sender_id: { open_id: owner } },
       message: { chat_id: chat, chat_type: 'group', message_id: messageId, root_id: anchor === messageId ? undefined : anchor,
@@ -184,12 +215,30 @@ export async function peerInput(ctx: IncomingMessageContext): Promise<boolean> {
   return true;
 }
 export async function hostInput(ctx: IncomingMessageContext, anchor: string) {
-  if (runtime?.side === 'host' && runtime.endpoint.chat === ctx.chatId) await runtime.receive(ctx, anchor);
+  if (runtime?.side === 'host' && runtime.endpoint.chat === ctx.chatId) return runtime.receive(ctx, anchor);
 }
 export function peerChoice(app: string, data: any) {
   if (data?.action?.value?.action !== 'paired_model') return;
   if (runtime?.side !== 'peer' || runtime.endpoint.app !== app || !runtime.enabled()) {
     return { toast: { type: 'error', content: '配对已失效' } };
   }
-  return pairCardAction(runtime.store, data);
+  return handlePeerSelection(runtime.store, data);
+}
+
+/** 快照恢复只在原回调通过身份、话题与卡片校验后执行。诊断不记录消息正文、用户 ID 或回调凭据。 */
+export async function handlePeerSelection(store: TopicPairStore, data: any) {
+  const result = pairCardAction(store, data);
+  const { field } = data.action.value;
+  if (field === 'menu' && result.toast.content.startsWith('此菜单已失效')) {
+    const id = data.context?.open_message_id ?? data.open_message_id;
+    const selection = activePairSelection(store, store.topic('peer', id)!);
+    if (selection && store.db.prepare("SELECT 1 FROM jobs WHERE dest='peer' AND sent=?").get(id)) {
+      const card = await recoverPairedMenu(store.pair.peer.app, store.pair.peer.chat, id, selection, data.action.option)
+        .catch(() => undefined);
+      if (card) return { card };
+    }
+  }
+  const kind = ['menu', 'model', 'effort', 'serviceTier', 'start'].includes(field) ? field : 'unknown';
+  logger.info(`[topic-pair] 选模回调 field=${kind} result=${result.toast.type}`);
+  return result;
 }

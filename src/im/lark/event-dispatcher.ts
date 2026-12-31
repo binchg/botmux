@@ -9,6 +9,7 @@ import { claimMessageOnce } from '../../services/seen-message-store.js';
 import { handleIncomingMessage } from './event-incoming-message.js';
 import { startTopicPair, peerChoice } from './topic-pair.js';
 import { recordTopicReply } from '../../services/topic-pair-events.js';
+import { normalizeCardSelection } from './topic-pair-menu.js';
 import { setBotOpenId, writeBotInfoFile, ensureBotOpenId, probeBotOpenId } from './event-bot-identity.js';
 import { checkRequiredScopes } from './event-scope-check.js';
 import { CHAT_CACHE_TTL, getGroupStats } from './event-group-stats.js';
@@ -56,7 +57,7 @@ export function startLarkEventDispatcher(larkAppId: string, larkAppSecret: strin
     // 订阅对应事件。注意：评论事件是 per-文档 推送（订阅时按 file_token 注册）。
     'drive.file.comment_add_v1': (data: any) => handleCommentEventAckSafe(data, larkAppId, handlers),
     'drive.notice.comment_add_v1': (data: any) => handleCommentEventAckSafe(data, larkAppId, handlers),
-    'card.action.trigger': (data: any) => handleCardActionAckSafe(data, larkAppId, handlers),
+    'card.action.trigger': (data: any) => handleCardActionAckSafe(normalizeCardSelection(data), larkAppId, handlers),
     // 表情回复事件——一旦在开发者后台订阅了 reaction，SDK 每收到一次都会因
     // 没有 handler 打 "no im.message.reaction.created_v1 handle" 警告刷屏。
     // botmux 不消费表情事件，注册显式 no-op 把这条噪声静默掉。

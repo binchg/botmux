@@ -150,7 +150,7 @@ export async function handleHumanMessage(context: IncomingMessageContext): Promi
         }
 
         // 只补发已经通过权限检查的真实用户追加消息，补发自身不会进入此路径。
-        await hostInput(context, routing.anchor);
+        if (await hostInput(context, routing.anchor)) return;
         void maybeMirrorThreadUserMessage(larkAppId, message, senderType, senderOpenId ?? '', ownsSession);
 
         const promptOverride = summaryCommandTriggered && summaryCommandMatch
