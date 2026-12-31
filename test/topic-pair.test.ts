@@ -8,6 +8,11 @@ import { TopicPairStore, readTopicPair, type TopicPair } from '../src/services/t
 import { PairRuntime } from '../src/im/lark/topic-pair.js';
 import { answerContent } from '../src/im/lark/topic-pair-content.js';
 import { pairedControls, pairCardAction } from '../src/im/lark/topic-pair-card.js';
+import { readSessionModel, writeSessionModel } from '../src/services/session-model-store.js';
+import * as menus from '../src/services/codex-card-models.js';
+import * as client from '../src/im/lark/client.js';
+import * as workers from '../src/core/worker-pool.js';
+import { sessionKey } from '../src/core/types.js';
 
 const pair: TopicPair = {
   host: { app: 'cli_internal', chat: 'oc_one', owner: 'ou_one', users: ['ou_one'] },
@@ -47,6 +52,7 @@ beforeEach(() => {
   peer = new PairRuntime(new TopicPairStore(dir, pair), 'peer', handlers);
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   host.store.db.close(); peer.store.db.close(); config.session.dataDir = original;
   rmSync(dir, { recursive: true, force: true });
 });
@@ -66,6 +72,8 @@ it('外部发起、内部回答、外部跟帖只执行一次，回复与两侧�
   await host.drain();
   expect(answers).toHaveLength(1);
   const root = answers[0].ctx.anchor;
+  expect(host.store.peerSource(pair.host.app, pair.host.chat, root)).toBe(pair.peer.app);
+  expect(host.store.peerSource(pair.host.app, 'oc_other', root)).toBeUndefined();
   expect(answers[0].seed).toBe(true);
   expect(answers[0].ctx.larkAppId).toBe(pair.host.app);
   host.answer(pair.host.app, root, 'om_answer', 'interactive', card);
@@ -90,6 +98,7 @@ it('原会话首次追问创建配对，重启后引用副本仍回到该会话�
   sessions.add('om_old');
   host.answer(pair.host.app, 'om_old', 'om_previous', 'interactive', card);
   await host.receive(input('host', 'om_follow', 'om_old'), 'om_old');
+  expect(host.store.peerSource(pair.host.app, pair.host.chat, 'om_old')).toBeUndefined();
   peer.store.db.close();
   peer = new PairRuntime(new TopicPairStore(dir, pair), 'peer', handlers);
   await peer.drain();
@@ -136,6 +145,44 @@ it('卡片确认按真实消息绑定，非授权点击、错误群和未绑定�
   expect(pairCardAction(peer.store, { ...event, context: { ...event.context, open_chat_id: 'oc_other' } }).toast.type).toBe('error');
   expect(pairCardAction(peer.store, event).toast.type).toBe('info');
   expect(host.store.claim('host')?.kind).toBe('select');
+});
+
+it('首次开工前没有 cliId 时显示选模，修改首轮参数，拒绝迟到的启动卡回调', async () => {
+  await peer.receive(input('peer', 'om_first'));
+  await host.drain();
+  const root = answers[0].ctx.anchor, app = pair.host.app, id = 'new-topic';
+  const pendingRepoSelection = { codexStart: { deadline: Date.now() + 30_000 }, cardMessageId: 'om_setup' };
+  const session = { sessionId: id, rootMessageId: root, larkAppId: app, chatId: pair.host.chat, status: 'active', pendingRepoSelection };
+  const ds = { session, larkAppId: app, pendingRepo: true, repoCardMessageId: 'om_setup' };
+  writeFileSync(join(dir, 'sessions-' + app + '.json'), JSON.stringify({ [id]: session }));
+  writeSessionModel(dir, id, { model: 'glm-5.4-ap', executor: 'traex', effort: 'max', serviceTier: 'default' });
+  vi.spyOn(workers, 'getActiveSessionsRegistry').mockReturnValue(new Map([[sessionKey(root, app), ds as any]]));
+  vi.spyOn(menus, 'cardModelCatalog').mockReturnValue({ mode: 'codex', expires: Date.now() + 10000, models: [
+    { model: 'gpt-6.2-sol', id: 'traex:gpt-6.2-sol', executor: 'traex', companyRoute: true, defaultReasoningEffort: 'max',
+      supportedReasoningEfforts: [{ reasoningEffort: 'xhigh' }, { reasoningEffort: 'max' }] },
+  ] });
+  const update = vi.spyOn(client, 'updateMessage').mockResolvedValue(undefined);
+  host.answer(app, root, 'om_setup', 'interactive', JSON.stringify({ elements: [{ action: 'new_session_quick_start' }] }));
+  await peer.drain();
+  const first = send.mock.calls.at(-1)![0].data;
+  expect(first.content).toContain('立即开始');
+  expect(first.content).toContain('GLM 5.4 · max');
+  expect(first.content).not.toContain('Fast ON');
+  const select = JSON.parse(first.content).body.elements.find((node: any) => node.tag === 'column_set').columns[0].elements[0];
+  expect(select.options).toHaveLength(6);
+  const choose = (option: string) => pairCardAction(peer.store, { action: { value: select.behaviors[0].value, option },
+    context: { open_chat_id: pair.peer.chat, open_message_id: 'om_' + first.uuid }, operator: { open_id: 'ou_alt' } });
+  expect(choose('traex:gpt-6.2-sol').toast.type).toBe('info');
+  await host.drain();
+  expect(readSessionModel(dir, id)).toMatchObject({ executor: 'traex', model: 'gpt-6.2-sol', effort: 'max' });
+  expect(update).toHaveBeenCalledWith(app, 'om_setup', expect.stringContaining('traex:gpt-6.2-sol'));
+  expect(send.mock.calls.at(-1)![0].data.content).toContain('本轮已选');
+  await peer.drain();
+  ds.pendingRepo = false;
+  choose('glm-5.4-ap');
+  await host.drain();
+  expect(send.mock.calls.at(-1)![0].data.content).toContain('启动卡已过期');
+  expect(readSessionModel(dir, id)?.model).toBe('gpt-6.2-sol');
 });
 
 it('镜像副本不含通用审批入口，仅 Codex 显示 Fast，四个 TraeX 只开放指定档位', () => {

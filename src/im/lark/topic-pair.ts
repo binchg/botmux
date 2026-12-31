@@ -156,7 +156,8 @@ export function startTopicPair(app: string, handlers: EventHandlers) {
   const side = app === pair.host.app ? 'host' : app === pair.peer.app ? 'peer' : undefined;
   if (!side) return;
   const current = runtime = new PairRuntime(new TopicPairStore(dir, pair), side, handlers);
-  if (side === 'host') observeTopicReplies((...args) => current.answer(...args));
+  if (side === 'host') observeTopicReplies((...args) => current.answer(...args),
+    (app, chat, root) => current.enabled() ? current.store.peerSource(app, chat, root) : undefined);
   setInterval(() => { void current.drain().catch(() => logger.warn('[topic-pair] 本轮队列不可用')); }, 900).unref();
 }
 

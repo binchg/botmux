@@ -73,7 +73,8 @@ export function answerContent(type: string, body: string): PairContent | undefin
   const card = JSON.parse(body);
   const elements = card.body?.elements ?? card.elements;
   if (!Array.isArray(elements)) return;
-  if (body.includes('"new_session_quick_start"')) return { type: 'interactive', body: JSON.stringify(['已接入雪球，按当前设置启动。可在下方切换模型。']) };
+  if (body.includes('"new_session_quick_start"')) return { type: 'interactive', body: JSON.stringify(['已接入雪球。']) };
+  if (body.includes('"new_session_model_retry"')) return { type: 'interactive', body: JSON.stringify(['尚未启动，请在雪球重试模型配置。']) };
   if (card.schema !== '2.0' || /"action"\s*:\s*"(?:ask_|session_cancel|grant_|approve|session_stop)/u.test(body)) return;
   const lines = elements.flatMap((node: any) => {
     if (node.tag !== 'markdown' || node.text_size?.startsWith('notation') || typeof node.content !== 'string') return [];

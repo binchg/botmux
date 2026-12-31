@@ -1,6 +1,7 @@
 /** 原生 Codex 新话题确认卡。只在已开启等待且目录有效时启用，确认和超时共用一次启动。 */
 import { config } from '../../config.js';
-import { effectiveDefaultWorkingDir, findOncallChat, getBot } from '../../bot-registry.js';
+import { effectiveDefaultWorkingDir, findOncallChat, getBot, loadBotConfigs } from '../../bot-registry.js';
+import { peerTopicSource } from '../../services/topic-pair-events.js';
 import { sessionAnchorId, sessionKey, type DaemonSession } from '../../core/types.js';
 import { validateWorkingDir } from '../../core/working-dir.js';
 import { getActiveSessionsRegistry } from '../../core/worker-pool.js';
@@ -47,6 +48,22 @@ export function prepareCodexTopic(ds: DaemonSession, available: AvailableSession
   if (!folder || !folder.ok) return false;
   const models = menuModels(available);
   const explicit = readSessionModel(dir(), ds.session.sessionId);
+  // 副端配置为 TraeX 专用时保留其启动套餐。在主端校验实际目录，缺席位时保留选择页，不能静默扣 Codex。
+  const peer = !explicit && peerTopicSource(ds.larkAppId, ds.chatId, sessionAnchorId(ds));
+  if (peer) {
+    const origin = loadBotConfigs().find(b => b.larkAppId === peer);
+    if (!origin) throw new Error('pair_source_unavailable');
+    if (origin.env?.ARK_AGENT_PLAN_DENY_PERSONAL_CODEX === '1') {
+      const name = origin.env.ARK_AGENT_PLAN_DEFAULT_MODEL ?? origin.model;
+      const entry = models.find(m => m.companyRoute && m.executor === 'traex' && (m.configName ?? m.model) === name);
+      if (!entry) throw new Error('pair_model_unavailable');
+      const selection = validateModelSelection({ executor: 'traex', model: optionKey(entry),
+        effort: entry.defaultReasoningEffort, serviceTier: 'default' }, models);
+      writeSessionModel(dir(), ds.session.sessionId, selection);
+      state.codexStart = { workingDir: folder.resolvedPath, quick: false, recent: false };
+      return true;
+    }
+  }
   // 机器人和控制台自建会话直接用显式配置或机器人默认值，不沿用个人最近的选项。
   const s = ds.session;
   const quick = s.quoteTargetSenderIsBot === true || (!!s.creatorOpenId && !s.quoteTargetId && !ds.pendingSender && !ds.pendingRawInput);

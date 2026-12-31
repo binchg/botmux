@@ -81,6 +81,15 @@ export class TopicPairStore {
       return result.changes ? key : undefined;
     } catch (e) { this.db.exec('ROLLBACK'); throw e; }
   }
+  /** 只有副端创建并投递到主端的根消息沿用副端默认模型，主端新建及两端跟帖都不改选项。 */
+  peerSource(app: string, chat: string, root: string) {
+    const { host, peer } = this.pair;
+    if (host.app !== app || host.chat !== chat) return;
+    const topic = this.topic('host', root);
+    if (!topic || this.root(topic, 'host') !== root) return;
+    const origin = this.root(topic, 'peer');
+    if (origin && topic === digest('peer:' + origin)) return peer.app;
+  }
   /** 单话题有序，不让一个故障话题堵住别的会话。发送中崩溃沿用同一飞书 UUID。 */
   claim(side: Side, now = Date.now()): Pending | undefined {
     if (!this.db.prepare("SELECT 1 FROM jobs WHERE dest=? AND state='pending' AND due<=? LIMIT 1").get(side, now)) return;
