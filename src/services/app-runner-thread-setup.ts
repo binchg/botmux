@@ -17,9 +17,9 @@ export interface StartupBinding {
 /** 仅接管同一执行器的固定选择，混合路由、跨执行器迁移与权限变更仍交给原有流程。 */
 export function codexStartupBinding(request: SessionModelRequest | undefined, executor: ModelExecutor,
   mixed: boolean, trust: 'always' | 'review'): StartupBinding | undefined {
-  const traex = executor === 'traex' && request?.executor === 'traex' && dualAccount()
+  const company = (executor === 'traex' || executor === 'agent-plan-codex') && request?.executor === executor && dualAccount()
     && request.routingMode === 'fixed' && request.serviceTier === 'default';
-  if (!request || mixed || (!traex && executor !== 'codex-app') || (request.executor ?? executor) !== executor
+  if (!request || mixed || (!company && executor !== 'codex-app') || (request.executor ?? executor) !== executor
     || request.routingMode === 'adaptive' || (request.hookTrust && request.hookTrust !== trust)
     || !request.model || !request.effort || !['default', 'priority'].includes(request.serviceTier ?? '')) return;
   return { request };
@@ -45,7 +45,7 @@ function confirmBinding(binding: StartupBinding, result: JsonObject, trust: 'alw
   const wanted = binding.request;
   const executor = wanted.executor ?? 'codex-app';
   // TraeX 没有速度档位，部分版本不返回 serviceTier。两端都必须收到原生型号和推理强度。
-  const tier = executor === 'traex' ? serviceTier ?? 'default' : serviceTier;
+  const tier = executor === 'traex' || executor === 'agent-plan-codex' ? serviceTier ?? 'default' : serviceTier;
   if (typeof model !== 'string' || !model || !effort || !tier) return;
   const name = executor === 'traex' ? model.toLowerCase() : model;
   binding.selection = { executor, model: name, effort, serviceTier: tier, hookTrust: trust };
@@ -59,7 +59,7 @@ function confirmBinding(binding: StartupBinding, result: JsonObject, trust: 'alw
 export async function openRunnerThread(options: ThreadOptions): Promise<string> {
   const { args, executor, request, binding, hookTrust, threadId } = options;
   const wanted = binding?.request;
-  const shell = isAgentPlanRouteExecutor(executor) && options.plan ? agentPlanShell : { inherit: 'all' };
+  const shell = executor === 'agent-plan-codex' || isAgentPlanRouteExecutor(executor) && options.plan ? agentPlanShell : { inherit: 'all' };
   const params = {
     cwd: args.cwd, model: wanted?.model ?? options.model, modelProvider: options.modelProvider,
     approvalPolicy: 'never', sandbox: 'danger-full-access', developerInstructions: runnerInstructions(options.instructions, executor),

@@ -1,9 +1,10 @@
-/** 个人 Codex 与公司 TraeX 的手动双入口。模型目录和凭据按机器人隔离，不参与自动降级。 */
+/** 原生 Codex、Ark Codex 和 TraeX 手动选模。模型目录和凭据按机器人隔离，不参与自动降级。 */
 import { readFileSync, lstatSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { getBot, loadBotConfigs } from '../bot-registry.js';
 import { agentPlanProcessEnv, executorLabel } from './agent-plan-provider.js';
+import { arkMenu, arkName, checkArkChoice } from './ark-codex-menu.js';
 import { fetchTraexCatalog, type TraexCatalogModel } from './traex-model-catalog.js';
 import type { AvailableSessionModel } from './session-model-selection.js';
 import type { ModelSelection } from './session-model-store.js';
@@ -71,15 +72,17 @@ export function companyChoices(rows: TraexCatalogModel[]): AvailableSessionModel
 /** 个人入口保留原能力。公司目录探测失败只隐藏企业选项，不替用户改选另一账户。 */
 export async function withCompanyChoices(models: AvailableSessionModel[], env: NodeJS.ProcessEnv, cwd = process.cwd()) {
   if (!dualAccount(env)) return models;
-  const company = await fetchTraexCatalog(env.TRAEX_APP_SERVER_BIN, cwd, companyEnv(env)).then(companyChoices, () => []);
+  const [ark, company] = await Promise.all([arkMenu(env),
+    fetchTraexCatalog(env.TRAEX_APP_SERVER_BIN, cwd, companyEnv(env)).then(companyChoices, () => [])]);
   const native = models.filter(m => nativeModels.includes(m.configName ?? m.model));
-  return [...native.map(m => ({ ...m, executor: 'codex-app' as const, id: m.configName ?? m.model,
+  return [...ark, ...native.map(m => ({ ...m, executor: 'codex-app' as const, id: m.configName ?? m.model,
     defaultReasoningEffort: m.supportedReasoningEfforts.some(e => e.reasoningEffort === 'xhigh') ? 'xhigh' : m.defaultReasoningEffort })), ...company];
 }
 
 /** 运行前再次核验执行器、模型和速度。拒绝非本套餐型号以及跨账户自动接续。 */
 export function checkAccountChoice(choice?: ModelSelection, env = process.env) {
   if (!dualAccount(env) || !choice) return;
+  if (choice.executor === 'agent-plan-codex') return checkArkChoice(choice, env);
   if (choice.executor === 'traex') {
     if (!names.has(choice.model) || !(choice.effort === 'max' || (choice.model === sol && choice.effort === 'xhigh'))
       || choice.serviceTier === 'priority' || choice.routingMode !== 'fixed') throw new Error('模型或推理档位不可用');
@@ -102,12 +105,12 @@ export function companyInstructions(env = process.env): string {
 /** 启动和切回公司线程时都应用同一份显式工作偏好，原生 Codex 仍读原配置。 */
 export function runnerInstructions(base: string, executor: ModelSelection['executor']) {
   const identity = `Botmux executor: ${executorLabel(executor)}`;
-  return [identity, base, executor === 'traex' && companyInstructions()].filter(Boolean).join('\n\n');
+  return [identity, base, (executor === 'traex' || executor === 'agent-plan-codex') && companyInstructions()].filter(Boolean).join('\n\n');
 }
 
 /** 老线程可能保留切换前的说明。只附上本次 turn/start 的路由参数，不读取期望值和账户信息。 */
 export function turnRouteHint(executor: ModelSelection['executor'], model?: string, effort?: string): string {
-  if (!dualAccount() || (executor !== 'traex' && executor !== 'codex-app')) return '';
+  if (!dualAccount() || (executor !== 'traex' && executor !== 'codex-app' && executor !== 'agent-plan-codex')) return '';
   const fields = [`executor=${executorLabel(executor)}`];
   if (model && /^[\w.-]{1,120}$/.test(model)) fields.push(`model=${model}`);
   if (effort && /^[a-z]{1,15}$/.test(effort)) fields.push(`effort=${effort}`);
@@ -116,6 +119,7 @@ export function turnRouteHint(executor: ModelSelection['executor'], model?: stri
 
 /** 手机选项只展示可辨认的型号，回调和计费仍使用原始模型 ID 与执行器。 */
 export function shortModelName(id: string, executor?: string): string {
+  if (executor === 'agent-plan-codex' || id.startsWith('ark:')) return 'Ark ' + (arkName(id) ?? id);
   const key = id.toLowerCase().replace(/^traex:/, '');
   if (key === sol && (executor === 'traex' || id.startsWith('traex:'))) return names.get(sol)!;
   return (key === sol ? undefined : names.get(key)) ?? id.replace(/^gpt-/, 'Codex ').replace(/-(astra|sol)$/, (_, variant: string) =>
@@ -134,19 +138,20 @@ export function accountOption(models: AvailableSessionModel[], key: string) {
 /** 确认页和目录页不向没有速度档位的模型展示 Fast。 */
 export function selectionSummary(selection: ModelSelection) {
   const name = shortModelName(selection.model, selection.executor);
-  const tier = selection.executor === 'traex' ? '' : ' · Fast ' + (selection.serviceTier === 'priority' ? 'ON' : 'OFF');
+  const tier = selection.executor === 'traex' || selection.executor === 'agent-plan-codex' ? '' : ' · Fast ' + (selection.serviceTier === 'priority' ? 'ON' : 'OFF');
   return name + ' · ' + selection.effort + tier;
 }
 
 /** 状态行和回复页脚共用短名，保留同名型号的执行器区别。菜单值与真实请求使用原始 ID。 */
 export function compactAccountModel(selection: ModelSelection, footer = false): string {
+  const ark = selection.executor === 'agent-plan-codex';
   const tx = selection.executor === 'traex';
   const id = selection.model.toLowerCase().replace(/-ap$/, '');
-  const model = id === sol ? '6.2s' : id === 'gpt-6.3-astra' ? '6.3a'
+  const model = ark ? arkName(id) ?? id.replace(/[^\w.-]/g, '') : id === sol ? '6.2s' : id === 'gpt-6.3-astra' ? '6.3a'
     : names.get(id) ?? names.get(id + '-ap') ?? id.replace(/[^\w.-]/g, '');
   const levels: Record<string, string> = { xhigh: 'XH', high: 'H', medium: 'M', low: 'L', max: 'Max', ultra: 'U' };
   const level = levels[selection.effort] ?? selection.effort.replace(/[^a-z]/gi, '');
   const fast = selection.serviceTier === 'priority' ? '√' : selection.serviceTier === 'default' ? '×' : '?';
-  const prefix = tx ? 'Tx' : 'Cx';
-  return prefix + (footer ? ' ' : ' · ') + model + (level ? ' ' + level : '') + (tx ? '' : ' F' + fast);
+  const prefix = ark ? 'Ark' : tx ? 'Tx' : 'Cx';
+  return prefix + (footer ? ' ' : ' · ') + model + (level ? ' ' + level : '') + (tx || ark ? '' : ' F' + fast);
 }

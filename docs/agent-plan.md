@@ -71,6 +71,15 @@ AFP 使用官方 Ark CLI 的 `usage plan`。将方舟授权配置在独立目录
 
 需要保护其他机器人当前安装时，经 `deploy:dev -- --bot <AppID> --isolated-target` 发布。构建输出以及版本存入该机器人的独立发布目录，验证远端提交后切换目标入口，回读其他机器人的 PID 和共享命令。
 
+## Codex 菜单前置 Ark
+
+原生 Codex 与 TraeX 共用菜单的机器人可按 AppID 单独启用 Ark。双端配对时只配置实际执行任务的主端。保留原来的新话题默认值和会话选择。Ark 在两端菜单排在前面，按当前目录最高档启动，不展示 Fast。可用 `切换到 Ark 6.2a`、`切换到 Ark 6.2s XH` 或 `切换到 Ark Kimi`。切换执行器时，当前任务保留原线程，新请求进入目标线程，再切回时恢复原线程。
+
+1. 用本机 `ark-connector plan get`、`proxy status`、`models codex` 确认员工席位、回环端点和可选档位。使用现有 Connector 专属的 Codex 配置，保留 `connector-codex.key` 的私有权限。不要替换个人 Codex 登录。
+2. 仅在主端设置与 AppID 一致的 `TRAEX_COMPANY_MENU_APP_ID`。在 `~/.botmux/providers/<AppID>/` 创建独立的 `ark-codex/`（0700）及 `ark-menu.json`（0600）。后者只含 `appId`、`root`（已有 Connector 套餐根目录）、`bin`（原生 Codex 绝对路径）、`endpoint`（本机回环 /v1 地址）、`seatHash`（席位 ID 的 SHA-256）与 `models`（已实测的原始 ID 数组）。不要写入密钥。
+3. 启动后回读模型列表，确认 `ark:` 前缀和最高档位。用隔离会话检查执行器为 `agent-plan-codex`，上游提供方为 `ark-agent-plan`。同一席位的 Ark 与 Tx 共用额度。估算费用只用于参考。
+4. 目录、代理或席位校验失败时暂停使用 Ark，不自动切换扣费来源。停用前先将相关会话切回可用入口，等当前任务结束，再移除私有菜单文件并定向重载。
+
 ## 员工个人席位
 
 为指定机器人设置 `ARK_AGENT_PLAN_BYTECLOUD_APP_ID`、本人席位 ID 的 SHA-256 `ARK_AGENT_PLAN_BYTECLOUD_SEAT_HASH`，以及私有的 `ARK_AGENT_PLAN_BYTECLOUD_ENDPOINTS_FILE`。接口文件提供 `origin`、`ownSeat`、`seatInfo`、`usage`、`catalog` 五个字段。面板用现有用户授权按分钟只读查询，每次确认本人席位与绑定匹配。受管接口地址、账号信息与令牌不进入源码或外发日志。官方 USD 月度窗口、席位与团队 Token/RPM/TPM 上限、模型倍率分别展示。缓存命中率采用线程输入中缓存读取的占比；回合速率仅在有同线程的输出增量时展示。账期预测为线性外推，至少有 24 小时且暂停使用旧快照推算。

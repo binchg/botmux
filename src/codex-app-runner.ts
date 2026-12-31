@@ -221,7 +221,7 @@ async function loadDefaultThreadModel(): Promise<void> {
     defaultThreadEffort = activeExecutor === 'traex' && adaptivePolicy ? 'xhigh' : config.model_reasoning_effort;
     defaultServiceTier = config.service_tier ?? (activeExecutor === 'traex' ? 'default' : undefined);
   } catch (err: any) {
-    if (planRoot) throw err;
+    if (planRoot || activeExecutor === 'agent-plan-codex') throw err;
     if (process.env.BOTMUX_CODEX_APP_DEBUG === '1') {
       writeLine(`[codex-app] default model config unavailable: ${err?.message ?? err}`);
     }

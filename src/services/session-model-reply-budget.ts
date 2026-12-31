@@ -9,6 +9,7 @@ import { agentPlanRoot, isAgentPlanExecutor } from './agent-plan-provider.js';
 import { withSessionModelDisplay, type SessionModelDisplay } from './session-model-display.js';
 import { getSession } from './session-store.js';
 import { cardModelCatalog, codexMenuSession } from './codex-card-models.js';
+import { arkName } from './ark-codex-menu.js';
 import { compactAccountModel, dualCardEnv, nativeModels } from './company-traex.js';
 import { readSessionModelRuntime } from './session-model-store.js';
 
@@ -108,7 +109,8 @@ export function formatSessionModelReplyParts(dir: string, id: string, content: s
       try {
         const runtime = readSessionModelRuntime(dir, id), actual = runtime?.selection;
         if (runtime?.turnId && ['running', 'completed'].includes(runtime.phase)
-          && actual?.executor === 'codex-app' && nativeModels.includes(actual.model) && /^[a-z]+$/.test(actual.effort)) {
+          && (actual?.executor === 'codex-app' && nativeModels.includes(actual.model)
+            || actual?.executor === 'agent-plan-codex' && arkName(actual.model)) && /^[a-z]+$/.test(actual.effort)) {
           return { text: content, footerModel: { sessionId: id, label: compactAccountModel(actual, true), compact: true } };
         }
       } catch { /* 缺回执时保留原回复。 */ }

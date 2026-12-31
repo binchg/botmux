@@ -1,3 +1,4 @@
+import { arkCommand } from './ark-codex-menu.js';
 import type { ModelExecutor } from './model-executor.js';
 /** 只识别用户正文中的明确选模指令；引用、代码示例和模型讨论不修改配置。 */
 export interface SessionModelIntent {
@@ -48,6 +49,11 @@ export function parseSessionModelIntent(content: string, stablePlan = false, dua
     const clause = body.split(/[，,。；;]/u)[0];
     if (/[?？]|哪个|区别|是否|怎么样|会不会|能不能|对比|比较|吗/u.test(clause)) continue;
     if (dual) {
+      if (/^(ark|方舟)/iu.test(clause)) {
+        const ark = arkCommand(clause);
+        if (ark) return ark;
+        continue;
+      }
       const named = /^(?:(codex|traex|treax)\s*)?(?:gpt-?)?(6\.2[\s-]*sol|6\.3[\s-]*(?:astra|a))(?:\s+(xh|xhigh|max|high|low|medium))?(?:\s+(?:fast(?:\s+(on|off))?))?[!！.]?$/iu.exec(clause.trim());
       if (named) {
         const traex = /^(traex|treax)$/i.test(named[1] ?? '');

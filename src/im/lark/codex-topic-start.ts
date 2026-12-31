@@ -89,7 +89,7 @@ export function codexTopicCard(ds: DaemonSession, models: AvailableSessionModel[
   const setup = ds.session.pendingRepoSelection!.codexStart!;
   const choice = readSessionModel(dir(), ds.session.sessionId)!;
   const choices = menuModels(models);
-  const model = choices.find(m => (m.configName ?? m.model) === choice.model && (!m.executor || !choice.executor || m.executor === choice.executor));
+  const model = choices.find(m => (m.configName ?? m.model) === choice.model && (!m.executor || m.executor === (choice.executor ?? 'codex-app')));
   if (!model) throw new Error('当前模型已不可用');
   const dual = choices.some(row => row.companyRoute);
   const label = (value: string) => dual ? shortModelName(value) : value.replace(/^gpt-/, 'Codex ');

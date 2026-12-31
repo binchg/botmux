@@ -52,6 +52,7 @@ export class TopicPairStore {
     this.db.exec(`PRAGMA busy_timeout=1800;
       CREATE TABLE IF NOT EXISTS anchors(side TEXT, message TEXT, topic TEXT, PRIMARY KEY(side,message));
       CREATE TABLE IF NOT EXISTS roots(topic TEXT,side TEXT,anchor TEXT, PRIMARY KEY(topic,side), UNIQUE(side,anchor));
+      CREATE TABLE IF NOT EXISTS model_menu(id INTEGER PRIMARY KEY, choices TEXT);
       CREATE TABLE IF NOT EXISTS frames(key TEXT PRIMARY KEY, version TEXT);
       CREATE TABLE IF NOT EXISTS status_cards(key TEXT PRIMARY KEY, closed INTEGER DEFAULT 0);
       CREATE TABLE IF NOT EXISTS jobs(seq INTEGER PRIMARY KEY, key TEXT UNIQUE, topic TEXT, dest TEXT,
@@ -60,6 +61,12 @@ export class TopicPairStore {
       CREATE INDEX IF NOT EXISTS waiting ON jobs(dest,state,due);
       CREATE INDEX IF NOT EXISTS linked ON jobs(topic,seq);`);
   }
+  /** 副端重启只恢复主端最近公布的选项，消息正文和凭据不落入菜单快照。实际切换仍走主端校验。 */
+  menu(): PairContent['efforts'] {
+    const raw = this.db.prepare('SELECT choices FROM model_menu WHERE id=1').get()?.choices;
+    if (typeof raw === 'string') return JSON.parse(raw);
+  }
+
   topic(side: Side, message: string): string | undefined {
     return this.db.prepare('SELECT topic FROM anchors WHERE side=? AND message=?').get(side, message)?.topic as string | undefined;
   }
@@ -86,6 +93,10 @@ export class TopicPairStore {
       const topic = this.topic(side, anchor) ?? (event.kind === 'user' ? digest(side + ':' + anchor) : undefined);
       if (!topic) { this.db.exec('ROLLBACK'); return; }
       this.bind(topic, side, this.root(topic, side) ?? anchor, origin);
+      if (side === 'host' && event.kind === 'answer' && event.content.efforts) {
+        this.db.prepare('INSERT INTO model_menu VALUES(1,?) ON CONFLICT(id) DO UPDATE SET choices=excluded.choices WHERE choices<>excluded.choices')
+          .run(JSON.stringify(event.content.efforts));
+      }
       const surface = event.content.surface;
       const frame = event.kind === 'answer' && (surface === 'instant' || surface === 'setup' || surface === 'recall');
       if (frame) {

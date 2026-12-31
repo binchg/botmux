@@ -79,7 +79,7 @@ export function cardModelCatalog(appId: string): Catalog | undefined {
     entry.pending = import('./codex-app-threads.js').then(api =>
       api.readCodexAppModelSetup({ codexBin: source!.bin, timeoutMs: 2500 })).then(async ({ models, defaults }) => {
       entry.models = menuModels(await withCompanyChoices(models, source!.env!));
-      const active = entry.models.find(m => (m.configName ?? m.model) === defaults.model);
+      const active = entry.models.find(m => !m.companyRoute && (m.configName ?? m.model) === defaults.model);
       entry.defaults = active && { model: defaults.model!, effort: defaults.model_reasoning_effort ?? active.defaultReasoningEffort,
         serviceTier: defaults.service_tier ?? 'default', executor: 'codex-app' };
       entry.expires = Date.now() + 5 * 60_000;

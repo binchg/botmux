@@ -1,4 +1,7 @@
 /** 即时卡统计快照：首次空值稍后重试，有真实数据后最多每分钟更新一次。 */
+import { join } from 'node:path';
+import { arkHome } from './ark-codex-menu.js';
+import { findCodexRolloutBySessionId } from './codex-transcript.js';
 import { getSession } from './session-store.js';
 import { sessionModelStatus } from './session-model-store.js';
 import { resolveSessionTranscriptPath } from './transcript-resolver.js';
@@ -31,11 +34,13 @@ function estimate(dir: string, appId: string | undefined, path: string, now: num
 /** 使用实际执行器与原生线程查找日志；允许首次未落盘的路径在下一窗口重新解析。 */
 function measure(dir: string, id: string, state: State, locale: string | undefined, now: number): Snapshot {
   const session = getSession(id);
-  const resolved = resolveSessionTranscriptPath({ cliId: state.runtime?.selection?.executor === 'traex' ? 'traex' : 'codex',
+  const ark = state.runtime?.selection?.executor === 'agent-plan-codex' && dualCardEnv(session?.larkAppId);
+  const path = ark && state.runtime?.threadId && findCodexRolloutBySessionId(state.runtime.threadId, join(arkHome(ark.BOTMUX_LARK_APP_ID), 'sessions'));
+  const resolved = ark ? (path ? { path } : undefined) : resolveSessionTranscriptPath({ cliId: state.runtime?.selection?.executor === 'traex' ? 'traex' : 'codex',
     sessionId: id, cliSessionId: state.runtime?.threadId ?? session?.cliSessionId, cwd: session?.workingDir, fresh: true });
   const stats = resolved ? readCodexSessionStatistics(resolved.path, now, state.runnerAlive && state.runtime?.phase === 'running') : undefined;
   const lines = codexStatisticsText(stats, session?.createdAt, now, locale === 'en').split('\n');
-  const cost = stats && resolved && state.runtime?.selection?.executor === 'traex' && state.runtime.threadId
+  const cost = stats && resolved && (ark || state.runtime?.selection?.executor === 'traex') && state.runtime?.threadId
     ? estimate(dir, session?.larkAppId, resolved.path, now) : undefined;
   if (cost) lines[lines.length - 1] = cost + ' ' + lines[lines.length - 1];
   return { lines, thread: threadKey(state),

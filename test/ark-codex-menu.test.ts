@@ -1,0 +1,78 @@
+/** 回归同名模型的三种执行器、冷启动菜单与档位隔离。单测不连接实际席位。 */
+import { expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { arkChoices, arkKey, arkMenu, arkMenuLaunch } from '../src/services/ark-codex-menu.js';
+import { compactAccountModel, optionKey, selectionSummary } from '../src/services/company-traex.js';
+import { validateModelSelection, type AvailableSessionModel } from '../src/services/session-model-selection.js';
+import { parseSessionModelIntent } from '../src/services/session-model-intent.js';
+import { pairedCommand } from '../src/im/lark/topic-pair-switch.js';
+import { pairedControls, selectedKey } from '../src/im/lark/topic-pair-menu.js';
+import { TopicPairStore } from '../src/services/topic-pair-store.js';
+
+const sol = 'gpt-6.2-sol', ds = 'deepseek-v4.1-flash-1214', lite = 'doubao-seed-2.1-lite';
+const rows = [ds, sol, lite, 'glm-5.4', 'kimi-k3.1-pro'].map(id => ({ id, selectable: true,
+  reasoningLevels: id === lite ? ['high', 'minimal'] : ['max', 'high', 'xhigh'] }));
+const ark = arkChoices(rows, rows.map(r => r.id));
+const levels = [{ reasoningEffort: 'xhigh' }, { reasoningEffort: 'max' }];
+const models: AvailableSessionModel[] = [...ark,
+  { model: sol, id: sol, executor: 'codex-app', supportedReasoningEfforts: levels, defaultReasoningEffort: 'xhigh', serviceTiers: [{ id: 'priority' }] },
+  { model: sol, id: 'traex:' + sol, executor: 'traex', companyRoute: true, supportedReasoningEfforts: levels, defaultReasoningEffort: 'max' },
+  { model: ds, executor: 'traex', companyRoute: true, supportedReasoningEfforts: levels, defaultReasoningEffort: 'max' }];
+const selected = validateModelSelection({ model: arkKey(sol), serviceTier: 'default' }, models);
+
+it('Ark 只展示白名单与实时可选目录的交集，Lite 没有 Max，未绑定的机器不能启动', async () => {
+  expect(ark[0].id).toBe(arkKey(sol));
+  expect(ark.find(r => r.model === lite)?.defaultReasoningEffort).toBe('high');
+  expect(arkChoices([{ ...rows[0], retiring: true }, { ...rows[1], selectable: false }, rows[2]], [sol, ds])).toEqual([]);
+  expect(await arkMenu({})).toEqual([]);
+  expect(() => arkMenuLaunch({ BOTMUX_LARK_APP_ID: 'cli_x', TRAEX_COMPANY_MENU_APP_ID: 'cli_y' })).toThrow();
+});
+
+it('同名 Sol 和 DeepSeek 独立选择和调档，不能隐式转至另一个套餐或沿用 Fast', () => {
+  expect(selected).toMatchObject({ executor: 'agent-plan-codex', model: sol, effort: 'max', routingMode: 'fixed' });
+  expect(selectedKey(selected)).toBe(arkKey(sol));
+  expect(validateModelSelection({ effort: 'xhigh' }, models, selected).executor).toBe('agent-plan-codex');
+  expect(validateModelSelection({ model: sol }, models, selected).executor).toBe('codex-app');
+  expect(validateModelSelection({ model: 'traex:' + sol }, models, selected).executor).toBe('traex');
+  expect(validateModelSelection({ model: ds }, models, selected).executor).toBe('traex');
+  expect(validateModelSelection({ model: arkKey(ds) }, models, selected).executor).toBe('agent-plan-codex');
+  expect(() => validateModelSelection({ effort: 'xhigh' }, models.slice(ark.length), selected)).toThrow();
+  expect(() => validateModelSelection({ serviceTier: 'priority' }, models, selected)).toThrow();
+  expect(() => validateModelSelection({ routingMode: 'adaptive' }, models, selected)).toThrow();
+  expect(compactAccountModel(selected)).toBe('Ark · 6.2s Max');
+  expect(selectionSummary(selected)).toBe('Ark 6.2s · max');
+});
+
+it('只拦截明确的 Ark 命令，双端短名一致，保留原有 Kimi 指令', () => {
+  const pair = (text: string) => pairedCommand({ type: 'text', body: JSON.stringify({ text }) });
+  for (const [name, model] of [['6.2s', sol], ['6.2 Astra', 'gpt-6.2-astra'], ['Kimi', 'kimi-k3.1-pro'], ['GLM', 'glm-5.4'], ['DeepSeek', ds]]) {
+    const text = '切换到 Ark ' + name;
+    expect(pair(text)).toMatchObject({ field: 'model', value: arkKey(model), effort: 'max' });
+    expect(parseSessionModelIntent(text, false, true)).toMatchObject({ executor: 'agent-plan-codex', model, effort: 'max' });
+  }
+  expect(pair('/model Ark 6.2 Sol XH')?.effort).toBe('xhigh');
+  expect(pair('切换到 Ark 6.2s Fast')).toBeUndefined();
+  expect(pair('切换到 Ark GLM 可以吗')).toBeUndefined();
+  expect(pair('切换到 Kimi')?.value).toBe('kimi-k3.1-pro-ap');
+});
+
+it('副端重载后恢复主端菜单顺序、完整档位和当前选中项，隐藏 Ark 速度开关', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ark-menu-'));
+  const pair = { host: { app: 'cli_host', chat: 'oc_host', owner: 'ou_h', users: ['ou_h'] },
+    peer: { app: 'cli_peer', chat: 'oc_peer', owner: 'ou_p', users: ['ou_p'] }, since: 1 };
+  const efforts = Object.fromEntries(models.map(m => [optionKey(m), m.supportedReasoningEfforts.map(e => e.reasoningEffort)]));
+  let store = new TopicPairStore(dir, pair);
+  try {
+    store.enqueue({ side: 'host', kind: 'user', anchor: 'root', origin: 'root', sender: 'ou_h', content: { type: 'text', body: '{}' } });
+    store.enqueue({ side: 'host', kind: 'answer', anchor: 'root', origin: 'answer', content: { type: 'interactive', body: '[]', efforts } });
+    store.db.close();
+    store = new TopicPairStore(dir, pair);
+    const controls = pairedControls(selected, undefined, store.menu()).columns[0].elements;
+    expect(controls).toHaveLength(2);
+    expect(controls[0]?.initial_option).toBe(arkKey(sol));
+    expect(controls[0]?.options.map(o => o.value)).toEqual(models.map(optionKey));
+    expect(controls[1]?.options.map(o => o.value)).toEqual(['high', 'xhigh', 'max']);
+  } finally { store.db.close(); rmSync(dir, { recursive: true, force: true }); }
+});

@@ -1,4 +1,5 @@
 /** 双端的纯选模指令。只处理整条命令，带任务、引用和疑问的内容继续走正常会话。 */
+import { arkCommand, arkKey } from '../../services/ark-codex-menu.js';
 import { parseSessionModelIntent } from '../../services/session-model-intent.js';
 import { digest, type PairContent, type TopicPairStore } from '../../services/topic-pair-store.js';
 import { activePairSelection, applyPairedChoice, sessionFor } from './topic-pair-card.js';
@@ -14,6 +15,8 @@ export function pairedCommand(content: PairContent) {
   if (!match && !speed) return;
   if (speed) return { field: 'serviceTier', value: /off|关闭/iu.test(line) ? 'default' : 'priority' };
   const target = match![1].trim().replace(/^treax/iu, 'traex');
+  const ark = arkCommand(target);
+  if (ark) return { field: 'model', value: arkKey(ark.model), effort: ark.effort, serviceTier: ark.serviceTier };
   // 不能让宽松的模型意图识别消耗包含后续任务的消息。
   if (!/^(?:(?:traex|codex)\s*)?(?:(?:gpt-?)?6\.2[ -]*sol|(?:gpt-?)?6\.3[ -]*(?:astra|a)|kimi(?:[ -]*k?3\.1[ -]*pro)?|glm(?:[ -]*5\.4)?|deepseek(?:[ -]*v4\.1[ -]*flash)?|codex)(?:\s*(?:xhigh|xh|max|high|medium|low|最高档?))?(?:\s+fast(?:\s+(?:on|off))?)?$/iu.test(target)) return;
   const intent = parseSessionModelIntent('切换到 ' + target.replace(/(sol|astra|6\.3a|kimi|glm|deepseek)(xh|max)$/iu, '$1 $2'), false, true);

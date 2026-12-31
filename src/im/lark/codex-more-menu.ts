@@ -41,12 +41,12 @@ export function codexMenuParts(session: Session | undefined, final: boolean, loc
       const executors = new Set(catalog.models.map(m => m.executor ?? 'codex-app'));
       if (selection?.executor && !executors.has(selection.executor)) return;
     } else if (runtime?.mixed || selection?.executor && selection.executor !== 'codex-app'
-      && !(catalog.dual && selection.executor === 'traex')) return;
+      && !(catalog.dual && (selection.executor === 'traex' || selection.executor === 'agent-plan-codex'))) return;
     const models = refreshed ?? catalog.models;
     const dual = catalog.dual;
     const key = (m: AvailableSessionModel) => mixed ? m.id ?? m.configName ?? m.model : optionKey(m);
     const current = models.find(m => mixed || dual
-      ? m.model === selection?.model && (!selection?.executor || !m.executor || m.executor === selection.executor)
+      ? m.model === selection?.model && (!m.executor || m.executor === (selection?.executor ?? 'codex-app'))
       : key(m) === selection?.model);
     const en = locale === 'en';
     const base = { root_id: session.scope === 'chat' ? session.chatId : session.rootMessageId,
@@ -65,7 +65,7 @@ export function codexMenuParts(session: Session | undefined, final: boolean, loc
           : (en ? 'Effort ' : '推理 ') + value) })),
       ...callback({ ...base, action: 'session_model_set', field }),
     });
-    const menu = { tag: 'overflow', options: codexMenuOptions(en, !(dual && selection?.executor === 'traex')),
+    const menu = { tag: 'overflow', options: codexMenuOptions(en, !(dual && (selection?.executor === 'traex' || selection?.executor === 'agent-plan-codex'))),
       ...callback({ ...base, action: 'session_model_open' }) };
     function control(field: string) {
       if (field === 'model' && models.length) return select(field,

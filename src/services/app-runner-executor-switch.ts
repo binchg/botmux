@@ -2,6 +2,7 @@
 import { join } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { invalidateGlobalConfigCache, readGlobalConfig } from '../global-config.js';
+import { verifyArkChoice } from './ark-codex-menu.js';
 import { checkAccountChoice, dualAccount, runnerInstructions } from './company-traex.js';
 import type { AppServerClient } from './app-runner-client.js';
 import type { Args } from './app-runner-types.js';
@@ -25,6 +26,10 @@ export async function switchAppExecutor(options: {
   const split = dualAccount();
   checkAccountChoice(requested);
   const target = requested?.executor ?? current.executor;
+  if (split && target === 'agent-plan-codex') {
+    if (!requested || requested.executor !== target) throw new Error('ark_selection_required');
+    await verifyArkChoice(requested);
+  }
   invalidateGlobalConfigCache();
   const hookTrust = readGlobalConfig().hookTrust ?? requested?.hookTrust ?? current.hookTrust;
   if (target === current.executor && hookTrust === current.hookTrust && current.client.connected) return;
@@ -65,8 +70,9 @@ export async function switchAppExecutor(options: {
     const started = await bounded(candidate.request(resumeId ? 'thread/resume' : 'thread/start', {
       ...(resumeId ? { threadId: resumeId } : {}), cwd: args.cwd, model, modelProvider: defaults.model_provider,
       approvalPolicy: 'never', sandbox: 'danger-full-access',
-      config: { shell_environment_policy: isAgentPlanRouteExecutor(target) && stableAgentPlanRoot() ? agentPlanShell : { inherit: 'all' }, bypass_hook_trust: hookTrust === 'always' },
-      serviceTier: requested?.serviceTier ?? 'default', developerInstructions: runnerInstructions(options.instructions(), target), ephemeral: false,
+      config: { shell_environment_policy: target === 'agent-plan-codex' || isAgentPlanRouteExecutor(target) && stableAgentPlanRoot() ? agentPlanShell : { inherit: 'all' }, bypass_hook_trust: hookTrust === 'always' },
+      ...(split && target === 'agent-plan-codex' ? {} : { serviceTier: requested?.serviceTier ?? 'default' }),
+      developerInstructions: runnerInstructions(options.instructions(), target), ephemeral: false,
     }), resumeId ? 'thread_resume' : 'thread_start');
     if (resumeId && started.thread?.id !== resumeId) throw new Error('executor_thread_mismatch');
     if (!started.thread?.id || (started.model && model && started.model !== model)) throw new Error('executor_model_mismatch');

@@ -32,7 +32,11 @@ export function validateModelSelection(input: unknown, models: AvailableSessionM
   let executor = body.executor === undefined ? previous?.executor : normalizeSessionExecutor(body.executor);
   const model = typeof body.model === 'string' ? body.model.trim() : previous?.model;
   const matches = (m: AvailableSessionModel) => (m.model === model || m.configName === model || m.id === model)
-    && (!body.executor || !m.executor || m.executor === executor);
+    && (!body.executor || !m.executor || m.executor === executor)
+    // 只允许显式的 Ark 键或执行器命中套餐，不能因菜单置顶改变旧卡、同名型号或单独调档的账户。
+    && (!m.companyRoute || m.executor !== 'agent-plan-codex' || m.id === model
+      || (body.executor !== undefined || body.model === undefined) && executor === m.executor)
+    && (body.model !== undefined || !executor || !m.executor || m.executor === executor);
   const available = models.find(m => matches(m) && m.id === model && (body.model !== undefined || !executor || m.executor === executor))
     ?? models.find(m => matches(m) && m.executor === executor) ?? models.find(matches);
   if (!available) throw new Error('unsupported_model');

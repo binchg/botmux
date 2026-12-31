@@ -243,7 +243,7 @@ export async function handlePeerSelection(store: TopicPairStore, data: any) {
     const id = data.context?.open_message_id ?? data.open_message_id;
     const selection = activePairSelection(store, store.topic('peer', id)!);
     if (selection && store.db.prepare("SELECT 1 FROM jobs WHERE dest='peer' AND sent=?").get(id)) {
-      const card = await recoverPairedMenu(store.pair.peer.app, store.pair.peer.chat, id, selection, data.action.option)
+      const card = await recoverPairedMenu(store.pair.peer.app, store.pair.peer.chat, id, selection, data.action.option, store.menu())
         .catch(() => undefined);
       if (card) return { card };
     }

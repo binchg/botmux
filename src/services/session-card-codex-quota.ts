@@ -108,9 +108,10 @@ function quotaLabel(dir: string, id: string, locale: Locale, now: number): strin
   if (dual) {
     const { runtime, desired } = sessionModelStatus(dir, id);
     const selected = runtime?.phase === 'running' ? runtime.selection : desired ?? runtime?.selection;
-    if (selected?.executor === 'traex') {
+    if (selected?.executor === 'traex' || selected?.executor === 'agent-plan-codex') {
       const plan = readByteCloudPlan(appId, env, now);
-      return byteCloudPlanLines(plan, now, 'tx').headline;
+      const label = byteCloudPlanLines(plan, now, 'tx').headline;
+      return selected.executor === 'agent-plan-codex' ? label?.replace(/^Tx/, 'Ark') : label;
     }
   }
   const snapshot = botQuota(appId, now);

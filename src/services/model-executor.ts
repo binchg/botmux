@@ -7,6 +7,7 @@ import { config } from '../config.js';
 import { readSessionCardCustomization } from './session-card-customization.js';
 import { agentPlanLaunch, agentPlanRoot, isAgentPlanExecutor } from './agent-plan-provider.js';
 import { listCodexAppModels } from './codex-app-threads.js';
+import { arkMenuLaunch } from './ark-codex-menu.js';
 import { companyEnv, dualAccount, withCompanyChoices } from './company-traex.js';
 import type { AvailableSessionModel } from './session-model-selection.js';
 
@@ -47,12 +48,12 @@ export function providerModels(executor: 'ark' | 'gateway', env = process.env): 
 /** 目录探测与实际运行复用同一环境，原生 Codex 和 TraeX 不继承方舟配置。 */
 export async function executorModels(executor: ModelExecutor, cwd = process.cwd(), codexBin?: string,
   env = process.env, traexBin = env.TRAEX_APP_SERVER_BIN || 'traex'): Promise<AvailableSessionModel[]> {
-  if (isAgentPlanExecutor(executor)) throw new Error('agent_plan_routes_required');
   if (dualAccount(env)) {
-    if (executor !== 'traex' && executor !== 'codex-app') throw new Error('unsupported_account');
+    if (executor !== 'traex' && executor !== 'codex-app' && executor !== 'agent-plan-codex') throw new Error('unsupported_account');
     const personal = await listCodexAppModels({ cwd, codexBin }).catch(() => []);
     return withCompanyChoices(personal, { ...env, TRAEX_APP_SERVER_BIN: traexBin }, cwd);
   }
+  if (isAgentPlanExecutor(executor)) throw new Error('agent_plan_routes_required');
   if (executor === 'codex-app' && (agentPlanRoot(env) || env.ARK_AGENT_PLAN_DENY_PERSONAL_CODEX === '1')) {
     throw new Error('agent_plan_personal_codex_forbidden');
   }
@@ -71,7 +72,8 @@ export function createModelAppClient(executor: ModelExecutor, cwd: string, codex
     return new AppServerClient(codexBin, cwd, modelExecutorEnv(executor),
       ['app-server', '--listen', 'stdio://', '-c', 'features.step_model_switching=true']);
   }
-  const plan = isAgentPlanExecutor(executor) ? agentPlanLaunch(executor) : undefined;
+  const plan = executor === 'agent-plan-codex' && dualAccount() ? arkMenuLaunch(process.env)
+    : isAgentPlanExecutor(executor) ? agentPlanLaunch(executor) : undefined;
   return plan ? new AppServerClient(plan.bin, cwd, plan.env, plan.args, false)
     : new AppServerClient(executor === 'traex' ? traexBin : codexBin, cwd, modelExecutorEnv(executor));
 }

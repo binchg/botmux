@@ -41,7 +41,7 @@ export class SessionModelInput {
       if (generation !== this.generation) return;
       if (readSessionModel(dataDir, sessionId)?.revision !== before?.revision) throw new Error('配置已并发更新，请重新发送本条指令。');
       const wanted = intent.model ? normalizeModelAlias(intent.model) : normalizeModelAlias(previous.model);
-      const selected = models.find(model => (!intent.executor || !model.executor || model.executor === intent.executor)
+      const selected = models.find(model => (!model.executor || (dual ? model.executor === executor : !intent.executor || model.executor === intent.executor))
         && [model.configName, model.model, model.id, model.displayName].some(name => name
           && normalizeModelAlias(name) === normalizeModelAlias(wanted)))
         ?? (intent.routingMode === 'adaptive' ? models.find(model => model.planRoute || isAgentPlanExecutor(model.executor)) : undefined);

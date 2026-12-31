@@ -71,7 +71,7 @@ export function buildNewSessionDirectoryCard(ds: DaemonSession, projects: Projec
 export function buildNewSessionModelCard(ds: DaemonSession, rootId: string, models: AvailableSessionModel[], expanded = false): string {
   const en = localeForBot(ds.larkAppId) === 'en';
   const selection = readSessionModel(config.session.dataDir, ds.session.sessionId);
-  const selected = models.find(m => (!m.executor || !selection?.executor || m.executor === selection.executor)
+  const selected = models.find(m => (!m.executor || m.executor === (selection?.executor ?? 'codex-app'))
     && ((m.configName ?? m.model) === selection?.model || m.model === selection?.model));
   const base = { root_id: rootId, session_id: ds.session.sessionId, cli_id: 'codex-app' };
   const select = (field: string, label: string, options: string[], current?: string) => ({ tag: 'action', actions: [{

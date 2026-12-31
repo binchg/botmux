@@ -1,5 +1,6 @@
 /** 副端只缓存已经脱敏并投递成功的卡片。模型选择在当前卡片展开，回调只使用副端消息 ID。 */
 import type { ModelSelection } from '../../services/session-model-store.js';
+import { arkName, arkKey } from '../../services/ark-codex-menu.js';
 import { shortModelName } from '../../services/company-traex.js';
 import { codexMenuOptions } from './codex-more-menu.js';
 import { codexFooterRow } from './codex-reply-menu.js';
@@ -7,7 +8,9 @@ import { codexFooterRow } from './codex-reply-menu.js';
 const text = (content: string) => ({ tag: 'plain_text', content });
 const sol = 'gpt-6.2-sol';
 const names = ['gpt-6.3-astra', sol, 'deepseek-v4.1-flash-1214', 'traex:' + sol, 'kimi-k3.1-pro-ap', 'glm-5.4-ap'];
-export const selectedKey = (s: ModelSelection) => s.executor === 'traex' && s.model === sol ? 'traex:' + sol : s.model;
+const hasFast = (s: ModelSelection) => s.executor !== 'traex' && s.executor !== 'agent-plan-codex';
+export const selectedKey = (s: ModelSelection) => s.executor === 'agent-plan-codex' ? arkKey(s.model)
+  : s.executor === 'traex' && s.model === sol ? 'traex:' + sol : s.model;
 type Efforts = Record<string, string[]>;
 type Snapshot = { base: string; efforts?: Efforts; field?: string; until?: number };
 const cards = new Map<string, Snapshot>();
@@ -29,9 +32,11 @@ export function normalizeCardSelection(data: any) {
 function picker(s: ModelSelection, field: string, efforts?: Efforts, pending?: string) {
   const current = selectedKey(s);
   const model = field === 'model', fast = field === 'serviceTier';
-  if (fast && s.executor === 'traex') return;
+  if (fast && !hasFast(s)) return;
   const levels = efforts?.[current] ?? (s.executor === 'traex' ? (s.model === sol ? ['xhigh', 'max'] : ['max']) : [s.effort]);
-  const items = model ? names : fast ? ['default', 'priority'] : levels;
+  const keys = Object.keys(efforts ?? {}).filter(key => names.includes(key) || key.startsWith('ark:') && arkName(key));
+  // 旧卡可能只携带当前型号的档位，必须保留原有六个入口。新版 Ark 卡使用主端完整顺序。
+  const items = model ? (keys.some(key => key.startsWith('ark:')) ? keys : names) : fast ? ['default', 'priority'] : levels;
   const initial = model ? current : fast ? s.serviceTier ?? 'default' : s.effort;
   return { tag: 'select_static', placeholder: text(model ? '模型' : fast ? 'Fast' : '推理强度'), width: 'fill',
     ...(items.includes(initial) ? { initial_option: initial } : {}),
@@ -44,12 +49,12 @@ function picker(s: ModelSelection, field: string, efforts?: Efforts, pending?: s
 export function pairedControls(s: ModelSelection, pending?: string, efforts?: Efforts) {
   const elements = [picker(s, 'model', efforts, pending)];
   if (s.executor !== 'traex' || s.model === sol) elements.push(picker(s, 'effort', efforts, pending));
-  if (s.executor !== 'traex') elements.push(picker(s, 'serviceTier', efforts, pending));
+  if (hasFast(s)) elements.push(picker(s, 'serviceTier', efforts, pending));
   return { tag: 'column_set', columns: [{ tag: 'column', width: 'weighted', weight: 1, elements }] };
 }
 
 export function pairedFooter(s: ModelSelection, label: string) {
-  const menu = { tag: 'overflow', options: codexMenuOptions(false, s.executor !== 'traex'),
+  const menu = { tag: 'overflow', options: codexMenuOptions(false, hasFast(s)),
     behaviors: [{ type: 'callback', value: { action: 'paired_model', field: 'menu', current: selectedKey(s) } }] };
   return codexFooterRow({ tag: 'markdown', text_size: 'notation_small_v2', content: "<font color='grey'>" + label + '</font>' }, menu);
 }
@@ -75,14 +80,14 @@ export function expandedCard(id: string, s: ModelSelection, base?: string) {
 export function togglePairedMenu(id: string, s: ModelSelection, field?: string) {
   const cached = cards.get(id);
   if (!cached || (field && (!['model', 'serviceTier', 'effort'].includes(field)
-    || (field === 'serviceTier' && s.executor === 'traex')))) return;
+    || (field === 'serviceTier' && !hasFast(s))))) return;
   cached.field = field;
   cached.until = Date.now() + 60_000;
   return { type: 'raw', data: JSON.parse(expandedCard(id, s) ?? cached.base) };
 }
 
 /** 进程升级后从本机器人已送达的消息恢复菜单；只还原可见正文，不使用飞书回读中的旧回调。 */
-export async function recoverPairedMenu(app: string, chat: string, id: string, selection: ModelSelection, field: string) {
+export async function recoverPairedMenu(app: string, chat: string, id: string, selection: ModelSelection, field: string, efforts?: Efforts) {
   if (cards.has(id)) return;
   const { getMessageDetail } = await import('./client.js');
   const result = await getMessageDetail(app, id);
@@ -97,6 +102,6 @@ export async function recoverPairedMenu(app: string, chat: string, id: string, s
   const header = card.header?.title?.content;
   const base = JSON.stringify({ schema: '2.0', config: { update_multi: true }, body: { elements: rows },
     ...(header ? { header: { title: text(header), template: card.header.template } } : {}) });
-  if (!cards.has(id)) savePairedCard(id, base);
+  if (!cards.has(id)) savePairedCard(id, base, efforts);
   return togglePairedMenu(id, selection, field);
 }
