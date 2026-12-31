@@ -4,7 +4,7 @@ import { AppServerClient } from './services/app-runner-client.js';
 import { isMissingThreadRolloutError } from './services/app-runner-thread-resume.js';
 import { checkAccountChoice, dualAccount, restoreCompanyMenu } from './services/company-traex.js';
 import { codexStartupBinding, openRunnerThread, type StartupBinding } from './services/app-runner-thread-setup.js';
-import { asError, parseArgs, b64Json, writeLine, prompt, appDeveloperInstructions } from './services/app-runner-protocol.js';
+import { asError, parseArgs, b64Json, writeLine, prompt, appDeveloperInstructions, connectionNotice } from './services/app-runner-protocol.js';
 import { handleAppServerRequest, handleAppNotification } from './services/app-runner-events.js';
 import { runSingleTurn, type SingleTurnContext } from './services/app-runner-turn.js';
 import { runTurn as continueTurn } from './services/app-runner-continuation.js';
@@ -425,7 +425,8 @@ async function main(): Promise<void> {
   if (hookTrustIssue) writeLine(`[codex-app] ${hookTrustIssue}`);
   let startupError: unknown;
   let deferredThread = false;
-  const previous = readSessionModelRuntime(config.session.dataDir, args.sessionId)?.selection;
+  const last = readSessionModelRuntime(config.session.dataDir, args.sessionId);
+  const previous = last?.selection;
   const binding = codexStartupBinding(readSessionModel(config.session.dataDir, args.sessionId),
     activeExecutor, !!mixedPolicy || !!planRoot, activeHookTrust);
   if (deferredPlanMigration) {
@@ -453,7 +454,8 @@ async function main(): Promise<void> {
       writeLine(`[codex-app] ${asError(error).message}`);
     }
   }
-  const readySelection = deferredThread || startupError ? previous : binding ? binding.selection ?? previous
+  const sameThread = last?.threadId === threadId && previous?.executor === activeExecutor;
+  const readySelection = deferredThread || startupError ? previous : binding ? binding.selection ?? (sameThread ? previous : undefined)
     : planSelection?.executor === activeExecutor ? { executor: activeExecutor, model: planSelection.model, effort: planSelection.effort, serviceTier: 'default' } : undefined;
   writeSessionModelRuntime(config.session.dataDir, { sessionId: args.sessionId, pid: process.pid,
     threadId: deferredPlanMigration ? priorExecutor?.threadId : threadId, phase: startupError ? 'failed' : 'ready',
@@ -468,12 +470,8 @@ async function main(): Promise<void> {
     writeLine(args.locale === 'zh'
       ? '已保留原会话绑定；下一次追问时再切换执行器。'
       : 'Original conversation binding preserved; executor switches on the next user follow-up.');
-  } else if (args.threadId) {
-    writeLine(args.locale === 'zh'
-      ? 'Codex App 已恢复原会话；终端仅显示恢复后的新输出。'
-      : 'Codex App resumed the existing conversation; this terminal shows new output after recovery.');
   } else {
-    writeLine('Codex App connected.');
+    writeLine(connectionNotice(activeExecutor, !!args.threadId, args.locale));
   }
   if (process.stdin.isTTY) process.stdin.setRawMode(true);
   process.stdin.resume();

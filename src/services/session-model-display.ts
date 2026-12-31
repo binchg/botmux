@@ -36,7 +36,8 @@ export function sessionModelDisplay(runtime: SessionModelRuntime | undefined, al
   const effort = safe(runtime.selection?.effort ?? runtime.routing?.effort);
   const loadPercent = runtime.routing?.loadPercent;
   const position = runtime.routing?.position;
-  const details = [!['requested', 'running', 'completed'].includes(state) ? states[state] ?? '状态未知' : '',
+  const confirmed = state === 'ready' && !!runtime.revision && runtime.selection?.routingMode === 'fixed';
+  const details = [confirmed ? '已就绪' : !['requested', 'running', 'completed'].includes(state) ? states[state] ?? '状态未知' : '',
     state === 'queued' && typeof position === 'number' ? `第 ${position} 位` : '',
     typeof loadPercent === 'number' && Number.isFinite(loadPercent) ? `负载 ${loadPercent}%` : ''].filter(Boolean);
   return { executor, model, effort, state, loadPercent,

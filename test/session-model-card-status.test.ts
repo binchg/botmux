@@ -35,6 +35,23 @@ it('首卡不等待回执，稍后补齐到文件夹行；同卡负载波动不�
   expect(JSON.stringify(sessionModelCardElements('s', 'codex-app', 'zh', 'new-card'))).toContain('TraeX · GPT-6.1-Sol · xhigh · 负载 111%');
 });
 
+it('同卡手动选择立即显示待生效，真实回执回来后立即换型号，TraeX 不出现 Fast', () => {
+  const d = setup(), read = () => sessionModelStatus(d, 's');
+  runtime(d);
+  sessionModelCardStatus(d, 's', read(), 'card', 0);
+  const selection = { model: 'gpt-6.2-sol', effort: 'max', executor: 'traex' as const, routingMode: 'fixed' as const };
+  const desired = writeSessionModel(d, 's', selection);
+  expect(sessionModelCardNeedsRefresh(d, 's', 'card', 10)).toBe(true);
+  expect(sessionModelCardStatus(d, 's', read(), 'card', 10)).toContain('6.1-Sol');
+  const card = () => JSON.stringify(sessionModelCardElements('s', 'codex-app', 'zh', 'card'));
+  expect(card()).toContain('待生效');
+  expect(card()).not.toMatch(/ F[?×√]/);
+  writeSessionModelRuntime(d, { sessionId: 's', pid: process.pid, phase: 'running', revision: desired.revision, selection });
+  expect(sessionModelCardNeedsRefresh(d, 's', 'card', 20)).toBe(true);
+  expect(sessionModelCardStatus(d, 's', read(), 'card', 20)).toContain('TraeX · GPT-6.2-Sol · max');
+  expect(card()).not.toMatch(/6\.1-Sol|待生效/);
+});
+
 it('旧版长任务显示等待接续，原轮更新时刷新，收到 Ultra 回执才移除箭头', () => {
   const d = setup();
   writeFileSync(join(d, 'session-card-customization.json'), '{"bots":{"selected":{"modelInCard":true,"codexModelMenu":true}}}');

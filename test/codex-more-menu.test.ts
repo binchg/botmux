@@ -100,6 +100,12 @@ it('双账户即时卡和最终卡均能显式换回个人模型，公司模型�
   ]);
   expect((await handleSessionModelAction(callback(model, 'traex:gpt-6.2-sol'))).toast.type).toBe('success');
   expect(readSessionModel(config.session.dataDir, 'session-a')).toMatchObject({ executor: 'traex', model: 'gpt-6.2-sol', effort: 'max' });
+  const identityParts = (text: string) => formatSessionModelReplyParts(config.session.dataDir, 'session-a', text, true);
+  expect(identityParts('上轮').footerModel).not.toHaveProperty('label');
+  writeSessionModelRuntime(config.session.dataDir, { sessionId: 'session-a', pid: process.pid, phase: 'completed', turnId: 'old',
+    selection: { executor: 'codex-app', model: 'gpt-6.2-sol', effort: 'xhigh', serviceTier: 'priority' } });
+  expect(identityParts('上轮').footerModel).toMatchObject({ label: 'Codex 6.2 Sol · xhigh · Fast ON' });
+  expect(identityParts('> **TraeX · GPT-6.2-Sol · max**\n\n本轮').footerModel).toMatchObject({ label: 'TraeX 6.2 Sol · max' });
   const levels = await instantField('effort');
   expect(levels.options.map((o: any) => o.value)).toEqual(['xhigh', 'max']);
   expect((await handleSessionModelAction(callback(levels, 'xhigh'))).toast.type).toBe('success');

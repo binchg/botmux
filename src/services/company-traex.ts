@@ -3,7 +3,7 @@ import { readFileSync, lstatSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { loadBotConfigs } from '../bot-registry.js';
-import { agentPlanProcessEnv } from './agent-plan-provider.js';
+import { agentPlanProcessEnv, executorLabel } from './agent-plan-provider.js';
 import { fetchTraexCatalog, type TraexCatalogModel } from './traex-model-catalog.js';
 import type { AvailableSessionModel } from './session-model-selection.js';
 import type { ModelSelection } from './session-model-store.js';
@@ -90,8 +90,18 @@ export function companyInstructions(env = process.env): string {
 }
 
 /** 启动和切回公司线程时都应用同一份显式工作偏好，原生 Codex 仍读原配置。 */
-export function runnerInstructions(base: string, executor: string) {
-  return executor === 'traex' ? [base, companyInstructions()].filter(Boolean).join('\n\n') : base;
+export function runnerInstructions(base: string, executor: ModelSelection['executor']) {
+  const identity = `Botmux executor: ${executorLabel(executor)}`;
+  return [identity, base, executor === 'traex' && companyInstructions()].filter(Boolean).join('\n\n');
+}
+
+/** 老线程可能保留切换前的说明。只附上本次 turn/start 的路由参数，不读取期望值和账户信息。 */
+export function turnRouteHint(executor: ModelSelection['executor'], model?: string, effort?: string): string {
+  if (!dualAccount() || (executor !== 'traex' && executor !== 'codex-app')) return '';
+  const fields = [`executor=${executorLabel(executor)}`];
+  if (model && /^[\w.-]{1,120}$/.test(model)) fields.push(`model=${model}`);
+  if (effort && /^[a-z]{1,15}$/.test(effort)) fields.push(`effort=${effort}`);
+  return `<botmux_runtime>本轮 ${fields.join(' ')}。app-server 仅为协议，额度需单独核实。</botmux_runtime>\n`;
 }
 
 /** 手机选项只展示可辨认的型号，回调和计费仍使用原始模型 ID 与执行器。 */

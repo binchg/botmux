@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { connectionNotice } from '../src/services/app-runner-protocol.js';
 
 describe('codex-app runner steering', () => {
   const steering = readFileSync(join(process.cwd(), 'src/services/app-runner-steering.ts'), 'utf8');
@@ -77,9 +78,12 @@ describe('codex-app runner steering', () => {
     expect(source).toContain('normalizeCodexAppTimestampMs');
   });
 
-  it('makes a resumed terminal explicit instead of looking like an empty failed session', () => {
-    expect(source).toContain('Codex App 已恢复原会话；终端仅显示恢复后的新输出。');
-    expect(source).toContain('Codex App resumed the existing conversation');
+  it('恢复成功时说明终端只显示新输出，执行器名称跟随实际连接', () => {
+    for (const [executor, label] of [['codex-app', 'Codex App'], ['traex', 'TraeX']] as const) {
+      expect(connectionNotice(executor, true, 'zh')).toBe(`${label} 已恢复原会话，终端仅显示恢复后的新输出。`);
+      expect(connectionNotice(executor, true, 'en')).toContain(`${label} resumed the existing conversation`);
+      expect(connectionNotice(executor, false)).toBe(`${label} connected.`);
+    }
   });
 
   it('uses the local Botmux title through app-server without adding a naming prompt', () => {

@@ -37,6 +37,8 @@ describe('actual TraeX model display', () => {
       expect(display?.label).toContain('尚未选定模型');
     }
     expect(sessionModelDisplay({ ...old, phase: 'ready' })?.label).toContain('候选，待请求');
+    expect(sessionModelDisplay({ ...old, phase: 'ready', revision: 'confirmed',
+      selection: { ...old.selection!, routingMode: 'fixed' } })?.label).toContain('已就绪');
     const queued = sessionModelDisplay({ ...old, routing: { executor: 'traex', state: 'queued', effort: 'xhigh', position: 7, loadPercent: 92 } });
     expect(queued?.label).toContain('排队，重选中 · 第 7 位 · 负载 92%');
     expect(queued?.label).not.toContain('不排队');

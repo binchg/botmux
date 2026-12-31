@@ -6,7 +6,7 @@ import type { ActiveTurn, Args, TurnOutcome } from './app-runner-types.js';
 import { asError, displayUserContent, makeTurn, userTextInput, writeLine } from './app-runner-protocol.js';
 import { readSessionModel, readSessionModelRuntime, writeSessionModelRuntime, type ModelSelection, type SessionModelRequest, type SessionModelRuntime } from './session-model-store.js';
 import { readSessionModelDisplay } from './session-model-display.js';
-import { dualAccount } from './company-traex.js';
+import { dualAccount, turnRouteHint } from './company-traex.js';
 import { TraexAdaptiveRouter, TraexQueueReader } from './traex-adaptive-model.js';
 import type { TraexAdmission } from './traex-admission.js';
 import { TraexQueueWait } from './traex-queue-wait.js';
@@ -204,9 +204,10 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
 
     const packet = preparePlanTurnContext(activeExecutor, args.sessionId, tid, sharedContextPrefix(), handoff);
     const budgetHint = !autoContinue && !outputSchema ? pendingPlanGuard(planRoot, args.sessionId, tid) : undefined;
+    const route = outputSchema ? '' : turnRouteHint(activeExecutor, selection.model, selection.effort);
     const result = await client.request('turn/start', {
       threadId: tid,
-      input: userTextInput((budgetHint?.text ?? '') + packet.text + content),
+      input: userTextInput((budgetHint?.text ?? '') + packet.text + route + content),
       cwd: args.cwd,
       approvalPolicy: 'never',
       sandboxPolicy: { type: 'dangerFullAccess' },

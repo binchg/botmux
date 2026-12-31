@@ -16,11 +16,12 @@ import { accountOption } from '../../services/company-traex.js';
 const text = (content: string) => ({ tag: 'div', text: { tag: 'lark_md', content } });
 const safe = (value?: string) => value?.replace(/[^\w.:-]/g, '') || '未知';
 
-export function compactCodexModel(value: { model?: string; effort?: string; serviceTier?: string }): string {
-  const model = safe(value.model).replace(/^gpt-/, '');
+export function compactCodexModel(value: { executor?: string; model?: string; effort?: string; serviceTier?: string }): string {
+  const model = safe(value.model).replace(/^gpt-/i, '');
   const effort = value.effort
     ? ` ${safe(value.effort).replace('medium', 'M').replace('ultra', 'U').replace('xhigh', 'XH').replace('high', 'H').replace('low', 'L')}`
     : '';
+  if (value.executor === 'traex') return model + effort;
   const fast = value.serviceTier === 'priority' ? '√' : value.serviceTier === 'default' ? '×' : '?';
   return `${model}${effort} F${fast}`;
 }

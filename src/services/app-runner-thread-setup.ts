@@ -1,7 +1,7 @@
-/** 运行器启动与恢复时绑定原线程，按 app-server 实际返回值确认个人 Codex 配置。 */
+/** 运行器启动与恢复时绑定原线程，按 app-server 实际返回值确认固定配置。 */
 import { isMissingThreadRolloutError, resumeStoredAppThread } from './app-runner-thread-resume.js';
 import { agentPlanShell, isAgentPlanRouteExecutor } from './agent-plan-provider.js';
-import { runnerInstructions } from './company-traex.js';
+import { dualAccount, runnerInstructions } from './company-traex.js';
 import { prefixCodexAppThreadTitle } from './codex-app-thread-title.js';
 import { writeLine } from './app-runner-protocol.js';
 import type { Args, JsonObject } from './app-runner-types.js';
@@ -17,7 +17,9 @@ export interface StartupBinding {
 /** 仅接管同一执行器的固定选择，混合路由、跨执行器迁移与权限变更仍交给原有流程。 */
 export function codexStartupBinding(request: SessionModelRequest | undefined, executor: ModelExecutor,
   mixed: boolean, trust: 'always' | 'review'): StartupBinding | undefined {
-  if (!request || mixed || executor !== 'codex-app' || (request.executor ?? executor) !== executor
+  const traex = executor === 'traex' && request?.executor === 'traex' && dualAccount()
+    && request.routingMode === 'fixed' && request.serviceTier === 'default';
+  if (!request || mixed || (!traex && executor !== 'codex-app') || (request.executor ?? executor) !== executor
     || request.routingMode === 'adaptive' || (request.hookTrust && request.hookTrust !== trust)
     || !request.model || !request.effort || !['default', 'priority'].includes(request.serviceTier ?? '')) return;
   return { request };
@@ -40,10 +42,14 @@ interface ThreadOptions {
 /** 缺字段、上游改档或模型不符时保留待生效状态，绝不用本地期望值伪造成功回执。 */
 function confirmBinding(binding: StartupBinding, result: JsonObject, trust: 'always' | 'review'): void {
   const { model, reasoningEffort: effort, serviceTier } = result;
-  if (!model || !effort || !serviceTier) return;
   const wanted = binding.request;
-  binding.selection = { executor: 'codex-app', model, effort, serviceTier, hookTrust: trust };
-  if (model === wanted.model && effort === wanted.effort && serviceTier === wanted.serviceTier) {
+  const executor = wanted.executor ?? 'codex-app';
+  // TraeX 没有速度档位，部分版本不返回 serviceTier。两端都必须收到原生型号和推理强度。
+  const tier = executor === 'traex' ? serviceTier ?? 'default' : serviceTier;
+  if (typeof model !== 'string' || !model || !effort || !tier) return;
+  const name = executor === 'traex' ? model.toLowerCase() : model;
+  binding.selection = { executor, model: name, effort, serviceTier: tier, hookTrust: trust };
+  if (name === wanted.model && effort === wanted.effort && tier === wanted.serviceTier) {
     binding.revision = wanted.revision;
     binding.selection.routingMode = wanted.routingMode;
   }
@@ -58,9 +64,10 @@ export async function openRunnerThread(options: ThreadOptions): Promise<string> 
     cwd: args.cwd, model: wanted?.model ?? options.model, modelProvider: options.modelProvider,
     approvalPolicy: 'never', sandbox: 'danger-full-access', developerInstructions: runnerInstructions(options.instructions, executor),
     persistExtendedHistory: true,
-    ...(wanted ? { serviceTier: wanted.serviceTier } : {}),
+    ...(wanted && executor === 'codex-app' ? { serviceTier: wanted.serviceTier } : {}),
     config: { shell_environment_policy: shell, bypass_hook_trust: hookTrust === 'always',
-      ...(wanted ? { model_reasoning_effort: wanted.effort, service_tier: wanted.serviceTier } : {}) },
+      ...(wanted ? { model_reasoning_effort: wanted.effort } : {}),
+      ...(wanted && executor === 'codex-app' ? { service_tier: wanted.serviceTier } : {}) },
   };
   let result: JsonObject | undefined;
   if (threadId) {

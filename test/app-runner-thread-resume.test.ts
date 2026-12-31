@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { isMissingThreadRolloutError, resumeStoredAppThread } from '../src/services/app-runner-thread-resume.js';
 import { codexStartupBinding, openRunnerThread } from '../src/services/app-runner-thread-setup.js';
+import { appDeveloperInstructions } from '../src/services/app-runner-protocol.js';
+import { turnRouteHint } from '../src/services/company-traex.js';
 import type { SessionModelRequest } from '../src/services/session-model-store.js';
 
 /** 检验恢复前旧模型、目标配置与原生回执不一致时，卡片不会提前确认切换。 */
@@ -15,6 +17,29 @@ describe('个人 Codex 原线程启动选模', () => {
     hookTrust: 'always' as const, instructions: 'same', allowEmptyThreadRecovery: false,
   };
   const result = { thread: { id: 'old' }, model: wanted.model, reasoningEffort: 'xhigh', serviceTier: 'default' };
+
+  it('同名 Sol 恢复 TraeX 后以原生回执为准，旧协议说明和旧执行器不得覆盖当前身份', async () => {
+    vi.stubEnv('BOTMUX_LARK_APP_ID', 'cli_test');
+    vi.stubEnv('TRAEX_COMPANY_MENU_APP_ID', 'cli_test');
+    try {
+      const sol = { ...wanted, model: 'gpt-6.2-sol', executor: 'traex' as const };
+      const instructions = appDeveloperInstructions({ ...options.args, locale: 'zh' });
+      for (const effort of ['xhigh', 'max', undefined]) {
+        const binding = codexStartupBinding(sol, 'traex', false, 'always')!;
+        const request = vi.fn().mockResolvedValue({ thread: result.thread, model: 'GPT-6.2-Sol', reasoningEffort: effort });
+        await openRunnerThread({ ...options, executor: 'traex', instructions, binding, request });
+        const params = request.mock.calls[0][1];
+        expect(params.developerInstructions).toContain('Botmux executor: TraeX');
+        expect(params.developerInstructions).not.toContain('Codex App 的 app-server');
+        expect(params.config.model_reasoning_effort).toBe('xhigh');
+        expect(params.serviceTier).toBeUndefined();
+        expect(binding.revision).toBe(effort === 'xhigh' ? 'new' : undefined);
+        expect(binding.selection?.executor).toBe(effort ? 'traex' : undefined);
+      }
+      expect(turnRouteHint('traex', sol.model, 'max')).toContain('executor=TraeX model=gpt-6.2-sol effort=max');
+      expect(turnRouteHint('codex-app', sol.model, 'xhigh')).toContain('executor=Codex model=gpt-6.2-sol effort=xhigh');
+    } finally { vi.unstubAllEnvs(); }
+  });
 
   it('仅恢复原线程，不触发新推理，确认三项参数和原权限', async () => {
     const binding = codexStartupBinding(wanted, 'codex-app', false, 'always')!;

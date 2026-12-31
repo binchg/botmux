@@ -6,9 +6,16 @@ import { sessionModelStatus } from './session-model-store.js';
 import { cardModelCatalog } from './codex-card-models.js';
 
 type State = ReturnType<typeof sessionModelStatus>;
-interface Snapshot { identity: string; label?: string; nextAt: number }
+interface Snapshot { identity: string; label?: string; nextAt: number; revision?: string }
 const snapshots = new Map<string, Snapshot>();
 const keyFor = (dir: string, id: string, card: string) => `${dir}:${id}:${card}`;
+
+/** 手动选择和真实回执分别触发刷新，不能用旧卡的三十秒缓存覆盖新档位。 */
+function fixedRevision({ desired, runtime }: State) {
+  if (desired?.routingMode !== 'fixed') return;
+  return [desired.revision, runtime?.revision, runtime?.phase === 'ready', runtime?.selection?.executor, runtime?.selection?.model,
+    runtime?.selection?.effort, runtime?.selection?.serviceTier].join(':');
+}
 
 /** 运行器没有原轮换档能力时，接续仍受工具执行边界约束。不能把已保存当成已生效。 */
 export function modelSwitchPhase({ runtime, desired, runnerAlive }: State) {
@@ -36,7 +43,7 @@ function value(state: State, menuAppId?: string): Pick<Snapshot, 'identity' | 'l
       state.desired?.revision, modelSwitchPhase(state), models?.join(',')].join(':') };
   }
   const phase = ['requested', 'running', 'completed'].includes(display.state) ? '' : display.state;
-  return { identity: [display.model, display.effort, phase].join(':'), label: display.label };
+  return { identity: [display.executor, display.model, display.effort, phase].join(':'), label: display.label };
 }
 
 /** 独立模型设置面板实时显示；同一即时卡保留快照，避免跟随负载频繁更新。 */
@@ -47,9 +54,10 @@ export function sessionModelCardStatus(dir: string, id: string, state: State, ca
   const current = value(state, prefs.codexModelMenu ? appId : undefined);
   if (!card) return current.label;
   const key = keyFor(dir, id, card), previous = snapshots.get(key);
-  if (!previous || (current.identity !== previous.identity && now >= previous.nextAt)) {
+  const revision = fixedRevision(state);
+  if (!previous || revision !== previous.revision || (current.identity !== previous.identity && now >= previous.nextAt)) {
     if (snapshots.size >= 512) snapshots.delete(snapshots.keys().next().value!);
-    snapshots.set(key, { ...current, nextAt: now + (current.label ? 30_000 : 15_000) });
+    snapshots.set(key, { ...current, revision, nextAt: now + (current.label ? 30_000 : 15_000) });
   }
   return snapshots.get(key)?.label ?? (current.label ? '待回执' : undefined);
 }
@@ -60,6 +68,8 @@ export function sessionModelCardNeedsRefresh(dir: string, id: string, card: stri
   const prefs = readSessionCardCustomization(dir, appId);
   if (!prefs.modelInCard) return false;
   const previous = snapshots.get(keyFor(dir, id, card));
-  return !previous || (now >= previous.nextAt
-    && value(sessionModelStatus(dir, id), prefs.codexModelMenu ? appId : undefined).identity !== previous.identity);
+  if (!previous) return true;
+  const state = sessionModelStatus(dir, id);
+  return fixedRevision(state) !== previous.revision || (now >= previous.nextAt
+    && value(state, prefs.codexModelMenu ? appId : undefined).identity !== previous.identity);
 }

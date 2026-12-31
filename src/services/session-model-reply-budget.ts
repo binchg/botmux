@@ -9,7 +9,8 @@ import { agentPlanRoot, isAgentPlanExecutor } from './agent-plan-provider.js';
 import { withSessionModelDisplay, type SessionModelDisplay } from './session-model-display.js';
 import { getSession } from './session-store.js';
 import { cardModelCatalog, codexMenuSession } from './codex-card-models.js';
-import { shortModelName } from './company-traex.js';
+import { nativeModels, selectionSummary, shortModelName } from './company-traex.js';
+import { readSessionModelRuntime } from './session-model-store.js';
 
 interface Budget { epoch: string; count: number }
 const header = /^> \*\*(?:模型：)?((TraeX|方舟|网关|Codex(?:（方舟套餐）)?|DeepSeek Harness) · ([^\r\n]+))\*\*(?:\r?\n){2}/u;
@@ -93,6 +94,16 @@ export function formatSessionModelReplyParts(dir: string, id: string, content: s
         ? [shortModelName(stampedModel, 'traex'), stampedEffort?.match(/^[a-z]+$/)?.[0]].filter(Boolean).join(' · ')
         : stampedModel ? planReplyTag('TraeX', stampedModel, stampedEffort) : undefined;
       return { text: body.trimEnd(), footerModel: { sessionId: id, ...(tag ? { label: tag } : {}) } };
+    }
+    if (menu?.dual) {
+      // 同名 Sol 必须区分来源，不能把点击后尚未执行的选择盖到原回复上。
+      try {
+        const runtime = readSessionModelRuntime(dir, id), actual = runtime?.selection;
+        if (runtime?.turnId && ['running', 'completed'].includes(runtime.phase)
+          && actual?.executor === 'codex-app' && nativeModels.includes(actual.model) && /^[a-z]+$/.test(actual.effort)) {
+          return { text: content, footerModel: { sessionId: id, label: selectionSummary(actual) } };
+        }
+      } catch { /* 缺回执时保留原回复。 */ }
     }
     if (menu?.mode === 'codex') return { text: content, footerModel: { sessionId: id } };
   }
