@@ -98,7 +98,8 @@ it('原会话首次追问创建配对，重启后引用副本仍回到该会话�
   sessions.add('om_old');
   host.answer(pair.host.app, 'om_old', 'om_previous', 'interactive', card);
   await host.receive(input('host', 'om_follow', 'om_old'), 'om_old');
-  expect(host.store.peerSource(pair.host.app, pair.host.chat, 'om_old')).toBeUndefined();
+  expect(host.store.peerSource(pair.host.app, pair.host.chat, 'om_old')).toBe(pair.peer.app);
+  expect(host.store.peerSource(pair.host.app, pair.host.chat, 'om_follow')).toBeUndefined();
   peer.store.db.close();
   peer = new PairRuntime(new TopicPairStore(dir, pair), 'peer', handlers);
   await peer.drain();
@@ -176,7 +177,7 @@ it('首次开工前没有 cliId 时显示选模，修改首轮参数，拒绝迟
   await host.drain();
   expect(readSessionModel(dir, id)).toMatchObject({ executor: 'traex', model: 'gpt-6.2-sol', effort: 'max' });
   expect(update).toHaveBeenCalledWith(app, 'om_setup', expect.stringContaining('traex:gpt-6.2-sol'));
-  expect(send.mock.calls.at(-1)![0].data.content).toContain('本轮已选');
+  expect(send).toHaveBeenCalledTimes(2);
   await peer.drain();
   ds.pendingRepo = false;
   choose('glm-5.4-ap');
@@ -195,4 +196,63 @@ it('镜像副本不含通用审批入口，仅 Codex 显示 Fast，四个 TraeX 
     expect(controls).not.toContain('Fast ON');
     expect(controls.includes('xhigh')).toBe(model === 'gpt-6.2-sol');
   }
+});
+
+it('普通进度只传正文，最终卡在同一页脚展开一项，固定选模不再重复投递准入通知', async () => {
+  await peer.receive(input('peer', 'om_first'));
+  await host.drain();
+  const root = answers[0].ctx.anchor, app = pair.host.app, id = 'ongoing';
+  writeFileSync(join(dir, 'sessions-' + app + '.json'), JSON.stringify({ [id]: {
+    sessionId: id, rootMessageId: root, larkAppId: app, chatId: pair.host.chat, status: 'active', cliId: 'codex-app' } }));
+  writeSessionModel(dir, id, { model: 'gpt-6.2-sol', executor: 'traex', effort: 'xhigh', serviceTier: 'default' });
+  const progress = (content: string) => JSON.stringify({ schema: '2.0', body: { elements: [{ tag: 'markdown', content }] } });
+  host.answer(app, root, 'om_admit', 'interactive', progress('已按指定模型发送请求，等待上游准入；本会话保持指定模型。'));
+  host.answer(app, root, 'om_progress', 'interactive', progress('排队第 2 位'));
+  host.answer(app, root, 'om_final', 'interactive', card);
+  await peer.drain();
+  expect(send).toHaveBeenCalledTimes(3);
+  expect(JSON.parse(send.mock.calls[1][0].data.content).body.elements).toEqual([{ tag: 'markdown', content: '排队第 2 位' }]);
+  const reply = send.mock.calls[2][0].data;
+  expect(reply.content).not.toMatch(/select_static|Fast|ou_one|terminal/);
+  const menu = JSON.parse(reply.content).body.elements.at(-1).columns[1].elements[0];
+  expect(menu.tag).toBe('overflow');
+  const open = (option: string) => pairCardAction(peer.store, {
+    operator: { open_id: 'ou_alt' }, context: { open_chat_id: pair.peer.chat, open_message_id: 'om_' + reply.uuid },
+    action: { value: menu.behaviors[0].value, option } });
+  expect(open('effort').card?.data.body.elements.at(-2).options.map((o: any) => o.value)).toEqual(['xhigh', 'max']);
+  expect(open('model').card?.data.body.elements.at(-2)).toMatchObject({ tag: 'select_static', width: 'fill' });
+  expect(open('serviceTier').toast.type).toBe('error');
+  expect(host.store.claim('host')).toBeUndefined();
+});
+
+it('即时卡只同步绑定的统计摘要，更新合并且在途刷新不丢，正文不等待状态卡', async () => {
+  await peer.receive(input('peer', 'om_live'));
+  await host.drain();
+  const root = answers[0].ctx.anchor, app = pair.host.app, id = 'working';
+  writeFileSync(join(dir, 'sessions-' + app + '.json'), JSON.stringify({ [id]: {
+    sessionId: id, rootMessageId: root, larkAppId: app, chatId: pair.host.chat, status: 'active', cliId: 'codex-app' } }));
+  writeSessionModel(dir, id, { model: 'gpt-6.3-astra', executor: 'codex-app', effort: 'xhigh' });
+  const line = (content: string) => ({ tag: 'div', text: { tag: 'plain_text', content } });
+  const frame = (n: number, session = id) => JSON.stringify({ header: { title: { content: '话题' }, template: 'blue' }, elements: [
+    line('📁 /tmp/private/repo · 模型'), line('额度 80%'),
+    { tag: 'column_set', columns: [{ elements: [line('工具 ' + n)] }, { elements: [{ tag: 'overflow', value: {
+      action: 'session_model_open', root_id: root, session_id: session, surface: 'codex_instant' } }] }] },
+    line('终端私有内容'), { tag: 'button', url: 'https://example.invalid' }] });
+  host.answer(app, root, 'om_wrong', 'interactive', frame(0, 'bad'));
+  host.answer(app, root, 'om_stream', 'interactive', frame(1));
+  await peer.drain();
+  expect(send).toHaveBeenCalledTimes(2);
+  const first = send.mock.calls[1][0].data;
+  expect(first.content).toContain('额度 80%');
+  expect(first.content).toMatch(/overflow/);
+  expect(first.content).not.toMatch(/private|终端私有内容|example|select_static/);
+  const patch = vi.spyOn(client, 'updateMessage').mockImplementation(async () => {
+    host.answer(app, 'om_stream', 'om_stream', 'patch', frame(4));
+  });
+  for (const n of [1, 2, 3]) host.answer(app, 'om_stream', 'om_stream', 'patch', frame(n));
+  await peer.drain();
+  expect(patch).toHaveBeenCalledTimes(2);
+  expect(patch).toHaveBeenLastCalledWith(pair.peer.app, 'om_' + first.uuid, expect.stringContaining('工具 4'));
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(peer.store.claim('peer')).toBeUndefined();
 });

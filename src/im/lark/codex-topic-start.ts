@@ -48,7 +48,7 @@ export function prepareCodexTopic(ds: DaemonSession, available: AvailableSession
   if (!folder || !folder.ok) return false;
   const models = menuModels(available);
   const explicit = readSessionModel(dir(), ds.session.sessionId);
-  // 副端配置为 TraeX 专用时保留其启动套餐。在主端校验实际目录，缺席位时保留选择页，不能静默扣 Codex。
+  // 配对群两端统一沿用 TraeX 专用入口的默认套餐。在主端校验实际目录，缺席位时保留选择页。
   const peer = !explicit && peerTopicSource(ds.larkAppId, ds.chatId, sessionAnchorId(ds));
   if (peer) {
     const origin = loadBotConfigs().find(b => b.larkAppId === peer);
@@ -95,7 +95,8 @@ export function codexTopicCard(ds: DaemonSession, models: AvailableSessionModel[
   const label = (value: string) => dual ? shortModelName(value) : value.replace(/^gpt-/, 'Codex ');
   const base = { session_id: ds.session.sessionId, root_id: sessionAnchorId(ds), cli_id: 'codex-app' };
   const select = (field: string, options: string[], initial: string) => ({
-    tag: 'select_static', initial_option: initial, placeholder: plain(dual && field === 'model' ? '模型' : field),
+    tag: 'select_static', initial_option: initial,
+    placeholder: plain(dual ? (field === 'model' ? '模型' : field === 'effort' ? '推理强度' : 'Fast') : field),
     options: options.map(value => ({ value, text: plain(field === 'serviceTier' ? (value === 'priority' ? 'Fast ON' : 'Fast OFF')
       : field === 'model' ? label(value) : '推理 ' + value) })),
     value: { ...base, action: 'new_session_model_set', field },
@@ -108,8 +109,8 @@ export function codexTopicCard(ds: DaemonSession, models: AvailableSessionModel[
   return { config: { wide_screen_mode: true }, header: { template: 'blue', title: plain(title) }, elements: [
     { tag: 'div', text: plain(hint) },
     { tag: 'action', actions: [select('model', [...new Set(choices.map(optionKey))], optionKey(model))] },
-    { tag: 'action', actions: [select('effort', model.supportedReasoningEfforts.map(e => e.reasoningEffort), choice.effort),
-      ...(model.companyRoute ? [] : [select('serviceTier', tiers, choice.serviceTier ?? 'default')])] },
+    { tag: 'action', actions: [select('effort', model.supportedReasoningEfforts.map(e => e.reasoningEffort), choice.effort)] },
+    ...(model.companyRoute ? [] : [{ tag: 'action', actions: [select('serviceTier', tiers, choice.serviceTier ?? 'default')] }]),
     { tag: 'action', actions: [{ tag: 'button', type: 'primary', text: plain('立即开始'),
       value: { ...base, action: 'new_session_quick_start' } }] },
   ] };

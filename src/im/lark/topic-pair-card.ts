@@ -3,18 +3,20 @@ import { randomUUID } from 'node:crypto';
 import { getBot } from '../../bot-registry.js';
 import { config } from '../../config.js';
 import { cardModelCatalog } from '../../services/codex-card-models.js';
-import { optionKey, shortModelName, selectionSummary } from '../../services/company-traex.js';
+import { optionKey, selectionSummary } from '../../services/company-traex.js';
 import { readReplySessions } from '../../services/session-handoff-store.js';
 import { sessionModelStatus, writeSessionModel, type ModelSelection } from '../../services/session-model-store.js';
 import { validateModelSelection } from '../../services/session-model-selection.js';
 import { requestSessionModelCardRefresh } from '../../services/session-model-card-refresh.js';
+import { requestLiveModelSwitch } from '../../services/session-live-model-switch.js';
 import { digest, type Pending, type TopicPairStore } from '../../services/topic-pair-store.js';
 import { getActiveSessionsRegistry } from '../../core/worker-pool.js';
 import { sessionKey } from '../../core/types.js';
 import { updateMessage } from './client.js';
 import { canTalk } from './event-access.js';
+import { pairedControls, pairedFooter, selectedKey, togglePairedMenu } from './topic-pair-menu.js';
 
-function sessionFor(store: TopicPairStore, topic: string) {
+export function sessionFor(store: TopicPairStore, topic: string) {
   const { host } = store.pair, root = store.root(topic, 'host');
   if (!root) return;
   return readReplySessions(host.app).find(s => s.chatId === host.chat && s.rootMessageId === root
@@ -23,49 +25,60 @@ function sessionFor(store: TopicPairStore, topic: string) {
     && (s.cliId === 'codex-app' || (!s.cliId && s.pendingRepoSelection?.codexStart && !s.pendingRepoSelection.modelConfirmed)));
 }
 const text = (content: string) => ({ tag: 'plain_text', content });
-const sol = 'gpt-6.2-sol';
-const names = ['gpt-6.3-astra', sol, 'deepseek-v4.1-flash-1214', 'traex:' + sol, 'kimi-k3.1-pro-ap', 'glm-5.4-ap'];
-const selectedKey = (s: ModelSelection) => s.executor === 'traex' && s.model === sol ? 'traex:' + sol : s.model;
+export { pairedControls } from './topic-pair-menu.js';
 
-export function pairedControls(selection: ModelSelection, pending?: string) {
-  const current = selectedKey(selection);
-  const select = (field: string, name: string, values: string[], initial: string) => ({
-    tag: 'select_static', placeholder: text(name), width: 'fill',
-    ...(values.includes(initial) ? { initial_option: initial } : {}),
-    options: values.map(value => ({ value, text: text(field === 'model' ? shortModelName(value)
-      : field === 'serviceTier' ? (value === 'priority' ? 'Fast ON' : 'Fast OFF') : value) })),
-    behaviors: [{ type: 'callback', value: { action: 'paired_model', field, current, pending } }],
-  });
-  const nodes = [select('model', '模型', names, current)];
-  if (selection.executor !== 'traex') {
-    nodes.push(select('serviceTier', 'Fast', ['default', 'priority'], selection.serviceTier ?? 'default'));
-  } else if (selection.model === sol) {
-    nodes.push(select('effort', '推理', ['xhigh', 'max'], selection.effort));
-  }
-  return { tag: 'column_set', flex_mode: 'none', columns: nodes.map((control, i) => ({
-    tag: 'column', width: 'weighted', weight: i ? 1 : 2, elements: [control],
-  })) };
+/** 选项只采用主端实际目录。副端没有主端的模型客户端，也不应启动第二个进程探测。 */
+export function pairedEfforts(app: string) {
+  const models = cardModelCatalog(app)?.models;
+  if (!models?.length) return;
+  return Object.fromEntries(models.map(m => [optionKey(m), m.supportedReasoningEfforts.map(e => e.reasoningEffort)]));
 }
 
 export function peerReplyCard(store: TopicPairStore, job: Pending) {
   const session = sessionFor(store, job.topic);
   const status = session && sessionModelStatus(config.session.dataDir, session.sessionId);
   const current = status?.desired ?? status?.runtime?.selection;
-  const elements: any[] = JSON.parse(job.content.body).map((content: string) => ({ tag: 'markdown', content }));
-  if (current && session) {
+  const { surface, efforts } = job.content;
+  const live = surface === 'instant', data = JSON.parse(job.content.body);
+  if (surface === 'setup' && data.elements) {
+    const waiting = session?.pendingRepoSelection?.codexStart;
+    for (const row of data.elements) for (const node of row.actions ?? []) {
+      if (!waiting || !session || !current) return JSON.stringify({ config: { wide_screen_mode: true },
+        header: { template: 'green', title: text('已按所选配置启动') },
+        elements: [{ tag: 'div', text: text(current ? selectionSummary(current) : '会话已更新') }] });
+      node.value = { action: 'paired_model', field: node.value.field, current: selectedKey(current), pending: digest(session.sessionId) };
+    }
+    return JSON.stringify(data);
+  }
+  const lines: string[] = live ? data.rows : data;
+  const elements: any[] = lines.map(content => ({ tag: 'markdown', content }));
+  if (current && session && surface !== 'progress') {
     const setup = session.pendingRepoSelection?.codexStart;
     const pending = setup && !session.pendingRepoSelection?.modelConfirmed && (!setup.deadline || setup.deadline > Date.now())
       ? digest(session.sessionId) : undefined;
     if (pending) {
       const seconds = setup?.deadline ? Math.ceil((setup.deadline - Date.now()) / 1000) : 30;
-      elements.push({ tag: 'markdown', content: selectionSummary(current) + ' · ' + seconds + ' 秒后自动开始' });
+      elements.push({ tag: 'markdown', content: selectionSummary(current) + ' · ' + seconds + ' 秒后自动开始' },
+        { tag: 'hr' }, pairedControls(current, pending, efforts),
+        { tag: 'button', type: 'primary', text: text('立即开始'), behaviors: [
+          { type: 'callback', value: { action: 'paired_model', field: 'start', current: selectedKey(current), pending } },
+        ] });
+    } else {
+      const label = live && elements.length > 1 ? elements.pop().content
+        : job.content.footer ?? selectionSummary(status?.runtime?.selection ?? current);
+      if (!live) elements.push({ tag: 'hr' });
+      elements.push(pairedFooter(current, label));
     }
-    elements.push({ tag: 'hr' }, pairedControls(current, pending));
-    if (pending) elements.push({ tag: 'button', type: 'primary', text: text('立即开始'), behaviors: [
-      { type: 'callback', value: { action: 'paired_model', field: 'start', current: selectedKey(current), pending } },
-    ] });
   }
-  return JSON.stringify({ schema: '2.0', config: { update_multi: true }, body: { elements } });
+  return JSON.stringify({ schema: '2.0', config: { update_multi: true },
+    ...(live ? { header: { title: text(data.title), template: data.template } } : {}), body: { elements } });
+}
+
+export function activePairSelection(store: TopicPairStore, topic: string) {
+  const session = sessionFor(store, topic);
+  if (!session) return;
+  const status = sessionModelStatus(config.session.dataDir, session.sessionId);
+  return status.desired ?? status.runtime?.selection;
 }
 
 export function pairCardAction(store: TopicPairStore, data: any) {
@@ -75,19 +88,26 @@ export function pairCardAction(store: TopicPairStore, data: any) {
   const { field, current, pending } = data.action.value, value = field === 'start' ? '' : data.action.option;
   if (!sender || !peer.users.includes(sender) || !canTalk(peer.app, peer.chat, sender)
     || chat && peer.chat !== chat || !anchor || !store.topic('peer', anchor)
-    || !['model', 'effort', 'serviceTier', 'start'].includes(field) || typeof value !== 'string'
+    || !['model', 'effort', 'serviceTier', 'start', 'menu'].includes(field) || typeof value !== 'string'
     || ((field === 'start' || pending !== undefined) && (typeof pending !== 'string' || !/^[a-f0-9]{64}$/.test(pending)))
     || value.length > 80 || typeof current !== 'string' || current.length > 80) {
     return { toast: { type: 'error', content: '话题或权限已失效' } };
   }
+  const selection = activePairSelection(store, store.topic('peer', anchor)!);
+  if (field === 'menu') {
+    const card = selection && togglePairedMenu(anchor, selection, value);
+    return card ? { card, toast: { type: 'info', content: '请选择' } }
+      : { toast: { type: 'error', content: '此菜单已失效，请使用最新回复。' } };
+  }
   const origin = 'select-' + (data.event_id ?? data.header?.event_id ?? randomUUID());
   store.enqueue({ side: 'peer', kind: 'select', anchor, sender, origin,
     content: { type: 'text', body: JSON.stringify({ field, current, value, pending }) } });
-  return { toast: { type: 'info', content: '已提交到当前话题' } };
+  const card = !pending && selection && togglePairedMenu(anchor, selection);
+  return { ...(card ? { card } : {}), toast: { type: 'info', content: '已提交到当前话题' } };
 }
 
 /** 只有主端能写模型设置。复用实时目录校验，拒绝旧菜单在切换后打开 Fast。 */
-export async function applyPairedChoice(store: TopicPairStore, job: Pending): Promise<string> {
+export async function applyPairedChoice(store: TopicPairStore, job: Pending): Promise<string | undefined> {
   const { host } = store.pair;
   const session = sessionFor(store, job.topic);
   if (!session || !getBot(host.app).resolvedAllowedUsers.includes(host.owner)) throw new Error('pair_no_session');
@@ -105,8 +125,9 @@ export async function applyPairedChoice(store: TopicPairStore, job: Pending): Pr
     const cardId = ds.repoCardMessageId!;
     const receipt = waiting() && await startCodexTopic(ds, active);
     if (!receipt) return '启动卡已过期，请使用最新回复。';
-    await updateMessage(host.app, cardId, JSON.stringify(receipt)).catch(() => {});
-    return '已开始 · ' + receipt.elements[0].text.content;
+    // 首卡原地确认即为两端回执。仅在原卡不能更新时补发一条通知。
+    return updateMessage(host.app, cardId, JSON.stringify(receipt))
+      .then(() => undefined, () => '已开始 · ' + receipt.elements[0].text.content);
   }
   const catalog = cardModelCatalog(host.app);
   await catalog?.pending;
@@ -117,18 +138,21 @@ export async function applyPairedChoice(store: TopicPairStore, job: Pending): Pr
   const next = models.find(m => optionKey(m) === (field === 'model' ? value : current));
   if (!next || (field !== 'model' && selectedKey(old) !== current)
     || (field === 'serviceTier' && next.companyRoute)) throw new Error('pair_stale_choice');
-  const patch = field === 'model' ? { model: value, executor: next.executor, effort: next.defaultReasoningEffort,
-    serviceTier: next.companyRoute || old.executor === 'traex' ? 'default' : old.serviceTier } : { [field]: value };
+  const patch = field === 'model' ? { model: value, executor: next.executor,
+    effort: !next.companyRoute && old.executor === next.executor && next.supportedReasoningEfforts.some(e => e.reasoningEffort === old.effort)
+      ? old.effort : next.defaultReasoningEffort,
+    serviceTier: old.serviceTier === 'priority' && next.serviceTiers?.some(t => t.id === 'priority') ? 'priority' : 'default' } : { [field]: value };
   const selection = validateModelSelection(patch, models, old);
   const setupCard = pending && await import('./codex-topic-start.js');
   if (pending && !waiting()) return '启动卡已过期，请使用最新回复。';
   if (sessionFor(store, job.topic)?.sessionId !== id) throw new Error('pair_stale_topic');
-  writeSessionModel(dir, id, selection);
+  const saved = writeSessionModel(dir, id, selection);
   if (setupCard && ds) {
     const card = setupCard.codexTopicCard(ds, models);
-    await updateMessage(host.app, ds.repoCardMessageId!, JSON.stringify(card)).catch(() => {});
-    return '本轮已选 ' + selectionSummary(selection) + '。';
+    return updateMessage(host.app, ds.repoCardMessageId!, JSON.stringify(card))
+      .then(() => undefined, () => '本轮已选 ' + selectionSummary(selection) + '。');
   }
+  const switching = ds?.session.sessionId === id && requestLiveModelSwitch(dir, ds, saved);
   requestSessionModelCardRefresh(host.app, id);
-  return '已选 ' + selectionSummary(selection) + '，下一轮生效。';
+  return '已选 ' + selectionSummary(selection) + (switching ? '，正在切换当前任务。' : '，下一轮生效。');
 }

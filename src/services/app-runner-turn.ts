@@ -6,6 +6,7 @@ import type { ActiveTurn, Args, TurnOutcome } from './app-runner-types.js';
 import { asError, displayUserContent, makeTurn, userTextInput, writeLine } from './app-runner-protocol.js';
 import { readSessionModel, readSessionModelRuntime, writeSessionModelRuntime, type ModelSelection, type SessionModelRequest, type SessionModelRuntime } from './session-model-store.js';
 import { readSessionModelDisplay } from './session-model-display.js';
+import { dualAccount } from './company-traex.js';
 import { TraexAdaptiveRouter, TraexQueueReader } from './traex-adaptive-model.js';
 import type { TraexAdmission } from './traex-admission.js';
 import { TraexQueueWait } from './traex-queue-wait.js';
@@ -235,7 +236,8 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
       const notice = readSessionModelDisplay(config.session.dataDir, args.sessionId)?.label;
       if (notice) {
         writeLine(`[模型] ${notice}`);
-        emitMarker('progress', { content: adaptive ? '已选定模型并发送请求，等待上游准入；如实际入队会自动重选。'
+        // 双入口固定选模已由即时卡展示。真实排队、超时和重新选择仍分别通知。
+        if (adaptive || !dualAccount()) emitMarker('progress', { content: adaptive ? '已选定模型并发送请求，等待上游准入；如实际入队会自动重选。'
           : '已按指定模型发送请求，等待上游准入；本会话保持指定模型。',
           turnId: turn.turnId, startedAtMs: turn.startedAtMs, updatedAtMs: Date.now(), complete: true });
       }

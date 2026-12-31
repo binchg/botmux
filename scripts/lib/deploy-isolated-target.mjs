@@ -26,11 +26,14 @@ export function activateIsolatedBuild(release, target, before, pm2) {
   const spec = join(release, '.pm2-switch.config.json');
   // 延续目标 daemon 已有的环境、入口参数及日志配置。凭据只保留在原 PM2 环境和专属文件。
   const run = script => {
+    const env = { ...prior.env };
+    // 清理旧双端部署遗留的临时连接。只按端口复用会误连另一台 Git 服务器，保留用户其它显式设置。
+    if (/ControlPath=\/tmp\/botmux-pair-[\w-]+\/cm-%p(?:\s|$)/.test(env.GIT_SSH_COMMAND ?? '')) delete env.GIT_SSH_COMMAND;
     const configuration = { name: target.name, script, args: prior.args, cwd: prior.pm_cwd,
       interpreter: prior.exec_interpreter, namespace: prior.namespace, autorestart: prior.autorestart,
       node_args: prior.node_args, stop_exit_codes: prior.stop_exit_codes, restart_delay: prior.restart_delay,
       kill_timeout: prior.kill_timeout, max_restarts: prior.max_restarts, merge_logs: prior.merge_logs, log_date_format: prior.log_date_format,
-      out_file: prior.pm_out_log_path, error_file: prior.pm_err_log_path, env: prior.env };
+      out_file: prior.pm_out_log_path, error_file: prior.pm_err_log_path, env };
     writeFileSync(spec, JSON.stringify({ apps: [configuration] }), { mode: 0o600 });
     try { pm2(['start', spec, '--only', target.name], false); }
     finally { rmSync(spec, { force: true }); }

@@ -7,7 +7,14 @@ import { DatabaseSync } from 'node:sqlite';
 export type Side = 'host' | 'peer';
 export interface Endpoint { app: string; chat: string; owner: string; users: string[] }
 export interface TopicPair { host: Endpoint; peer: Endpoint; since: number }
-export interface PairContent { type: 'text' | 'post' | 'image' | 'file' | 'interactive'; body: string; files?: string[] }
+export interface PairContent {
+  type: 'text' | 'post' | 'image' | 'file' | 'interactive';
+  body: string;
+  files?: string[];
+  surface?: 'progress' | 'instant' | 'final' | 'setup';
+  efforts?: Record<string, string[]>;
+  footer?: string;
+}
 export interface Transfer {
   kind: 'user' | 'answer' | 'select'; side: Side; origin: string; anchor: string; sender?: string;
   content: PairContent;
@@ -43,6 +50,7 @@ export class TopicPairStore {
     this.db.exec(`PRAGMA busy_timeout=1800;
       CREATE TABLE IF NOT EXISTS anchors(side TEXT, message TEXT, topic TEXT, PRIMARY KEY(side,message));
       CREATE TABLE IF NOT EXISTS roots(topic TEXT,side TEXT,anchor TEXT, PRIMARY KEY(topic,side), UNIQUE(side,anchor));
+      CREATE TABLE IF NOT EXISTS frames(key TEXT PRIMARY KEY, version TEXT);
       CREATE TABLE IF NOT EXISTS jobs(seq INTEGER PRIMARY KEY, key TEXT UNIQUE, topic TEXT, dest TEXT,
         payload TEXT, state TEXT DEFAULT 'pending', attempts INTEGER DEFAULT 0, due INTEGER DEFAULT 0,
         sent TEXT, updated INTEGER);
@@ -75,27 +83,37 @@ export class TopicPairStore {
       const topic = this.topic(side, anchor) ?? (event.kind === 'user' ? digest(side + ':' + anchor) : undefined);
       if (!topic) { this.db.exec('ROLLBACK'); return; }
       this.bind(topic, side, this.root(topic, side) ?? anchor, origin);
-      const result = this.db.prepare('INSERT OR IGNORE INTO jobs(key,topic,dest,payload,updated) VALUES(?,?,?,?,?)')
+      const frame = event.kind === 'answer' && (event.content.surface === 'instant' || event.content.surface === 'setup');
+      if (frame) {
+        // 即时卡同一消息只占一行。相同内容不投递，已送达的消息 ID 用于下一帧原位更新。
+        const changed = this.db.prepare(`INSERT INTO frames VALUES(?,?) ON CONFLICT(key) DO UPDATE
+          SET version=excluded.version WHERE version<>excluded.version`).run(key, digest(event.content.body));
+        if (!changed.changes) { this.db.exec('COMMIT'); return; }
+      }
+      const replace = frame ? `ON CONFLICT(key) DO UPDATE SET payload=excluded.payload,updated=excluded.updated,
+        due=CASE WHEN state='pending' THEN due ELSE 0 END,
+        attempts=CASE WHEN state='pending' THEN attempts ELSE 0 END,state='pending'` : '';
+      const result = this.db.prepare('INSERT OR IGNORE INTO jobs(key,topic,dest,payload,updated) VALUES(?,?,?,?,?) ' + replace)
         .run(key, topic, opposite(side), JSON.stringify(event), Date.now());
       this.db.exec('COMMIT');
       return result.changes ? key : undefined;
     } catch (e) { this.db.exec('ROLLBACK'); throw e; }
   }
-  /** 只有副端创建并投递到主端的根消息沿用副端默认模型，主端新建及两端跟帖都不改选项。 */
+  /** 同一组的两侧新话题共享启动配置。跟帖、其它群和未绑定的根不会重置已有选择。 */
   peerSource(app: string, chat: string, root: string) {
     const { host, peer } = this.pair;
     if (host.app !== app || host.chat !== chat) return;
     const topic = this.topic('host', root);
     if (!topic || this.root(topic, 'host') !== root) return;
-    const origin = this.root(topic, 'peer');
-    if (origin && topic === digest('peer:' + origin)) return peer.app;
+    return peer.app;
   }
   /** 单话题有序，不让一个故障话题堵住别的会话。发送中崩溃沿用同一飞书 UUID。 */
   claim(side: Side, now = Date.now()): Pending | undefined {
     if (!this.db.prepare("SELECT 1 FROM jobs WHERE dest=? AND state='pending' AND due<=? LIMIT 1").get(side, now)) return;
     const row = this.db.prepare(`UPDATE jobs SET due=?,attempts=attempts+1,updated=? WHERE seq=(
       SELECT j.seq FROM jobs j WHERE j.dest=? AND j.state='pending' AND j.due<=?
-      AND NOT EXISTS(SELECT 1 FROM jobs b WHERE b.topic=j.topic AND b.seq<j.seq AND b.state='pending')
+      AND NOT EXISTS(SELECT 1 FROM jobs b WHERE b.topic=j.topic AND b.seq<j.seq AND b.state='pending'
+        AND NOT EXISTS(SELECT 1 FROM frames f WHERE f.key=b.key))
       ORDER BY j.seq LIMIT 1) RETURNING seq,key,topic,payload,attempts,sent`).get(now + 120000, now, side, now);
     if (!row) return;
     return { ...JSON.parse(String(row.payload)), ...row };
@@ -111,6 +129,15 @@ export class TopicPairStore {
       .run(Date.now(), job.seq).changes;
   }
   finish(job: Pending, ok = true) {
+    if (job.content.surface === 'instant' || job.content.surface === 'setup') {
+      // 网络在途时可能收到更新。只有本次送达的版本可清空，更新版继续复用已获得的消息 ID。
+      const version = digest(job.content.body);
+      this.db.prepare(`UPDATE jobs SET state=CASE WHEN version=? THEN ? ELSE 'pending' END,
+        payload=CASE WHEN version=? THEN NULL ELSE payload END, due=0, attempts=CASE WHEN version=? THEN attempts ELSE 0 END,
+        updated=? FROM frames WHERE jobs.key=frames.key AND jobs.seq=?`)
+        .run(version, ok ? 'done' : 'failed', version, version, Date.now(), job.seq);
+      return;
+    }
     this.db.prepare("UPDATE jobs SET state=?,payload=NULL,updated=? WHERE seq=?").run(ok ? 'done' : 'failed', Date.now(), job.seq);
   }
   retry(job: Pending) {

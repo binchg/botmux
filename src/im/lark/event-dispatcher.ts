@@ -8,6 +8,7 @@ import { handleCommentEventAckSafe, parseCommentEvent } from './event-comment.js
 import { claimMessageOnce } from '../../services/seen-message-store.js';
 import { handleIncomingMessage } from './event-incoming-message.js';
 import { startTopicPair, peerChoice } from './topic-pair.js';
+import { recordTopicReply } from '../../services/topic-pair-events.js';
 import { setBotOpenId, writeBotInfoFile, ensureBotOpenId, probeBotOpenId } from './event-bot-identity.js';
 import { checkRequiredScopes } from './event-scope-check.js';
 import { CHAT_CACHE_TTL, getGroupStats } from './event-group-stats.js';
@@ -19,7 +20,17 @@ import { extractMessageTextForRouting, maybeApplyForceTopicOverride, decideRouti
 export function startLarkEventDispatcher(larkAppId: string, larkAppSecret: string, handlers: EventHandlers, brand: Brand = 'feishu'): Lark.WSClient {
   startTopicPair(larkAppId, handlers);
   const original = handlers.handleCardAction;
-  handlers = { ...handlers, handleCardAction: async (data, app) => peerChoice(app, data) ?? original(data, app) };
+  handlers = { ...handlers, handleCardAction: async (data, app) => {
+    const peer = peerChoice(app, data);
+    if (peer) return peer;
+    const result = await original(data, app);
+    // 飞书直接应用回调返回的卡片，此时不会再经过 SDK 的消息更新方法。
+    const id = data?.context?.open_message_id ?? data?.open_message_id;
+    if (id && result?.card?.type === 'raw' && ['new_session_model_set', 'new_session_quick_start'].includes(data?.action?.value?.action)) {
+      recordTopicReply(app, id, id, 'patch', JSON.stringify(result.card.data));
+    }
+    return result;
+  } };
   const eventDispatcher = new Lark.EventDispatcher({}).register({
     // 主动开工 — 场景①: the bot was added to a chat. Hand off to the daemon,
     // which gates on the autoStartOnGroupJoin toggle + allowedUser membership.

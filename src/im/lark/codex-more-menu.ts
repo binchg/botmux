@@ -9,6 +9,15 @@ import { sessionModelStatus } from '../../services/session-model-store.js';
 
 const plain = (content: string) => ({ tag: 'plain_text', content });
 
+/** 保持主副端菜单、字段顺序和 Fast 的可见条件一致。 */
+export function codexMenuOptions(en: boolean, fast: boolean) {
+  return [
+    { text: plain(en ? 'Switch model' : '切换模型'), value: 'model' },
+    { text: plain(en ? 'Reasoning effort' : '推理强度'), value: 'effort' },
+    ...(fast ? [{ text: plain('Fast'), value: 'serviceTier' }] : []),
+  ];
+}
+
 // 即时卡由原有推送队列持续刷新，展开状态只作用于当前会话。
 const expanded = new Map<string, { field: string; until: number }>();
 export function showInstantField(id: string, field?: string): void {
@@ -56,11 +65,8 @@ export function codexMenuParts(session: Session | undefined, final: boolean, loc
           : (en ? 'Effort ' : '推理 ') + value) })),
       ...callback({ ...base, action: 'session_model_set', field }),
     });
-    const menu = { tag: 'overflow', options: [
-      { text: plain(en ? 'Switch model' : '切换模型'), value: 'model' },
-      { text: plain(en ? 'Reasoning effort' : '推理强度'), value: 'effort' },
-      ...(!(dual && selection?.executor === 'traex') ? [{ text: plain('Fast'), value: 'serviceTier' }] : []),
-    ], ...callback({ ...base, action: 'session_model_open' }) };
+    const menu = { tag: 'overflow', options: codexMenuOptions(en, !(dual && selection?.executor === 'traex')),
+      ...callback({ ...base, action: 'session_model_open' }) };
     function control(field: string) {
       if (field === 'model' && models.length) return select(field,
         mixed ? (en ? 'Plan model' : '套餐模型') : dual ? (en ? 'Model' : '模型') : (en ? 'Codex model' : 'Codex 模型'),

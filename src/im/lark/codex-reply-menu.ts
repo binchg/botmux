@@ -14,10 +14,15 @@ export function withCodexFooter(elements: any[], session: Session | undefined, l
   const last = elements.at(-1);
   const footer = last?.tag === 'markdown' && last.text_size === 'notation_small_v2' && elements.at(-2)?.tag === 'hr'
     ? elements.pop() : { tag: 'markdown', text_size: 'notation_small_v2', content: 'Codex' };
-  elements.push({ tag: 'column_set', flex_mode: 'none', horizontal_spacing: 'small', columns: [
+  elements.push(codexFooterRow(footer, menu));
+}
+
+/** 两个飞书入口共用页脚排版。各自的菜单由本应用生成，回调参数不跨群。 */
+export function codexFooterRow(footer: object, menu: object) {
+  return { tag: 'column_set', flex_mode: 'none', horizontal_spacing: 'small', columns: [
     { tag: 'column', width: 'weighted', weight: 1, vertical_align: 'center', elements: [footer] },
     { tag: 'column', width: 'auto', vertical_align: 'center', elements: [menu] },
-  ] });
+  ] };
 }
 
 /** 飞书消息回读会丢失交互参数，按机器人和真实消息 ID 记录原卡，不持久化回复内容。 */

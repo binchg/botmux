@@ -60,8 +60,11 @@ function parseArgs(argv) {
 
 /** PM2 操作仅用于已冻结的目标；每条命令都指定隔离目录。 */
 function pm2(args, capture = true) {
+  // 发布时访问 GitHub 的临时端口与复用连接不能变成机器人的全局 Git 路由。
+  const env = { ...process.env, PM2_HOME: deployPm2Home() };
+  delete env.GIT_SSH_COMMAND;
   return execFileSync(process.execPath, [join(repoRoot, 'node_modules/pm2/bin/pm2'), ...args], {
-    cwd: repoRoot, env: { ...process.env, PM2_HOME: deployPm2Home() }, encoding: 'utf8', timeout: 30000,
+    cwd: repoRoot, env, encoding: 'utf8', timeout: 30000,
     stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
   });
 }
@@ -137,7 +140,7 @@ function main() {
   // 同机还承载活跃会话；限制门禁并发，避免调度延迟污染缓存和进程时序断言。
   run('corepack', ['pnpm', 'exec', 'vitest', 'run', '--project', 'unit', '--maxWorkers', '4',
     'test/session-card-customization.test.ts', 'test/session-model-card-status.test.ts', 'test/session-model-card-refresh.test.ts',
-    'test/codex-more-menu.test.ts', 'test/topic-pair.test.ts', 'test/company-traex.test.ts', 'test/deploy-target.test.ts',
+    'test/codex-more-menu.test.ts', 'test/topic-pair.test.ts', 'test/topic-pair-ui.test.ts', 'test/company-traex.test.ts', 'test/deploy-target.test.ts',
     'test/external-dm-access.test.ts',
     'test/session-card-statistics.test.ts', 'test/agent-plan-workday-budget.test.ts',
     'test/agent-plan-billing.test.ts', 'test/session-agent-plan.test.ts', 'test/session-agent-plan-card.test.ts',

@@ -45,6 +45,10 @@ export function protectLarkClientDelivery(client: any, outbox: LarkReplyOutbox, 
       try {
         const result = await original({ ...payload, data: request.data }, ...options);
         const deliveredId = result.data?.message_id ?? payload.path?.message_id;
+        if (result.code === 0 && larkAppId && deliveredId && name === 'patch'
+          && /"codex_instant"|"new_session_quick_start"|已按所选配置启动|已确认并启动|已快速启动/.test(request.data.content)) {
+          recordTopicReply(larkAppId, deliveredId, deliveredId, 'patch', request.data.content);
+        }
         if (result.code === 0 && larkAppId && deliveredId && request.data.msg_type === 'interactive') {
           rememberCodexReply(larkAppId, deliveredId, request.data.content);
           if (name === 'reply') recordTopicReply(larkAppId, payload.path?.message_id, deliveredId, 'interactive', request.data.content);

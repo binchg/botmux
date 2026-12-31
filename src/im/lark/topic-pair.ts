@@ -6,8 +6,10 @@ import { getBot, getBotClient } from '../../bot-registry.js';
 import { logger } from '../../utils/logger.js';
 import { digest, readTopicPair, TopicPairStore, type Endpoint, type Pending, type Side } from '../../services/topic-pair-store.js';
 import { observeTopicReplies } from '../../services/topic-pair-events.js';
-import { answerContent, pairedUserContent, uploadPairContent } from './topic-pair-content.js';
-import { applyPairedChoice, pairCardAction, peerReplyCard } from './topic-pair-card.js';
+import { answerContent, instantSummary, pairedUserContent, uploadPairContent } from './topic-pair-content.js';
+import { activePairSelection, applyPairedChoice, pairCardAction, pairedEfforts, peerReplyCard, sessionFor } from './topic-pair-card.js';
+import { expandedCard, savePairedCard } from './topic-pair-menu.js';
+import { updateMessage } from './client.js';
 import { dispatchSessionMessage } from './regular-group-continuation.js';
 import { canTalk } from './event-access.js';
 import { parseEventMessage } from './message-parser.js';
@@ -69,9 +71,15 @@ export class PairRuntime {
   answer(app: string, anchor: string, id: string, type: string, body: string) {
     if (this.side !== 'host' || this.endpoint.app !== app || !this.enabled()) return;
     try {
-      if (!this.store.topic('host', anchor)) return;
-      const content = answerContent(type, body);
-      if (content) this.store.enqueue({ side: 'host', anchor, origin: id, kind: 'answer', content });
+      const frame = instantSummary(body);
+      if (type === 'patch' && !frame && !this.store.topic('host', id)) return;
+      const root = frame?.root ?? anchor;
+      const topic = this.store.topic('host', root);
+      if (!topic || (frame && sessionFor(this.store, topic)?.sessionId !== frame.session)) return;
+      const content = frame?.content ?? answerContent(type === 'patch' ? 'interactive' : type, body);
+      if (!content) return;
+      if (content.surface !== 'progress') content.efforts = pairedEfforts(app);
+      this.store.enqueue({ side: 'host', anchor: root, origin: id, kind: 'answer', content });
     } catch { logger.warn('[topic-pair] 回复同步入队失败，保留原群投递结果'); }
   }
 
@@ -103,15 +111,23 @@ export class PairRuntime {
     if (kind === 'select') {
       if (!this.store.dispatch(job)) return;
       const status = await applyPairedChoice(this.store, job).catch(() => '设置未生效，请在最新回复上重新选择。');
+      if (!status) return;
       const body = JSON.stringify({ text: status });
       const id = await this.deliver(job, 'text', body);
       this.store.enqueue({ kind: 'answer', side: 'host', origin: id, anchor: id,
-        content: { type: 'interactive', body: JSON.stringify([status]) } });
+        content: { type: 'interactive', body: JSON.stringify([status]), efforts: pairedEfforts(app) } });
       return;
     }
     const body = content.type === 'interactive' ? peerReplyCard(this.store, job)
       : await uploadPairContent(this.store.dir, app, job.origin, content);
+    if (job.sent && (content.surface === 'instant' || content.surface === 'setup')) {
+      if (this.store.topic(this.side, job.sent) !== job.topic) throw new Error('pair_stale_card');
+      const selection = activePairSelection(this.store, job.topic);
+      const expanded = selection && expandedCard(job.sent, selection, body);
+      await updateMessage(app, job.sent, expanded ?? body);
+    }
     const messageId = job.sent ?? await this.deliver(job, content.type, body);
+    if (content.type === 'interactive') savePairedCard(messageId, body, content.efforts);
     if (this.side !== 'host' || kind !== 'user') return;
     const anchor = this.store.root(job.topic, 'host')!;
     const data = {
