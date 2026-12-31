@@ -36,7 +36,7 @@ export function customizeSessionCard(content: string, prefs: SessionCardCustomiz
   if (!prefs.compactButtons && !prefs.collapseActions && !prefs.modelInCard && !prefs.taskContext) return content;
   let card: any;
   try { card = JSON.parse(content); } catch { return content; }
-  const modelHeader = /^> \*\*(?:模型：)?TraeX · [^\n]+\*\*(?:\n\n|$)/u;
+  const modelHeader = /^> \*\*(?:模型：)?(?:TraeX|Tx) · [^\n]+\*\*(?:\n\n|$)/u;
   if (prefs.modelInCard) {
     const clean = (value: any): void => {
       if (!value || typeof value !== 'object') return;

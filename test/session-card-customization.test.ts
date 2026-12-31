@@ -44,6 +44,10 @@ it('移除实际出站回复的模型引用首行，正文、内部引用与普�
   expect(result.body.elements[0].content).toBe('已发送请求。');
   const plain = JSON.stringify({ text: '> **TraeX · GPT-6.1-Sol · xhigh**\n\n答复' });
   expect(JSON.parse(customizeSessionCard(plain, prefs)).text).toBe('答复');
+  const tx = buildMarkdownCard('> **Tx · 6.2s XH**\n\n进度正文', 'ou_owner', 'botmux', 'zh', [], 'Tx 6.2s XH');
+  const compact = JSON.parse(customizeSessionCard(tx, prefs)).body.elements;
+  expect(compact[0].content).toBe('进度正文');
+  expect(compact.at(-1).content).toContain('Tx 6.2s XH');
   expect(customizeSessionCard(card, {})).toBe(card);
 });
 
