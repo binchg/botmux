@@ -9,7 +9,7 @@ import { agentPlanRoot, isAgentPlanExecutor } from './agent-plan-provider.js';
 import { withSessionModelDisplay, type SessionModelDisplay } from './session-model-display.js';
 import { getSession } from './session-store.js';
 import { cardModelCatalog, codexMenuSession } from './codex-card-models.js';
-import { nativeModels, selectionSummary, shortModelName } from './company-traex.js';
+import { compactAccountModel, dualCardEnv, nativeModels } from './company-traex.js';
 import { readSessionModelRuntime } from './session-model-store.js';
 
 interface Budget { epoch: string; count: number }
@@ -42,6 +42,14 @@ function planReplyDriver(label: string | undefined, display: SessionModelDisplay
 }
 
 export function isTraexModelReply(content: string): boolean { return header.test(content); }
+
+/** 仅在投递时缩短原始标记，进度保留排队提示，最终卡只保留执行型号。 */
+function compactTxLabel(stamp: string, footer: boolean) {
+  const [model, effort, ...status] = stamp.split(' · ');
+  if (!/^[\w.-]{1,120}$/.test(model) || !/^[a-z]+$/.test(effort ?? '')) return;
+  const label = compactAccountModel({ executor: 'traex', model, effort }, footer);
+  return footer ? label : [label, ...status].join(' · ');
+}
 function budgetPath(dir: string, id: string): string {
   if (!id || id.length > 200) throw new Error('invalid_session_id');
   const root = join(dir, 'session-models');
@@ -64,7 +72,7 @@ export function beginSessionModelReplyEpoch(dir: string, id: string): void {
     JSON.stringify({ epoch: randomUUID(), count: 0 }), { mode: 0o600 }));
 }
 /** 最终回复正文与页脚模型短码分离；页脚由卡片构造器放在「发送给」之前。 */
-export interface CodexMenuFooter { sessionId: string; label?: string }
+export interface CodexMenuFooter { sessionId: string; label?: string; compact?: true }
 export interface SessionModelReplyParts<Footer = string> {
   text: string;
   footerModel?: Footer;
@@ -90,10 +98,10 @@ export function formatSessionModelReplyParts(dir: string, id: string, content: s
       if (match?.[2] !== 'TraeX') return { text: content, footerModel: { sessionId: id } };
       if (!body.trim()) return { text: body };
       const [stampedModel, stampedEffort] = match[3]?.split(' · ', 2) ?? [];
-      const tag = stampedModel && menu.dual && /^[\w.-]{1,120}$/.test(stampedModel)
-        ? [shortModelName(stampedModel, 'traex'), stampedEffort?.match(/^[a-z]+$/)?.[0]].filter(Boolean).join(' · ')
+      const tag = menu.dual
+        ? compactTxLabel(match[3], true)
         : stampedModel ? planReplyTag('TraeX', stampedModel, stampedEffort) : undefined;
-      return { text: body.trimEnd(), footerModel: { sessionId: id, ...(tag ? { label: tag } : {}) } };
+      return { text: body.trimEnd(), footerModel: { sessionId: id, ...(tag ? { label: tag } : {}), ...(menu.dual ? { compact: true as const } : {}) } };
     }
     if (menu?.dual) {
       // 同名 Sol 必须区分来源，不能把点击后尚未执行的选择盖到原回复上。
@@ -101,9 +109,10 @@ export function formatSessionModelReplyParts(dir: string, id: string, content: s
         const runtime = readSessionModelRuntime(dir, id), actual = runtime?.selection;
         if (runtime?.turnId && ['running', 'completed'].includes(runtime.phase)
           && actual?.executor === 'codex-app' && nativeModels.includes(actual.model) && /^[a-z]+$/.test(actual.effort)) {
-          return { text: content, footerModel: { sessionId: id, label: selectionSummary(actual) } };
+          return { text: content, footerModel: { sessionId: id, label: compactAccountModel(actual, true), compact: true } };
         }
       } catch { /* 缺回执时保留原回复。 */ }
+      return { text: content, footerModel: { sessionId: id, compact: true } };
     }
     if (menu?.mode === 'codex') return { text: content, footerModel: { sessionId: id } };
   }
@@ -116,7 +125,13 @@ export function formatSessionModelReplyParts(dir: string, id: string, content: s
     const tag = planReplyTag(planDriver, stamped ? stampedModel : display?.model, stamped ? stampedEffort : display?.effort);
     return { text: body.trimEnd(), footerModel: tag };
   }
-  const labeled = display ? withSessionModelDisplay(body, display) : `> **${match![1]}**\n\n${body}`;
+  let label = match?.[1];
+  if (!final && !display && match?.[2] === 'TraeX') {
+    try {
+      if (dualCardEnv(getSession(id)?.larkAppId)) label = compactTxLabel(match[3], false) ?? label;
+    } catch { /* 无会话记录时保留原始进度。 */ }
+  }
+  const labeled = display ? withSessionModelDisplay(body, display) : `> **${label}**\n\n${body}`;
   const path = budgetPath(dir, id);
   return withFileLockSync(path, () => {
     const budget = read(path);

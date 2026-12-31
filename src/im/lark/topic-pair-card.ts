@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { getBot } from '../../bot-registry.js';
 import { config } from '../../config.js';
 import { cardModelCatalog } from '../../services/codex-card-models.js';
-import { optionKey, selectionSummary } from '../../services/company-traex.js';
+import { compactAccountModel, optionKey, selectionSummary } from '../../services/company-traex.js';
 import { readReplySessions } from '../../services/session-handoff-store.js';
 import { sessionModelStatus, writeSessionModel, type ModelSelection } from '../../services/session-model-store.js';
 import { validateModelSelection } from '../../services/session-model-selection.js';
@@ -65,9 +65,11 @@ export function peerReplyCard(store: TopicPairStore, job: Pending) {
         ] });
     } else {
       const label = live && elements.length > 1 ? elements.pop().content
-        : job.content.footer ?? selectionSummary(status?.runtime?.selection ?? current);
+        : job.content.footer ?? compactAccountModel(status?.runtime?.selection ?? current, true);
+      // 只在原卡明确提及绑定群主时，使用对端自己的群主身份重新生成提醒。
+      const mention = surface === 'final' && job.content.mentionOwner ? `· <at id=${store.pair.peer.owner}></at>` : '';
       if (!live) elements.push({ tag: 'hr' });
-      elements.push(pairedFooter(current, label));
+      elements.push(pairedFooter(current, label + mention));
     }
   }
   return JSON.stringify({ schema: '2.0', config: { update_multi: true },

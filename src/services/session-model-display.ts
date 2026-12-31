@@ -24,7 +24,7 @@ export function modelDisplayName(model: string): string {
 }
 
 /** 只读实际回执，不退回期望配置；选模期间不把上一轮模型显示成本轮模型。 */
-export function sessionModelDisplay(runtime: SessionModelRuntime | undefined, alive = modelRuntimeAlive(runtime)): SessionModelDisplay | null {
+export function sessionModelDisplay(runtime: SessionModelRuntime | undefined, alive = modelRuntimeAlive(runtime), shortLabel?: string): SessionModelDisplay | null {
   if (!runtime) return null;
   const executor = runtime.selection?.executor ?? runtime.routing?.executor;
   if (!executor || (executor !== 'traex' && executor !== 'ark' && executor !== 'gateway' && !runtime.mixed)) return null;
@@ -41,8 +41,9 @@ export function sessionModelDisplay(runtime: SessionModelRuntime | undefined, al
     state === 'queued' && typeof position === 'number' ? `第 ${position} 位` : '',
     typeof loadPercent === 'number' && Number.isFinite(loadPercent) ? `负载 ${loadPercent}%` : ''].filter(Boolean);
   return { executor, model, effort, state, loadPercent,
-    label: [executorLabel(executor),
-      model ? runtime.mixed?.displayName ?? modelDisplayName(model) : '尚未选定模型', effort, details.join(' · ')].filter(Boolean).join(' · ') };
+    label: [model && shortLabel ? shortLabel : [executorLabel(executor),
+      model ? runtime.mixed?.displayName ?? modelDisplayName(model) : '尚未选定模型', effort].filter(Boolean).join(' · '),
+      details.join(' · ')].filter(Boolean).join(' · ') };
 }
 
 export function readSessionModelDisplay(dir: string, id: string): SessionModelDisplay | null {

@@ -39,7 +39,7 @@ const tokens = new Map<string, { nextAt: number; label: string }>();
 const prices = new Map<string, { nextAt: number; data?: PriceSnapshot; pending?: boolean; failed?: boolean }>();
 
 /** 价格表每六小时更新一次，与每分钟的模型目录分离；认证失败仅影响参考价。 */
-function pricesFor(appId: string, env: NodeJS.ProcessEnv, now: number, plan?: { root: string; models: string[] }): PriceSnapshot | undefined {
+export function pricesFor(appId: string, env: NodeJS.ProcessEnv, now: number, plan?: { root: string; models: string[] }): PriceSnapshot | undefined {
   let snapshot = prices.get(appId);
   if (!snapshot) { snapshot = { nextAt: 0 }; prices.set(appId, snapshot); }
   if (!snapshot.pending && now >= snapshot.nextAt) {

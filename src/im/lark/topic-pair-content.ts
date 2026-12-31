@@ -83,7 +83,7 @@ export function instantSummary(body: string) {
 }
 
 /** 保留答复 Markdown，不复制另一应用的回调、收件人、资源键及操作授权。 */
-export function answerContent(type: string, body: string): PairContent | undefined {
+export function answerContent(type: string, body: string, owner?: string): PairContent | undefined {
   if (type === 'text') {
     const text = withoutTags(JSON.parse(body).text ?? '');
     return text ? plain(text) : undefined;
@@ -134,9 +134,11 @@ export function answerContent(type: string, body: string): PairContent | undefin
   const footer = elements.find(node => node?.columns?.[1]?.elements?.[0]?.behaviors?.[0]?.value?.surface === 'codex_final')
     ?.columns?.[0]?.elements?.[0]?.content;
   // 保留原卡的品牌和模型标记；接收人及跨应用 @ 不能复制。仅允许公开的 Botmux 品牌链接。
-  const label = typeof footer === 'string' ? footer.split(/(?:发送给|Sent to)\s*[:：]/i)[0]
+  const mentionOwner = owner && typeof footer === 'string' && footer.endsWith(`· <at id=${owner}></at></font>`);
+  const label = typeof footer === 'string' ? footer.split(/(?:发送给|Sent to)\s*[:：]|<at\s/i)[0]
     .replace(/<[^>]+>/g, '').replace(/\s*·\s*$/, '').trim() : '';
   const safe = label.replace('[botmux](https://github.com/binchg/botmux/tree/dev)', '');
   return { type: 'interactive', surface: final ? 'final' : 'progress', body: privateCardContent(JSON.stringify(lines)),
+    ...(mentionOwner ? { mentionOwner: true } : {}),
     ...(label && label.length < 180 && !/[\[\]@]|https?:|ou_|om_|oc_/i.test(safe) ? { footer: label } : {}) };
 }

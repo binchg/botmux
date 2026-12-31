@@ -54,6 +54,18 @@ it('两端首卡文案和全部选项相同，切换和启动确认原位更新�
       text: { tag: 'plain_text', content: 'TraeX 6.2 Sol · max' } }] }, 'om_peer_setup');
     expect(done).not.toContain('立即开始');
     expect(store.claim('peer')).toBeUndefined();
+    writeFileSync(join(dir, 'sessions-cli_host.json'), JSON.stringify({ [id]: { ...session, cliId: 'codex-app', pendingRepoSelection: undefined } }));
+    const originalCard = JSON.stringify({ schema: '2.0', body: { elements: [{ tag: 'markdown', content: '回复' },
+      { tag: 'column_set', columns: [{ elements: [{ content: "<font color='grey'>botmux · Tx 6.2s XH· <at id=ou_h></at></font>" }] },
+        { elements: [{ behaviors: [{ value: { surface: 'codex_final' } }] }] }] }] } });
+    const content = answerContent('interactive', originalCard, pair.host.owner)!;
+    expect(content.mentionOwner).toBe(true);
+    expect(JSON.stringify(content)).not.toContain('ou_h');
+    expect(answerContent('interactive', originalCard, 'ou_other')?.mentionOwner).toBeUndefined();
+    store.enqueue({ kind: 'answer', side: 'host', anchor: root, origin: 'om_final', content });
+    const replica = peerReplyCard(store, store.claim('peer')!);
+    expect(replica).toContain('botmux · Tx 6.2s XH· <at id=ou_p></at>');
+    expect(replica).not.toMatch(/发送给|ou_h|Fast/);
   } finally {
     store.db.close();
     config.session.dataDir = original;

@@ -11,7 +11,7 @@ import { sessionAgentPlanCardElements } from './session-agent-plan-card.js';
 import { getBot } from '../../bot-registry.js';
 import { stableAgentPlanRoot, executorLabel } from '../../services/agent-plan-provider.js';
 import { instantCodexMenu } from './codex-more-menu.js';
-import { accountOption } from '../../services/company-traex.js';
+import { accountOption, compactAccountModel, dualCardEnv } from '../../services/company-traex.js';
 
 const text = (content: string) => ({ tag: 'div', text: { tag: 'lark_md', content } });
 const safe = (value?: string) => value?.replace(/[^\w.:-]/g, '') || '未知';
@@ -57,14 +57,17 @@ export function sessionModelCardElements(sessionId: string, cliId?: string, loca
     const compact = compactPlanCard(session?.larkAppId);
     const plan = sessionAgentPlanCardElements(config.session.dataDir, sessionId, snapshotKey, compact ? { workingDir, state } : undefined);
     if (compact && plan.length) return plan;
+    const dual = !!dualCardEnv(session?.larkAppId);
+    const label = (value: NonNullable<typeof current>) => dual ? compactAccountModel(value)
+      : `${executorLabel(value.executor)} · ${compactCodexModel(value)}`;
     const status = sessionModelCardStatus(config.session.dataDir, sessionId, state, snapshotKey)
-      ?? (current ? `${state.runnerAlive ? '' : (en ? 'last ' : '上次 ')}${executorLabel(current.executor)} · ${compactCodexModel(current)}`
+      ?? (current ? `${state.runnerAlive ? '' : (en ? 'last ' : '上次 ')}${label(current)}`
         : (en ? 'awaiting receipt' : '待回执'));
     const change = modelSwitchPhase(state);
     const phase = change === 'applying' ? (en ? ' applying' : ' 切换中')
       : change === 'waiting' ? (en ? ' waiting for safe switch' : ' 等待安全接续') : (en ? ' next' : ' 待生效');
     const pending = state.desired && state.desired.revision !== state.runtime?.revision
-      ? ` → ${executorLabel(state.desired.executor)} · ${compactCodexModel(state.desired)}${phase}` : '';
+      ? ` → ${label(state.desired)}${phase}` : '';
     const quota = snapshotKey ? sessionCardCodexQuota(config.session.dataDir, sessionId, locale ?? 'zh', snapshotKey) : undefined;
     const lines = sessionCardStatistics(config.session.dataDir, sessionId, state, locale, snapshotKey);
     const summary = codexSessionCardRows(workingDir, status + pending, lines, quota, locale, compact);

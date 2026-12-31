@@ -51,13 +51,19 @@ it('公司席位未同步时不读取个人订阅，活动轮不提前显示待�
     f.bot.config.env = { TRAEX_COMPANY_MENU_APP_ID: f.session.larkAppId };
     const selection = { executor: 'traex' as const, model: 'glm-5.4-ap', effort: 'max' };
     writeSessionModel(dir, 's', selection);
-    expect(sessionCardCodexQuota(dir, 's', 'zh', 'card')).toBe('TraeX · 月额度待同步');
+    expect(sessionCardCodexQuota(dir, 's', 'zh', 'card')).toBe('Tx额度待同步');
     writeSessionModelRuntime(dir, { sessionId: 's', pid: process.pid, phase: 'running', selection });
     writeSessionModel(dir, 's', { executor: 'codex-app', model: 'gpt-6.3-astra', effort: 'xhigh' });
-    expect(sessionCardCodexQuota(dir, 's', 'zh', 'card')).toBe('TraeX · 月额度待同步');
+    expect(sessionCardCodexQuota(dir, 's', 'zh', 'card')).toBe('Tx额度待同步');
     await settleRead();
     expect(f.read).not.toHaveBeenCalled();
     expect(f.readOriginal).not.toHaveBeenCalled();
+    const now = Date.now();
+    f.read.mockResolvedValue([{ window: 'secondary', remainingPercent: 27, resetsAtMs: now + 134 * 3600000 }]);
+    writeSessionModelRuntime(dir, { sessionId: 's', pid: process.pid, phase: 'ready' });
+    sessionCardCodexQuota(dir, 's', 'zh', 'card', now);
+    await settleRead();
+    expect(sessionCardCodexQuota(dir, 's', 'zh', 'card', now)).toBe('Cx额度27% 5天14时刷新');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

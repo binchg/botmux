@@ -2,7 +2,7 @@
 import { readFileSync, lstatSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { loadBotConfigs } from '../bot-registry.js';
+import { getBot, loadBotConfigs } from '../bot-registry.js';
 import { agentPlanProcessEnv, executorLabel } from './agent-plan-provider.js';
 import { fetchTraexCatalog, type TraexCatalogModel } from './traex-model-catalog.js';
 import type { AvailableSessionModel } from './session-model-selection.js';
@@ -21,6 +21,16 @@ const names = new Map([
 export function dualAccount(env = process.env): boolean {
   return !!env.BOTMUX_LARK_APP_ID && env.TRAEX_COMPANY_MENU_APP_ID === env.BOTMUX_LARK_APP_ID
     && !env.MIXED_MODEL_ROUTES_FILE && !env.ARK_AGENT_PLAN_ROOT && env.ARK_AGENT_PLAN_DENY_PERSONAL_CODEX !== '1';
+}
+
+/** 只根据当前机器人自己的开关启用双账户卡片，避免继承进程中其它机器人的设置。 */
+export function dualCardEnv(appId?: string) {
+  if (!appId) return;
+  try {
+    const bot = getBot(appId).config;
+    const env = { ...bot.env, BOTMUX_LARK_APP_ID: appId };
+    if (bot.cliId === 'codex-app' && !bot.wrapperCli && dualAccount(env)) return env;
+  } catch { return; }
 }
 
 /** 旧 worker 空闲重载时可能仍带着原环境。只回读同一机器人自己的菜单开关，绝不合并凭据。 */
@@ -126,4 +136,17 @@ export function selectionSummary(selection: ModelSelection) {
   const name = shortModelName(selection.model, selection.executor);
   const tier = selection.executor === 'traex' ? '' : ' · Fast ' + (selection.serviceTier === 'priority' ? 'ON' : 'OFF');
   return name + ' · ' + selection.effort + tier;
+}
+
+/** 状态行和回复页脚共用短名，保留同名型号的执行器区别。菜单值与真实请求使用原始 ID。 */
+export function compactAccountModel(selection: ModelSelection, footer = false): string {
+  const tx = selection.executor === 'traex';
+  const id = selection.model.toLowerCase().replace(/-ap$/, '');
+  const model = id === sol ? '6.2s' : id === 'gpt-6.3-astra' ? '6.3a'
+    : names.get(id) ?? names.get(id + '-ap') ?? id.replace(/[^\w.-]/g, '');
+  const levels: Record<string, string> = { xhigh: 'XH', high: 'H', medium: 'M', low: 'L', max: 'Max', ultra: 'U' };
+  const level = levels[selection.effort] ?? selection.effort.replace(/[^a-z]/gi, '');
+  const fast = selection.serviceTier === 'priority' ? '√' : selection.serviceTier === 'default' ? '×' : '?';
+  const prefix = tx ? 'Tx' : 'Cx';
+  return prefix + (footer ? ' ' : ' · ') + model + (level ? ' ' + level : '') + (tx ? '' : ' F' + fast);
 }

@@ -110,12 +110,13 @@ function quotaLabel(dir: string, id: string, locale: Locale, now: number): strin
     const selected = runtime?.phase === 'running' ? runtime.selection : desired ?? runtime?.selection;
     if (selected?.executor === 'traex') {
       const plan = readByteCloudPlan(appId, env, now);
-      return 'TraeX · ' + byteCloudPlanLines(plan, now, true).headline;
+      return byteCloudPlanLines(plan, now, 'tx').headline;
     }
   }
   const snapshot = botQuota(appId, now);
   const label = prefs.codexQuotaAllSessions ? quotaStatus(snapshot, locale, now).label : formatCodexCardQuota(snapshot.windows, locale, now);
-  return dual && label && !label.startsWith('Codex') ? 'Codex · ' + label : label;
+  if (!dual || !label) return label;
+  return locale === 'en' ? 'Cx ' + label.replace(/^Codex /, '') : 'Cx' + label.replace(/^Codex 剩余额度 · /, '额度');
 }
 
 /** 记下本次渲染的额度行，以便后台只在内容变化后补刷。 */

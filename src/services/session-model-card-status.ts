@@ -4,6 +4,7 @@ import { readSessionCardCustomization } from './session-card-customization.js';
 import { sessionModelDisplay } from './session-model-display.js';
 import { sessionModelStatus } from './session-model-store.js';
 import { cardModelCatalog } from './codex-card-models.js';
+import { compactAccountModel, dualCardEnv } from './company-traex.js';
 
 type State = ReturnType<typeof sessionModelStatus>;
 interface Snapshot { identity: string; label?: string; nextAt: number; revision?: string }
@@ -32,7 +33,9 @@ export function modelSwitchPhase({ runtime, desired, runnerAlive }: State) {
 
 /** 仅使用运行回执；正常请求到运行、完成的过渡不产生展示刷新。 */
 function value(state: State, menuAppId?: string): Pick<Snapshot, 'identity' | 'label'> {
-  const display = sessionModelDisplay(state.runtime ?? undefined, state.runnerAlive);
+  const selected = state.runtime?.selection;
+  const compact = selected?.executor === 'traex' && dualCardEnv(menuAppId) ? compactAccountModel(selected) : undefined;
+  const display = sessionModelDisplay(state.runtime ?? undefined, state.runnerAlive, compact);
   // 原生 Codex 走短标签展示，Fast 单独切换与待生效被确认时也要刷新即时卡。
   if (!display) {
     if (!menuAppId) return { identity: '' };

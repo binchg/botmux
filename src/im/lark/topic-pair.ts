@@ -92,7 +92,7 @@ export class PairRuntime {
       const root = frame?.root ?? anchor;
       const topic = this.store.topic('host', root);
       if (!topic || (frame && sessionFor(this.store, topic)?.sessionId !== frame.session)) return;
-      const content = frame?.content ?? answerContent(type === 'patch' ? 'interactive' : type, body);
+      const content = frame?.content ?? answerContent(type === 'patch' ? 'interactive' : type, body, this.endpoint.owner);
       if (!content) return;
       if (content.surface !== 'progress') content.efforts = pairedEfforts(app);
       this.store.enqueue({ side: 'host', anchor: root, origin: id, kind: 'answer', content });

@@ -14,6 +14,8 @@ export interface PairContent {
   surface?: 'progress' | 'instant' | 'final' | 'setup' | 'recall';
   efforts?: Record<string, string[]>;
   footer?: string;
+  /** 仅记录是否提醒两侧已经绑定的群主，不传递收件人标识。 */
+  mentionOwner?: true;
 }
 export interface Transfer {
   kind: 'user' | 'answer' | 'select'; side: Side; origin: string; anchor: string; sender?: string;

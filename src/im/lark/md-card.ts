@@ -258,14 +258,19 @@ export function hasMarkdown(text: string): boolean {
  * suppressed, else custom. When brand and recipient are both absent the whole
  * footer (HR included) is omitted.
  */
-export function buildMarkdownCard(md: string, recipientOpenId?: string, brand?: string, locale?: Locale, imageKeys: string[] = [], footerModel?: string | CodexMenuFooter): string {
-  const elements = md ? buildImageCardElements(md, imageKeys) : buildImageCardElements('', imageKeys);
+function appendReplyFooter(elements: any[], recipientOpenId?: string, brand?: string, locale?: Locale, footerModel?: string | CodexMenuFooter) {
   const footerParts: string[] = [];
   const brandSeg = brandFooterSegment(brand);
   if (brandSeg) footerParts.push(brandSeg);
   if (typeof footerModel === 'string' && footerModel) footerParts.push(footerModel);
   else if (typeof footerModel === 'object' && footerModel?.label) footerParts.push(footerModel.label);
-  if (recipientOpenId) footerParts.push(`${t('card.sent_to', undefined, locale)}<at id=${recipientOpenId}></at>`);
+  if (recipientOpenId) {
+    const mention = `<at id=${recipientOpenId}></at>`;
+    if (typeof footerModel === 'object' && footerModel.compact) {
+      if (footerParts.length) footerParts[footerParts.length - 1] += '· ' + mention;
+      else footerParts.push(mention);
+    } else footerParts.push(t('card.sent_to', undefined, locale) + mention);
+  }
   // Empty brand + no recipient → no footer at all (skip the orphan HR too).
   if (footerParts.length > 0) {
     elements.push({ tag: 'hr' });
@@ -276,6 +281,12 @@ export function buildMarkdownCard(md: string, recipientOpenId?: string, brand?: 
     });
   }
   if (typeof footerModel === 'object') withCodexFooter(elements, getSession(footerModel.sessionId), locale);
+}
+
+/** 普通回复和带标题的回复共享同一套模型与收件人格式。 */
+export function buildMarkdownCard(md: string, recipientOpenId?: string, brand?: string, locale?: Locale, imageKeys: string[] = [], footerModel?: string | CodexMenuFooter): string {
+  const elements = md ? buildImageCardElements(md, imageKeys) : buildImageCardElements('', imageKeys);
+  appendReplyFooter(elements, recipientOpenId, brand, locale, footerModel);
   return JSON.stringify({
     schema: '2.0',
     config: { update_multi: true },
@@ -381,22 +392,7 @@ export function buildContextualReplyCard(opts: {
     : [{ tag: 'markdown', content: `*${t('common.empty_paren', undefined, locale)}*` }];
   for (const el of bodyElements) elements.push(el);
 
-  const footerParts: string[] = [];
-  const brandSeg = brandFooterSegment(brand);
-  if (brandSeg) footerParts.push(brandSeg);
-  if (typeof footerModel === 'string' && footerModel) footerParts.push(footerModel);
-  else if (typeof footerModel === 'object' && footerModel?.label) footerParts.push(footerModel.label);
-  if (recipientOpenId) footerParts.push(`${t('card.sent_to', undefined, locale)}<at id=${recipientOpenId}></at>`);
-  if (footerParts.length > 0) {
-    elements.push({ tag: 'hr' });
-    elements.push({
-      tag: 'markdown',
-      text_size: 'notation_small_v2',
-      content: `<font color='grey'>${footerParts.join(' · ')}</font>`,
-    });
-  }
-
-  if (typeof footerModel === 'object') withCodexFooter(elements, getSession(footerModel.sessionId), locale);
+  appendReplyFooter(elements, recipientOpenId, brand, locale, footerModel);
   return JSON.stringify({
     schema: '2.0',
     config: { update_multi: true },

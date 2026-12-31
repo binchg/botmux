@@ -28,6 +28,10 @@ describe('员工 Agent Plan', () => {
       { ...monthly, label: 'daily', limit: 10, reset: now + 3600000 }],
       models: {}, limits: { tpm: 1000000, tokenWindows: [] }, groupLimits: { rpm: 2000, tokenWindows: [] } };
     const compact = byteCloudPlanLines(plan, now, true);
+    const tx = { ...plan, windows: [{ ...monthly, limit: 483.874, spent: 400.706, reset: now + 290 * 60_000 }] };
+    expect(byteCloudPlanLines(tx, now, 'tx').headline).toBe('Tx用$400.71剩$83.17总$483.87 · 4时50分刷新');
+    expect(byteCloudPlanLines(tx, now + 130_000, 'tx').headline).toContain('旧值');
+    expect(byteCloudPlanLines(tx, now + 291 * 60_000, 'tx').headline).toBe('Tx额度待同步');
     expect(compact.headline).toContain('月已用 $2.15 · 剩余 $481.72 · 总额 $483.87');
     expect(compact.details).toEqual([expect.stringMatching(/^日均 .*月末估/), expect.stringContaining('日余 $7.85/$10.00')]);
   });

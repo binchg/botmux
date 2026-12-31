@@ -93,6 +93,12 @@ function callback(select: any, option: string) {
 it('双账户即时卡和最终卡均能显式换回个人模型，公司模型不显示 Fast', async () => {
   f.botConfig.env = { TRAEX_COMPANY_MENU_APP_ID: 'snow' };
   await cardModelCatalog('snow')?.pending;
+  writeSessionModelRuntime(config.session.dataDir, { sessionId: 'session-a', pid: process.pid, phase: 'running', turnId: 'cx',
+    selection: { ...selection, serviceTier: 'priority' } });
+  expect(JSON.stringify(instantCard())).toContain('Cx · 6.3a XH F√');
+  expect(finalCard()).toContain('brand · Cx 6.3a XH F√· <at id=recipient></at>');
+  expect(finalCard()).not.toContain('发送给');
+  writeSessionModelRuntime(config.session.dataDir, { sessionId: 'session-a', pid: process.pid, phase: 'ready', selection });
   const model = await instantField('model');
   expect(model.placeholder.content).toBe('模型');
   expect(model.options.map((o: any) => o.text.content)).toEqual([
@@ -104,8 +110,10 @@ it('双账户即时卡和最终卡均能显式换回个人模型，公司模型�
   expect(identityParts('上轮').footerModel).not.toHaveProperty('label');
   writeSessionModelRuntime(config.session.dataDir, { sessionId: 'session-a', pid: process.pid, phase: 'completed', turnId: 'old',
     selection: { executor: 'codex-app', model: 'gpt-6.2-sol', effort: 'xhigh', serviceTier: 'priority' } });
-  expect(identityParts('上轮').footerModel).toMatchObject({ label: 'Codex 6.2 Sol · xhigh · Fast ON' });
-  expect(identityParts('> **TraeX · GPT-6.2-Sol · max**\n\n本轮').footerModel).toMatchObject({ label: 'TraeX 6.2 Sol · max' });
+  expect(identityParts('上轮').footerModel).toMatchObject({ label: 'Cx 6.2s XH F√' });
+  expect(identityParts('> **TraeX · GPT-6.2-Sol · max**\n\n本轮').footerModel).toMatchObject({ label: 'Tx 6.2s Max' });
+  expect(formatSessionModelReplyParts(config.session.dataDir, 'session-a',
+    '> **TraeX · GPT-6.2-Sol · xhigh · 排队中**\n\n进度').text).toBe('> **Tx · 6.2s XH · 排队中**\n\n进度');
   const levels = await instantField('effort');
   expect(levels.options.map((o: any) => o.value)).toEqual(['xhigh', 'max']);
   expect((await handleSessionModelAction(callback(levels, 'xhigh'))).toast.type).toBe('success');
@@ -118,7 +126,12 @@ it('双账户即时卡和最终卡均能显式换回个人模型，公司模型�
   expect(JSON.stringify(instantCard().elements.at(-1))).not.toContain('serviceTier');
   const parts = formatSessionModelReplyParts(config.session.dataDir, 'session-a', '> **TraeX · glm-5.4-ap · max**\n\n答复', true);
   expect(parts.text).toBe('答复');
-  expect(parts.footerModel).toEqual({ sessionId: 'session-a', label: 'GLM 5.4 · max' });
+  expect(parts.footerModel).toEqual({ sessionId: 'session-a', label: 'Tx GLM 5.4 Max', compact: true });
+  const glm = readSessionModel(config.session.dataDir, 'session-a')!;
+  writeSessionModelRuntime(config.session.dataDir, { sessionId: 'session-a', pid: process.pid, phase: 'running',
+    selection: glm, revision: glm.revision, turnId: 'tx' });
+  expect(JSON.stringify(instantCard())).toContain('Tx · GLM 5.4 Max');
+  expect(JSON.stringify(instantCard())).not.toMatch(/ F[×√?]|Fast/);
   const back = callback(await instantField('model'), 'gpt-6.3-astra');
   back.value.surface = 'codex_final';
   expect((await handleSessionModelAction(back)).toast.type).toBe('success');

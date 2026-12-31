@@ -4,30 +4,52 @@ import { sessionModelStatus } from './session-model-store.js';
 import { resolveSessionTranscriptPath } from './transcript-resolver.js';
 import { readCodexSessionStatistics, codexStatisticsText } from './codex-session-statistics.js';
 import { readSessionCardCustomization } from './session-card-customization.js';
+import { dualCardEnv } from './company-traex.js';
+import { readThreadReferenceCost } from './agent-plan-cost.js';
+import { pricesFor } from './session-agent-plan.js';
 
 type State = ReturnType<typeof sessionModelStatus>;
-interface Snapshot { lines: string[]; signature: string; nextAt: number }
+interface Snapshot { lines: string[]; signature: string; nextAt: number; thread: string }
 const snapshots = new Map<string, Snapshot>();
 const keyFor = (dir: string, id: string, locale: string | undefined, card: string) => `${dir}:${id}:${locale ?? 'zh'}:${card}`;
 
+const threadKey = (state: State) => [state.runtime?.selection?.executor, state.runtime?.threadId].join(':');
+
+/** 只估算当前 Tx 线程，用量按原始回执分型号计价，不混入订阅和另一执行器的历史。 */
+function estimate(dir: string, appId: string | undefined, path: string, now: number) {
+  const env = dualCardEnv(appId);
+  if (!env) return;
+  const prices = pricesFor(`${dir}:${appId}`, { ...process.env, ...env }, now);
+  if (!prices) return '费用待估';
+  const cost = readThreadReferenceCost(path, prices, now);
+  if (!cost?.pricedTokens) return '费用待估';
+  const partial = cost.incomplete || cost.pricedTokens < cost.tokens;
+  const digits = cost.totalUsd > 0 && cost.totalUsd < 0.01 ? 4 : 2;
+  return `估 $${cost.totalUsd.toFixed(digits)}${partial ? '（部分）' : ''}`;
+}
+
 /** 使用实际执行器与原生线程查找日志；允许首次未落盘的路径在下一窗口重新解析。 */
-function measure(id: string, state: State, locale: string | undefined, now: number): Snapshot {
+function measure(dir: string, id: string, state: State, locale: string | undefined, now: number): Snapshot {
   const session = getSession(id);
   const resolved = resolveSessionTranscriptPath({ cliId: state.runtime?.selection?.executor === 'traex' ? 'traex' : 'codex',
     sessionId: id, cliSessionId: state.runtime?.threadId ?? session?.cliSessionId, cwd: session?.workingDir, fresh: true });
   const stats = resolved ? readCodexSessionStatistics(resolved.path, now, state.runnerAlive && state.runtime?.phase === 'running') : undefined;
-  return { lines: codexStatisticsText(stats, session?.createdAt, now, locale === 'en').split('\n'),
-    signature: stats ? JSON.stringify([resolved?.path, stats.runningMs, stats.tools, stats.inputTokens, stats.outputTokens,
+  const lines = codexStatisticsText(stats, session?.createdAt, now, locale === 'en').split('\n');
+  const cost = stats && resolved && state.runtime?.selection?.executor === 'traex' && state.runtime.threadId
+    ? estimate(dir, session?.larkAppId, resolved.path, now) : undefined;
+  if (cost) lines[lines.length - 1] = cost + ' ' + lines[lines.length - 1];
+  return { lines, thread: threadKey(state),
+    signature: stats ? JSON.stringify([resolved?.path, cost, stats.runningMs, stats.tools, stats.inputTokens, stats.outputTokens,
       stats.cachedTokens, stats.contextTokens, stats.contextWindowTokens]) : '',
-    nextAt: now + (stats ? 60_000 : 15_000) };
+    nextAt: now + (stats && cost !== '费用待估' ? 60_000 : 15_000) };
 }
 
 /** 同一卡在窗口内复用统计，保留三行布局；空统计不会永久冻结。 */
 export function sessionCardStatistics(dir: string, id: string, state: State, locale?: string, card?: string, now = Date.now()): string[] {
   const key = card ? keyFor(dir, id, locale, card) : undefined;
   const previous = key ? snapshots.get(key) : undefined;
-  if (previous && now < previous.nextAt) return previous.lines;
-  const current = measure(id, state, locale, now);
+  if (previous && previous.thread === threadKey(state) && now < previous.nextAt) return previous.lines;
+  const current = measure(dir, id, state, locale, now);
   if (key) {
     if (snapshots.size >= 512) snapshots.delete(snapshots.keys().next().value!);
     snapshots.set(key, current);
@@ -40,8 +62,10 @@ export function sessionCardStatisticsNeedsRefresh(dir: string, id: string, local
   if (!readSessionCardCustomization(dir, getSession(id)?.larkAppId).modelInCard) return false;
   const previous = snapshots.get(keyFor(dir, id, locale, card));
   if (!previous) return true;
+  const state = sessionModelStatus(dir, id);
+  if (threadKey(state) !== previous.thread) return true;
   if (now < previous.nextAt) return false;
-  const next = measure(id, sessionModelStatus(dir, id), locale, now);
+  const next = measure(dir, id, state, locale, now);
   if (next.signature !== previous.signature) return true;
   previous.nextAt = next.nextAt;
   return false;
