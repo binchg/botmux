@@ -14,6 +14,7 @@ import { buildRepoSelectCard } from './card-builder.js';
 import { localeForBot } from '../../i18n/index.js';
 import { mixedModels } from '../../services/mixed-model-policy.js';
 import { planTopicPolicy, preparePlanTopic, renderPlanTopicCard } from './plan-topic-start.js';
+import { accountOption, withCompanyChoices } from '../../services/company-traex.js';
 import { codexTopicCard, prepareCodexTopic } from './codex-topic-start.js';
 
 export function requiresNewSessionModelSetup(ds: DaemonSession): boolean {
@@ -75,13 +76,14 @@ export function buildNewSessionModelCard(ds: DaemonSession, rootId: string, mode
   const select = (field: string, label: string, options: string[], current?: string) => ({ tag: 'action', actions: [{
     tag: 'select_static', placeholder: { tag: 'plain_text', content: label },
     ...(current && options.includes(current) ? { initial_option: current } : {}),
-    options: options.map(value => ({ text: { tag: 'plain_text', content: field === 'serviceTier' ? `Fast ${value === 'priority' ? 'ON' : 'OFF'}` : value }, value })),
+    options: options.map(value => ({ text: { tag: 'plain_text', content: field === 'serviceTier' ? `Fast ${value === 'priority' ? 'ON' : 'OFF'}`
+      : field === 'model' ? accountOption(models, value) : value }, value })),
     value: { ...base, action: 'new_session_model_set', field },
   }] });
   const previousDir = lastSessionSetupDirectory(ds);
   const elements: any[] = [
     { tag: 'div', text: { tag: 'plain_text', content: selection
-      ? `${selection.model} · ${selection.effort} · Fast ${selection.serviceTier === 'priority' ? 'ON' : 'OFF'}${previousDir ? `\n📁 ${previousDir}` : ''}`
+      ? `${accountOption(models, selection.model)} · ${selection.effort}${selected?.companyRoute ? '' : ' · Fast ' + (selection.serviceTier === 'priority' ? 'ON' : 'OFF')}${previousDir ? `\n📁 ${previousDir}` : ''}`
       : (en ? 'Choose settings for this session' : '请选择本次会话配置') } },
     { tag: 'div', text: { tag: 'plain_text', content: en ? 'Confirm to start, or customize. Your confirmed settings will be remembered for next time.' : '确认即可开始，也可自定义。实际确认的配置会记作下次默认。' } },
   ];
@@ -93,15 +95,20 @@ export function buildNewSessionModelCard(ds: DaemonSession, rootId: string, mode
   elements.push(
     select('model', en ? 'Model' : '模型', [...new Set(models.map(m => m.configName ?? m.model))], selection?.model));
   if (selected) elements.push(select('effort', en ? 'Reasoning' : '推理强度', selected.supportedReasoningEfforts.map(e => e.reasoningEffort), selection?.effort),
-    select('serviceTier', 'Fast', ['default', ...(selected.serviceTiers?.some(t => t.id === 'priority') ? ['priority'] : [])], selection?.serviceTier));
+    ...(selected.companyRoute ? [] : [select('serviceTier', 'Fast', ['default', ...(selected.serviceTiers?.some(t => t.id === 'priority') ? ['priority'] : [])], selection?.serviceTier)]));
   elements.push({ tag: 'action', actions: [{ tag: 'button', type: 'primary', text: { tag: 'plain_text', content: en ? 'Next · Working directory' : '下一步：选择工作目录' }, value: { ...base, action: 'new_session_model_next' } }] });
-  return JSON.stringify({ config: { wide_screen_mode: true }, header: { template: 'blue', title: { tag: 'plain_text', content: en ? 'Step 1/2 · Model / Reasoning / Fast' : '第 1/2 步 · 模型 / 推理 / Fast' } }, elements });
+  const title = selected?.companyRoute ? '第 1/2 步 · 公司模型 / 推理' : en ? 'Step 1/2 · Model / Reasoning / Fast' : '第 1/2 步 · 模型 / 推理 / Fast';
+  return JSON.stringify({ config: { wide_screen_mode: true }, header: { template: 'blue', title: { tag: 'plain_text', content: title } }, elements });
 }
 
 export async function newSessionModelCatalog(ds: DaemonSession) {
   const scoped = planTopicPolicy(ds);
   if (scoped) return { models: mixedModels(scoped), defaults: {} as Awaited<ReturnType<typeof readCodexAppModelSetup>>['defaults'] };
-  return readCodexAppModelSetup({ codexBin: ds.initConfig?.cliPathOverride ?? getBot(ds.larkAppId).config.cliPathOverride, cwd: ds.workingDir ?? ds.session.workingDir ?? process.env.HOME ?? process.cwd() });
+  const bot = getBot(ds.larkAppId).config;
+  const cwd = ds.workingDir ?? ds.session.workingDir ?? process.env.HOME ?? process.cwd();
+  const setup = await readCodexAppModelSetup({ codexBin: ds.initConfig?.cliPathOverride ?? bot.cliPathOverride, cwd });
+  const env = { ...process.env, ...bot.env, BOTMUX_LARK_APP_ID: ds.larkAppId };
+  return { ...setup, models: await withCompanyChoices(setup.models, env, cwd) };
 }
 
 /** All first-session ingress paths share this gate. Never starts a runner. */

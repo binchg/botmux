@@ -7,6 +7,9 @@ import { formatCodexCardQuota, readCodexQuota, type CodexQuotaWindow } from './c
 import { readOriginalCodexQuota } from './codex-original-daemon.js';
 import { readSessionCardCustomization } from './session-card-customization.js';
 import { getSession } from './session-store.js';
+import { sessionModelStatus } from './session-model-store.js';
+import { dualAccount } from './company-traex.js';
+import { byteCloudPlanLines, readByteCloudPlan } from './bytecloud-agent-plan.js';
 
 const REFRESH_MS = 60_000;
 const MAX_CARDS = 512;
@@ -100,8 +103,19 @@ function quotaLabel(dir: string, id: string, locale: Locale, now: number): strin
     || bot.config.wrapperCli || session.wrapperCli || !canDisplay
     || (session.agentFrozen && session.cliPathOverride !== bot.config.cliPathOverride)) return;
 
+  const env = { ...process.env, ...bot.config.env, BOTMUX_LARK_APP_ID: appId };
+  const dual = dualAccount(env);
+  if (dual) {
+    const { runtime, desired } = sessionModelStatus(dir, id);
+    const selected = runtime?.phase === 'running' ? runtime.selection : desired ?? runtime?.selection;
+    if (selected?.executor === 'traex') {
+      const plan = readByteCloudPlan(appId, env, now);
+      return '公司 TraeX · Agent Plan · ' + byteCloudPlanLines(plan, now, true).headline;
+    }
+  }
   const snapshot = botQuota(appId, now);
-  return prefs.codexQuotaAllSessions ? quotaStatus(snapshot, locale, now).label : formatCodexCardQuota(snapshot.windows, locale, now);
+  const label = prefs.codexQuotaAllSessions ? quotaStatus(snapshot, locale, now).label : formatCodexCardQuota(snapshot.windows, locale, now);
+  return dual && label ? '个人 Codex · ' + label : label;
 }
 
 /** 记下本次渲染的额度行，以便后台只在内容变化后补刷。 */

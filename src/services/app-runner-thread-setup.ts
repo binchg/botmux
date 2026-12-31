@@ -1,6 +1,7 @@
 /** 运行器启动与恢复时绑定原线程，按 app-server 实际返回值确认个人 Codex 配置。 */
 import { isMissingThreadRolloutError, resumeStoredAppThread } from './app-runner-thread-resume.js';
 import { agentPlanShell, isAgentPlanRouteExecutor } from './agent-plan-provider.js';
+import { runnerInstructions } from './company-traex.js';
 import { prefixCodexAppThreadTitle } from './codex-app-thread-title.js';
 import { writeLine } from './app-runner-protocol.js';
 import type { Args, JsonObject } from './app-runner-types.js';
@@ -55,7 +56,7 @@ export async function openRunnerThread(options: ThreadOptions): Promise<string> 
   const shell = isAgentPlanRouteExecutor(executor) && options.plan ? agentPlanShell : { inherit: 'all' };
   const params = {
     cwd: args.cwd, model: wanted?.model ?? options.model, modelProvider: options.modelProvider,
-    approvalPolicy: 'never', sandbox: 'danger-full-access', developerInstructions: options.instructions,
+    approvalPolicy: 'never', sandbox: 'danger-full-access', developerInstructions: runnerInstructions(options.instructions, executor),
     persistExtendedHistory: true,
     ...(wanted ? { serviceTier: wanted.serviceTier } : {}),
     config: { shell_environment_policy: shell, bypass_hook_trust: hookTrust === 'always',

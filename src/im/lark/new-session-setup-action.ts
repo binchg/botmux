@@ -88,7 +88,8 @@ export async function handleNewSessionSetupAction(ctx: SessionCardContext): Prom
       if (value.field === 'model') {
         const target = models.find(m => (scoped ? m.id : m.configName ?? m.model) === action.option);
         if (!target) return error('该模型当前不可用');
-        patch.effort = target.supportedReasoningEfforts.some(e => e.reasoningEffort === previous?.effort) ? previous!.effort : target.defaultReasoningEffort;
+        patch.effort = !target.companyRoute && (!target.executor || target.executor === previous?.executor)
+          && target.supportedReasoningEfforts.some(e => e.reasoningEffort === previous?.effort) ? previous!.effort : target.defaultReasoningEffort;
         patch.serviceTier = previous?.serviceTier === 'priority' && target.serviceTiers?.some(t => t.id === 'priority') ? 'priority' : 'default';
       }
       writeSessionModel(config.session.dataDir, id, validateModelSelection(patch, models, previous));

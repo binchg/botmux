@@ -79,16 +79,16 @@ export function formatSessionModelReplyParts(dir: string, id: string, content: s
   const match = header.exec(content);
   const body = match ? content.slice(match[0].length) : content;
   if (final && display === undefined) {
-    let menu: { mode: 'codex' | 'mixed' } | undefined;
+    let menu: { mode: 'codex' | 'mixed'; dual?: boolean } | undefined;
     try {
       const session = getSession(id);
       if (codexMenuSession(session)) menu = cardModelCatalog(session!.larkAppId);
     } catch { /* 会话登记不可用时保留原回复。 */ }
-    if (menu?.mode === 'mixed') {
+    if (menu?.mode === 'mixed' || (menu?.dual && match?.[2] === 'TraeX')) {
       if (match?.[2] !== 'TraeX') return { text: content, footerModel: { sessionId: id } };
       if (!body.trim()) return { text: body };
       const [stampedModel, stampedEffort] = match[3]?.split(' · ', 2) ?? [];
-      const tag = stampedModel ? planReplyTag('TraeX', stampedModel, stampedEffort) : undefined;
+      const tag = stampedModel ? (menu.mode === 'codex' ? '公司 ' : '') + planReplyTag('TraeX', stampedModel, stampedEffort) : undefined;
       return { text: body.trimEnd(), footerModel: { sessionId: id, ...(tag ? { label: tag } : {}) } };
     }
     if (menu?.mode === 'codex') return { text: content, footerModel: { sessionId: id } };

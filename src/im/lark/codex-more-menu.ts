@@ -33,8 +33,10 @@ export function codexMenuParts(session: Session | undefined, final: boolean, loc
     if (mixed) {
       const executors = new Set(catalog.models.map(m => m.executor ?? 'codex-app'));
       if (selection?.executor && !executors.has(selection.executor)) return;
-    } else if (runtime?.mixed || selection?.executor && selection.executor !== 'codex-app') return;
+    } else if (runtime?.mixed || selection?.executor && selection.executor !== 'codex-app'
+      && !(catalog.dual && selection.executor === 'traex')) return;
     const models = refreshed ?? catalog.models;
+    const dual = catalog.dual;
     const key = (m: AvailableSessionModel) => mixed ? m.id ?? m.configName ?? m.model : m.configName ?? m.model;
     const current = models.find(m => mixed
       ? m.model === selection?.model && (!selection?.executor || !m.executor || m.executor === selection.executor)
@@ -44,7 +46,8 @@ export function codexMenuParts(session: Session | undefined, final: boolean, loc
       session_id: session.sessionId, cli_id: 'codex-app', surface: final ? 'codex_final' : 'codex_instant' };
     const callback = (value: object) => final ? { behaviors: [{ type: 'callback', value }] } : { value };
     const modelLabel = (value: string) => {
-      if (!mixed) return label(value);
+      if (!mixed) return models.find(m => m.companyRoute && key(m) === value)?.displayName
+        ?? (dual ? '个人 ' : '') + label(value);
       const found = models.find(m => key(m) === value);
       return found?.displayName ?? found?.model ?? value;
     };
@@ -59,11 +62,11 @@ export function codexMenuParts(session: Session | undefined, final: boolean, loc
     const menu = { tag: 'overflow', options: [
       { text: plain(en ? 'Switch model' : '切换模型'), value: 'model' },
       { text: plain(en ? 'Reasoning effort' : '推理强度'), value: 'effort' },
-      { text: plain('Fast'), value: 'serviceTier' },
+      ...(!(dual && selection?.executor === 'traex') ? [{ text: plain('Fast'), value: 'serviceTier' }] : []),
     ], ...callback({ ...base, action: 'session_model_open' }) };
     function control(field: string) {
       if (field === 'model' && models.length) return select(field,
-        mixed ? (en ? 'Plan model' : '套餐模型') : (en ? 'Codex model' : 'Codex 模型'),
+        mixed ? (en ? 'Plan model' : '套餐模型') : dual ? '账户和模型' : (en ? 'Codex model' : 'Codex 模型'),
         [...new Set(models.map(key))], current ? key(current) : selection?.model);
       if (!current) return;
       if (field === 'effort') return select(field, en ? 'Reasoning effort' : '推理强度',

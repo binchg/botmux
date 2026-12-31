@@ -10,6 +10,8 @@ export interface AvailableSessionModel {
   configName?: string;
   /** 来自套餐混合策略的模型，切换时使用执行器声明的合法推理档。 */
   planRoute?: boolean;
+  /** 仅在个人与公司分开选模的机器人上标识企业入口。 */
+  companyRoute?: boolean;
   supportedReasoningEfforts: Array<{ reasoningEffort: string }>;
   defaultReasoningEffort: string;
   serviceTiers?: Array<{ id: string }>;
@@ -39,7 +41,9 @@ export function validateModelSelection(input: unknown, models: AvailableSessionM
   const selectedModel = available.configName ?? available.model;
   const planRoute = !!available.planRoute || models.some(model => model.planRoute);
   const planExecutor = isAgentPlanExecutor(executor) || (executor === 'traex' && planRoute);
-  const changedPlanModel = planExecutor && (changedExecutor || selectedModel !== previous?.model);
+  if (available.companyRoute && routingMode === 'adaptive') throw new Error('company_explicit_only');
+  const changedPlanModel = (planExecutor || available.companyRoute || (changedExecutor && models.some(m => m.companyRoute)))
+    && (changedExecutor || selectedModel !== previous?.model);
   const effort = body.effort ?? (changedPlanModel ? available.defaultReasoningEffort : previous?.effort ?? available.defaultReasoningEffort);
   if (typeof effort !== 'string' || !available.supportedReasoningEfforts.some(e => e.reasoningEffort === effort)) throw new Error('unsupported_reasoning_effort');
   const serviceTier = body.serviceTier ?? (changedExecutor ? 'default' : previous?.serviceTier);

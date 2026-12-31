@@ -56,7 +56,7 @@ export function prepareCodexTopic(ds: DaemonSession, available: AvailableSession
     if (!candidate?.model) continue;
     let selection: ModelSelection;
     try {
-      selection = validateModelSelection({ executor: 'codex-app', model: candidate.model, effort: candidate.effort,
+      selection = validateModelSelection({ executor: explicit?.executor ?? 'codex-app', model: candidate.model, effort: candidate.effort,
         serviceTier: candidate.serviceTier ?? 'default', hookTrust: explicit?.hookTrust }, models);
     } catch { continue; }
     writeSessionModel(dir(), ds.session.sessionId, selection);
@@ -73,15 +73,18 @@ export function codexTopicCard(ds: DaemonSession, models: AvailableSessionModel[
   const choices = menuModels(models);
   const model = choices.find(m => (m.configName ?? m.model) === choice.model);
   if (!model) throw new Error('当前模型已不可用');
+  const dual = choices.some(row => row.companyRoute);
+  const label = (value: string) => choices.find(row => row.companyRoute && row.model === value)?.displayName
+    ?? value.replace(/^gpt-/, dual ? '个人 Codex ' : 'Codex ');
   const base = { session_id: ds.session.sessionId, root_id: sessionAnchorId(ds), cli_id: 'codex-app' };
   const select = (field: string, options: string[], initial: string) => ({
     tag: 'select_static', initial_option: initial, placeholder: plain(field),
     options: options.map(value => ({ value, text: plain(field === 'serviceTier' ? (value === 'priority' ? 'Fast ON' : 'Fast OFF')
-      : field === 'model' ? value.replace(/^gpt-/, 'Codex ') : '推理 ' + value) })),
+      : field === 'model' ? label(value) : '推理 ' + value) })),
     value: { ...base, action: 'new_session_model_set', field },
   });
   const tiers = model.serviceTiers?.some(t => t.id === 'priority') ? ['default', 'priority'] : ['default'];
-  const title = setup.quick ? '新会话 · 快速启动' : '新话题 · 选择 Codex 模型';
+  const title = setup.quick ? '新会话 · 快速启动' : dual ? '新话题 · 选择账户和模型' : '新话题 · 选择 Codex 模型';
   const remaining = setup.deadline ? Math.max(0, Math.ceil((setup.deadline - Date.now()) / 1000)) : 30;
   const hint = setup.quick ? 'Botmux 创建，直接使用默认配置' :
     `${remaining} 秒内可调整，超时按所选配置启动。初始值${setup.recent ? '沿用上次设置' : '使用机器人默认设置'}。`;
@@ -89,7 +92,7 @@ export function codexTopicCard(ds: DaemonSession, models: AvailableSessionModel[
     { tag: 'div', text: plain(hint) },
     { tag: 'action', actions: [select('model', [...new Set(choices.map(m => m.configName ?? m.model))], choice.model)] },
     { tag: 'action', actions: [select('effort', model.supportedReasoningEfforts.map(e => e.reasoningEffort), choice.effort),
-      select('serviceTier', tiers, choice.serviceTier ?? 'default')] },
+      ...(model.companyRoute ? [] : [select('serviceTier', tiers, choice.serviceTier ?? 'default')])] },
     { tag: 'action', actions: [{ tag: 'button', type: 'primary', text: plain('立即开始'),
       value: { ...base, action: 'new_session_quick_start' } }] },
   ] };

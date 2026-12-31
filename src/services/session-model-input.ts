@@ -1,4 +1,5 @@
 import { isAgentPlanExecutor, stableAgentPlanRoot } from './agent-plan-provider.js';
+import { dualAccount } from './company-traex.js';
 import type { ModelExecutor } from './model-executor.js';
 import { normalizeModelAlias, parseSessionModelIntent } from './session-model-intent.js';
 import { validateModelSelection, type AvailableSessionModel } from './session-model-selection.js';
@@ -29,7 +30,8 @@ export class SessionModelInput {
     this.chain = this.chain.then(async () => {
       if (generation !== this.generation) return;
       const stablePlan = !!stableAgentPlanRoot();
-      const intent = parseSessionModelIntent(content, stablePlan);
+      const dual = dualAccount();
+      const intent = parseSessionModelIntent(content, stablePlan, dual);
       if (!intent) { this.options.deliver(content, false); return; }
       const { dataDir, sessionId } = this.options;
       const before = readSessionModel(dataDir, sessionId);
@@ -44,7 +46,7 @@ export class SessionModelInput {
           && normalizeModelAlias(name) === normalizeModelAlias(wanted)))
         ?? (intent.routingMode === 'adaptive' ? models.find(model => model.planRoute || isAgentPlanExecutor(model.executor)) : undefined);
       if (!selected) throw new Error(`当前执行器不支持模型 ${intent.model ?? previous.model}`);
-      const changedPlanModel = stablePlan && intent.model && (selected.model !== previous.model || selected.executor !== previous.executor);
+      const changedPlanModel = (stablePlan || dual) && intent.model && (selected.model !== previous.model || selected.executor !== previous.executor);
       const effort = intent.effort ?? (!changedPlanModel && selected.supportedReasoningEfforts.some(level => level.reasoningEffort === previous.effort)
         ? previous.effort : selected.defaultReasoningEffort);
       const selection = validateModelSelection({ ...intent, model: selected.id ?? selected.configName ?? selected.model,
@@ -60,7 +62,8 @@ export class SessionModelInput {
       }
       const runtime = readSessionModelRuntime(dataDir, sessionId);
       const changed = runtime?.revision !== request.revision;
-      this.options.notice(`已接收本会话设置：${selection.model} · ${selection.effort} · ${selection.serviceTier === 'priority' ? 'fast' : '标准速度（非 fast）'}；自动应用并接续，无需再次发送“继续”。`);
+      if (dual) this.options.notice(`已选择${selection.executor === 'traex' ? '公司 TraeX' : '个人 Codex'} · ${selection.model} · ${selection.effort}。两端分别保留对话。`);
+      else this.options.notice(`已接收本会话设置：${selection.model} · ${selection.effort} · ${selection.serviceTier === 'priority' ? 'fast' : '标准速度（非 fast）'}；自动应用并接续，无需再次发送“继续”。`);
       this.options.deliver(content, changed);
     }).catch(error => { if (generation === this.generation) this.options.notice(`模型设置未应用：${error.message}`, true); });
   }

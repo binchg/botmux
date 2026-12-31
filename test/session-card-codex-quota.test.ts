@@ -1,5 +1,9 @@
 // 验证即时卡异步补齐额度、读取限频与机器人的授权边界。
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { writeSessionModel, writeSessionModelRuntime } from '../src/services/session-model-store.js';
 
 const f = vi.hoisted(() => ({
   session: {} as any,
@@ -40,6 +44,22 @@ afterEach(() => vi.unstubAllEnvs());
 
 /** 等待已排队的额度查询与其微任务更新快照。 */
 const settleRead = () => new Promise<void>(resolve => setImmediate(resolve));
+
+it('公司席位未同步时不读取个人订阅，活动轮不提前显示待切换账户的额度', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'company-quota-'));
+  try {
+    f.bot.config.env = { TRAEX_COMPANY_MENU_APP_ID: f.session.larkAppId };
+    const selection = { executor: 'traex' as const, model: 'glm-5.4-ap', effort: 'max' };
+    writeSessionModel(dir, 's', selection);
+    expect(sessionCardCodexQuota(dir, 's', 'zh', 'card')).toContain('公司 TraeX · Agent Plan');
+    writeSessionModelRuntime(dir, { sessionId: 's', pid: process.pid, phase: 'running', selection });
+    writeSessionModel(dir, 's', { executor: 'codex-app', model: 'gpt-6.3-astra', effort: 'xhigh' });
+    expect(sessionCardCodexQuota(dir, 's', 'zh', 'card')).toContain('公司 TraeX');
+    await settleRead();
+    expect(f.read).not.toHaveBeenCalled();
+    expect(f.readOriginal).not.toHaveBeenCalled();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 
 it('首张即时卡不等网络，后台读到真实窗口后只补刷一次', async () => {
   const resetsAtMs = Date.now() + (6 * 24 + 3.5) * 3_600_000;

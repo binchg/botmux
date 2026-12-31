@@ -6,6 +6,7 @@ import * as sessions from '../services/session-store.js';
 import { config } from '../config.js';
 import { listCodexAppModels } from '../services/codex-app-threads.js';
 import { executorModels } from '../services/model-executor.js';
+import { dualAccount } from '../services/company-traex.js';
 import { mixedModels, readMixedPolicy, rankMixedRoutes, mixedRouteId, retainedPlanRoute } from '../services/mixed-model-policy.js';
 import { MixedModelRouter } from '../services/mixed-model-router.js';
 import { fetchTraexCatalog } from '../services/traex-model-catalog.js';
@@ -25,12 +26,16 @@ export function assertSessionModelScope(session: Session | undefined, appId: str
 function sessionRoutingEnv(appId: string, liveEnv?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const env = { ...process.env, ...liveEnv };
   const configured = getAllBots().find(bot => bot.config.larkAppId === appId)?.config.env;
-  if (!configured?.ARK_AGENT_PLAN_ROOT && configured?.ARK_AGENT_PLAN_DENY_PERSONAL_CODEX !== '1') return env;
+  if (!configured?.ARK_AGENT_PLAN_ROOT && configured?.ARK_AGENT_PLAN_DENY_PERSONAL_CODEX !== '1'
+    && configured?.TRAEX_COMPANY_MENU_APP_ID !== appId) return env;
   return { ...env, ...configured, BOTMUX_LARK_APP_ID: appId };
 }
 
 let registered = false;
 let modelApiAppId = '';
+function modelBin(env: NodeJS.ProcessEnv, liveBin?: string): string | undefined {
+  return liveBin ?? (dualAccount(env) ? getAllBots().find(bot => bot.config.larkAppId === modelApiAppId)?.config.cliPathOverride : undefined);
+}
 export function registerSessionModelApi(appId: string): void {
   modelApiAppId = appId;
   if (registered) return;
@@ -107,7 +112,7 @@ export function registerSessionModelApi(appId: string): void {
       const executor = normalizeSessionExecutor(selected);
       const env = sessionRoutingEnv(modelApiAppId, live?.initConfig?.env);
       const mixed = readMixedPolicy(env);
-      const models = mixed ? mixedModels(mixed) : await executorModels(executor, session.workingDir, live?.initConfig?.cliPathOverride, env);
+      const models = mixed ? mixedModels(mixed) : await executorModels(executor, session.workingDir, modelBin(env, live?.initConfig?.cliPathOverride), env);
       jsonRes(res, 200, { ok: true, executor, mixed: !!mixed, models: models.map(m => ({ model: mixed ? m.id : m.configName ?? m.model,
         executor: m.executor ?? executor, displayName: m.displayName,
         efforts: m.supportedReasoningEfforts.map(e => e.reasoningEffort), defaultEffort: m.defaultReasoningEffort,
@@ -124,7 +129,7 @@ export function registerSessionModelApi(appId: string): void {
         ?? readSessionModelRuntime(config.session.dataDir, params.sessionId)?.selection
         ?? (mixed?.explicitFallbackOnly ? retainedPlanRoute(mixed) : undefined);
       const executor = normalizeSessionExecutor((body as Record<string, unknown>).executor ?? previous?.executor ?? 'codex-app');
-      const models = mixed ? mixedModels(mixed) : await executorModels(executor, session.workingDir, live?.initConfig?.cliPathOverride, env);
+      const models = mixed ? mixedModels(mixed) : await executorModels(executor, session.workingDir, modelBin(env, live?.initConfig?.cliPathOverride), env);
       // 探测期间可能关闭了会话；落盘前再次核对，不能复活已停用会话。
       scope(params.sessionId);
       const selection = validateModelSelection(body, models, previous);
@@ -136,7 +141,8 @@ export function registerSessionModelApi(appId: string): void {
         try { live.worker.send({ type: 'reload_app_runner_when_idle' }); reloadQueued = true; }
         catch { /* 期望配置已持久保存；状态明确保持 pending，可安全重试。 */ }
       }
-      jsonRes(res, 200, { ok: true, ...status, reloadQueued, appliesTo: switching ? 'active_turn_requested' : 'next_turn', historyTransfer: 'recent_visible_messages_on_executor_change', globalConfigChanged: false });
+      jsonRes(res, 200, { ok: true, ...status, reloadQueued, appliesTo: switching ? 'active_turn_requested' : 'next_turn',
+        historyTransfer: dualAccount(env) ? 'separate_account_threads' : 'recent_visible_messages_on_executor_change', globalConfigChanged: false });
     } catch (e) { jsonRes(res, 409, { ok: false, error: (e as Error).message }); }
   });
 }

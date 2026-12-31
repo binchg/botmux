@@ -2,6 +2,7 @@
 import type { Args, ActiveTurn, JsonObject } from './services/app-runner-types.js';
 import { AppServerClient } from './services/app-runner-client.js';
 import { isMissingThreadRolloutError } from './services/app-runner-thread-resume.js';
+import { checkAccountChoice, dualAccount, restoreCompanyMenu } from './services/company-traex.js';
 import { codexStartupBinding, openRunnerThread, type StartupBinding } from './services/app-runner-thread-setup.js';
 import { asError, parseArgs, b64Json, writeLine, prompt, appDeveloperInstructions } from './services/app-runner-protocol.js';
 import { handleAppServerRequest, handleAppNotification } from './services/app-runner-events.js';
@@ -63,10 +64,11 @@ function sharedContextPrefix(): string {
   try { return sharedContext?.snapshot() ?? ''; }
   catch (error) { writeLine(`[shared-context] unavailable: ${asError(error).message}`); return ''; }
 }
+restoreCompanyMenu();
 const planRoot = agentPlanRoot();
 const mixedPolicy = readMixedPolicy();
 const planHasTraex = !!planRoot && !!mixedPolicy?.routes.some(route => route.executor === 'traex');
-const adaptivePolicy = planRoot && !planHasTraex ? undefined : readTraexAdaptivePolicy(process.env, true);
+const adaptivePolicy = dualAccount() || (planRoot && !planHasTraex) ? undefined : readTraexAdaptivePolicy(process.env, true);
 const adaptiveRouter = adaptivePolicy ? new TraexAdaptiveRouter(adaptivePolicy, join(config.session.dataDir, 'traex-adaptive',
   createHash('sha256').update(args.botOpenId || args.botName || args.sessionId).digest('hex') + '.json')) : undefined;
 const admission = adaptiveRouter ? new TraexAdmission(adaptiveRouter, () => fetchTraexCatalog(args.traexBin, args.cwd)) : undefined;
@@ -96,7 +98,9 @@ const stalePlanHandoff = () => {
 const planSelection = mixedPolicy?.explicitFallbackOnly
   ? retainedPlanRoute(mixedPolicy, readSessionModel(config.session.dataDir, args.sessionId)) : undefined;
 const planDefault = planSelection ?? (planRoot ? mixedPolicy!.routes.find(route => route.automatic !== false)! : undefined);
-let activeExecutor: ModelExecutor = savedExecutor?.executor ?? planDefault?.executor
+const pinned = dualAccount() ? readSessionModel(config.session.dataDir, args.sessionId) : undefined;
+checkAccountChoice(pinned);
+let activeExecutor: ModelExecutor = savedExecutor?.executor ?? planDefault?.executor ?? (!args.threadId ? pinned?.executor : undefined)
   ?? (blockPersonal || process.env.TRAEX_APP_SERVER_DEFAULT === '1' || !mixedPolicy && process.env.TRAEX_ADAPTIVE_MODELS ? 'traex' : 'codex-app');
 let activeHookTrust = readGlobalConfig().hookTrust ?? savedExecutor?.hookTrust
   ?? (deferredPlanMigration ? priorExecutor?.hookTrust : undefined)
@@ -105,7 +109,7 @@ let client = createModelAppClient(activeExecutor, args.cwd, args.codexBin, args.
 let clientAuthStamp = activeExecutor === 'codex-app' ? readCodexAuthFileStamp() : undefined;
 let authReloadInFlight: Promise<void> | undefined;
 let threadId = savedExecutor?.threadId ?? (planRoot || blockPersonal && !acceptedExecutor ? undefined : args.threadId);
-let pendingHandoff = savedExecutor?.handoff ?? stalePlanHandoff();
+let pendingHandoff = dualAccount() ? '' : savedExecutor?.handoff ?? stalePlanHandoff();
 let threadReady = false;
 let defaultThreadModel: string | undefined;
 let defaultThreadModelProvider: string | undefined;
@@ -260,7 +264,7 @@ async function ensureExecutor(requested?: SessionModelRequest): Promise<void> {
       defaultThreadEffort = state.defaults?.model_reasoning_effort; defaultServiceTier = state.defaults?.service_tier;
       client.onRequest(handleServerRequest); client.onNotification(handleNotification);
       emitMarker('thread', { threadId });
-      writeLine(`[botmux] executor=${activeExecutor}; 最近可见对话与 Hook 策略已保留。`);
+      writeLine(dualAccount() ? `[botmux] executor=${activeExecutor}，个人与公司线程独立。` : `[botmux] executor=${activeExecutor}; 最近可见对话与 Hook 策略已保留。`);
     } });
 }
 
@@ -396,6 +400,9 @@ const modelInput = new SessionModelInput({ dataDir: config.session.dataDir, sess
   defaults: () => ({ executor: activeExecutor, model: defaultThreadModel ?? '', effort: defaultThreadEffort ?? 'xhigh', serviceTier: defaultServiceTier }),
   models: executor => mixedPolicy ? Promise.resolve(mixedModels(mixedPolicy)) : executorModels(executor, args.cwd, args.codexBin, process.env, args.traexBin),
   deliver: (content, changed) => {
+    // 跨账户只排入新消息，不打断旧任务，也不把旧请求拼给新账户。
+    const target = dualAccount() && readSessionModel(config.session.dataDir, args.sessionId)?.executor;
+    if (target && target !== activeExecutor) return enqueueNextTurn(content);
     const runtime = activeTurn?.modelRuntime;
     const desired = changed && runtime?.liveSettings && runtime.liveUpdate?.status !== 'deferred'
       ? readSessionModel(config.session.dataDir, args.sessionId) : undefined;
@@ -429,7 +436,8 @@ async function main(): Promise<void> {
     try {
       const model = planSelection?.executor === activeExecutor ? planSelection.model
         : planRoot ? mixedPolicy?.routes.find(route => route.executor === activeExecutor && route.model === previous?.model)?.model
-        ?? mixedPolicy?.routes.find(route => route.executor === activeExecutor)?.model : previous?.model;
+        ?? mixedPolicy?.routes.find(route => route.executor === activeExecutor)?.model
+        : pinned?.executor === activeExecutor ? pinned.model : previous?.model;
       try {
         await ensureThread(model ?? defaultThreadModel, false, binding);
         persistExecutor();

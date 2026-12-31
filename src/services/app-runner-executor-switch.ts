@@ -1,5 +1,8 @@
 /** 执行器切换事务：目标初始化成功才替换进程，并保留最近可见消息与 Hook 策略。 */
+import { join } from 'node:path';
+import { mkdirSync } from 'node:fs';
 import { invalidateGlobalConfigCache, readGlobalConfig } from '../global-config.js';
+import { checkAccountChoice, dualAccount, runnerInstructions } from './company-traex.js';
 import type { AppServerClient } from './app-runner-client.js';
 import type { Args } from './app-runner-types.js';
 import { executorHandoff } from './session-executor-handoff.js';
@@ -19,6 +22,8 @@ export async function switchAppExecutor(options: {
   instructions: () => string; activate: (state: ExecutorSnapshot) => void;
 }): Promise<void> {
   const { current, requested, args } = options;
+  const split = dualAccount();
+  checkAccountChoice(requested);
   const target = requested?.executor ?? current.executor;
   invalidateGlobalConfigCache();
   const hookTrust = readGlobalConfig().hookTrust ?? requested?.hookTrust ?? current.hookTrust;
@@ -31,8 +36,11 @@ export async function switchAppExecutor(options: {
       timer = setTimeout(() => reject(new Error(`executor_switch_timeout:${stage}`)), timeout);
     })]); } finally { if (timer) clearTimeout(timer); }
   };
-  let handoff = current.handoff;
-  if (changing && current.threadId) {
+  // 个人和公司账户只保存各自的线程索引，不读取另一端的聊天内容。
+  const threadRoot = split ? join(options.dataDir, 'account-threads', process.env.BOTMUX_LARK_APP_ID!) : stableRoot;
+  if (split && threadRoot) mkdirSync(threadRoot, { recursive: true, mode: 0o700 });
+  let handoff = split ? '' : current.handoff;
+  if (changing && current.threadId && !split) {
     const recent = localExecutorHandoff(current.executor, current.threadId, options.dataDir, args.sessionId);
     if (recent) handoff = recent;
     else if (!handoff) {
@@ -53,20 +61,22 @@ export async function switchAppExecutor(options: {
     const defaults = response?.config ?? {};
     if (target === 'agent-plan-codex' && defaults.model_provider !== 'ark-agent-plan') throw new Error('agent_plan_provider_mismatch');
     const model = requested?.model ?? defaults.model;
-    const resumeId = changing ? planReturnThread(stableRoot, args.sessionId, target, args.cwd) : current.threadId;
+    const resumeId = changing ? planReturnThread(threadRoot, args.sessionId, target, args.cwd) : current.threadId;
     const started = await bounded(candidate.request(resumeId ? 'thread/resume' : 'thread/start', {
       ...(resumeId ? { threadId: resumeId } : {}), cwd: args.cwd, model, modelProvider: defaults.model_provider,
       approvalPolicy: 'never', sandbox: 'danger-full-access',
       config: { shell_environment_policy: isAgentPlanRouteExecutor(target) && stableAgentPlanRoot() ? agentPlanShell : { inherit: 'all' }, bypass_hook_trust: hookTrust === 'always' },
-      serviceTier: requested?.serviceTier ?? 'default', developerInstructions: options.instructions(), ephemeral: false,
+      serviceTier: requested?.serviceTier ?? 'default', developerInstructions: runnerInstructions(options.instructions(), target), ephemeral: false,
     }), resumeId ? 'thread_resume' : 'thread_start');
     if (resumeId && started.thread?.id !== resumeId) throw new Error('executor_thread_mismatch');
     if (!started.thread?.id || (started.model && model && started.model !== model)) throw new Error('executor_model_mismatch');
     const threadId = String(started.thread.id);
     writeSessionExecutor(options.dataDir, { sessionId: args.sessionId, executor: target, threadId, handoff, hookTrust });
+    if (threadRoot && (memo || split)) {
+      rememberPlanThread(threadRoot, args.sessionId, current.executor, args.cwd, current.threadId);
+      rememberPlanThread(threadRoot, args.sessionId, target, args.cwd, threadId);
+    }
     if (stableRoot && memo) {
-      rememberPlanThread(stableRoot, args.sessionId, current.executor, args.cwd, current.threadId);
-      rememberPlanThread(stableRoot, args.sessionId, target, args.cwd, threadId);
       savePlanHandoff(stableRoot, args.sessionId, current.executor, current.threadId, memo.messages);
     }
     options.activate({ client: candidate, executor: target, hookTrust, threadId, handoff, defaults });

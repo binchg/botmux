@@ -11,6 +11,7 @@ import { sessionAgentPlanCardElements } from './session-agent-plan-card.js';
 import { getBot } from '../../bot-registry.js';
 import { stableAgentPlanRoot, executorLabel } from '../../services/agent-plan-provider.js';
 import { instantCodexMenu } from './codex-more-menu.js';
+import { accountOption } from '../../services/company-traex.js';
 
 const text = (content: string) => ({ tag: 'div', text: { tag: 'lark_md', content } });
 const safe = (value?: string) => value?.replace(/[^\w.:-]/g, '') || '未知';
@@ -86,14 +87,15 @@ export function buildSessionModelCard(sessionId: string, rootId: string, models:
   const select = (field: string, choices: string[], current?: string) => ({ tag: 'select_static',
     placeholder: { tag: 'plain_text', content: field === 'model' ? '模型' : field === 'effort' ? '推理强度' : 'Fast' },
     ...(current && choices.includes(current) ? { initial_option: current } : {}),
-    options: choices.map(value => ({ text: { tag: 'plain_text', content: field === 'serviceTier' ? (value === 'priority' ? 'Fast ON' : 'Fast OFF') : value }, value })),
+    options: choices.map(value => ({ text: { tag: 'plain_text', content: field === 'serviceTier' ? (value === 'priority' ? 'Fast ON' : 'Fast OFF')
+      : field === 'model' ? accountOption(models, value) : value }, value })),
     value: { ...base, field } });
   const elements = [text(`仅修改本会话（${sessionId.slice(0, 8)}）。选择后自动保存，下一轮生效。`),
     ...sessionModelCardElements(sessionId, 'codex-app', locale, undefined, true),
     { tag: 'action', actions: [select('model', [...new Set(models.map(modelKey))], selected ? modelKey(selected) : selection?.model)] }];
   if (selected) elements.push({ tag: 'action', actions: [
     select('effort', selected.supportedReasoningEfforts.map(e => e.reasoningEffort), selection?.effort),
-    select('serviceTier', ['default', ...(selected.serviceTiers?.some(t => t.id === 'priority') ? ['priority'] : [])], selection?.serviceTier),
+    ...(selected.companyRoute ? [] : [select('serviceTier', ['default', ...(selected.serviceTiers?.some(t => t.id === 'priority') ? ['priority'] : [])], selection?.serviceTier)]),
   ] });
   return JSON.stringify({ config: { wide_screen_mode: true }, header: { template: 'blue',
     title: { tag: 'plain_text', content: '⚙️ 本会话模型配置' } }, elements });

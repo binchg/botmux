@@ -105,7 +105,7 @@ function threadKey(root: string, sessionId: string, executor: ModelExecutor, cwd
 
 /** 切回公司执行器时只恢复此前由同一 Botmux 会话及工作目录创建的线程。 */
 export function planReturnThread(root: string | undefined, sessionId: string, executor: ModelExecutor, cwd: string): string | undefined {
-  if (!root || !validId(sessionId) || !isAgentPlanRouteExecutor(executor)) return;
+  if (!root || !validId(sessionId) || (executor !== 'codex-app' && !isAgentPlanRouteExecutor(executor))) return;
   const value = threadKey(root, sessionId, executor, resolve(cwd));
   if (value?.sessionId === sessionId && value.executor === executor && value.cwd === resolve(cwd) && validId(value.threadId)) {
     return value.threadId;
@@ -113,7 +113,7 @@ export function planReturnThread(root: string | undefined, sessionId: string, ex
 }
 
 export function rememberPlanThread(root: string, sessionId: string, executor: ModelExecutor, cwd: string, threadId?: string): void {
-  if (!validId(sessionId) || !validId(threadId) || !isAgentPlanRouteExecutor(executor)) return;
+  if (!validId(sessionId) || !validId(threadId) || (executor !== 'codex-app' && !isAgentPlanRouteExecutor(executor))) return;
   const dir = resolve(cwd);
   save(root, fingerprint(sessionId + '\0' + dir + '\0' + executor) + '.thread.json', { sessionId, executor, cwd: dir, threadId });
 }

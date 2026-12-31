@@ -28,6 +28,11 @@ const f = vi.hoisted(() => ({
   })),
 }));
 vi.mock('../src/services/session-store.js', () => ({ getSession: () => f.session }));
+vi.mock('../src/services/traex-model-catalog.js', async original => ({
+  ...await original<typeof import('../src/services/traex-model-catalog.js')>(),
+  fetchTraexCatalog: async () => ['deepseek-v4.1-flash-1214', 'kimi-k3.1-pro-ap', 'glm-5.4-ap'].map(model =>
+    ({ model, internalQuotaApplies: false, efforts: ['high', 'max'] })),
+}));
 vi.mock('../src/services/codex-app-threads.js', () => ({
   readCodexAppModelSetup: async () => ({ models: f.models, defaults: { model: 'gpt-6.3-astra' } }),
   listCodexAppModels: async () => f.models,
@@ -84,6 +89,25 @@ function callback(select: any, option: string) {
   return { actionType: value.action, value, action: { option, value }, rootId: value.root_id,
     larkAppId: 'snow', cardMessageId: 'msg-a', ds: { larkAppId: 'snow', chatId: 'chat', session: { ...f.session }, scope: f.session.scope } } as any;
 }
+
+it('双账户即时卡和最终卡均能显式换回个人模型，公司模型不显示 Fast', async () => {
+  f.botConfig.env = { TRAEX_COMPANY_MENU_APP_ID: 'snow' };
+  await cardModelCatalog('snow')?.pending;
+  const model = await instantField('model');
+  expect(JSON.stringify(model)).toContain('公司 TraeX · Kimi');
+  expect(JSON.stringify(model)).toContain('个人 Codex');
+  const result = await handleSessionModelAction(callback(model, 'glm-5.4-ap'));
+  expect(result.toast.type).toBe('success');
+  expect(readSessionModel(config.session.dataDir, 'session-a')).toMatchObject({ executor: 'traex', effort: 'max', serviceTier: 'default' });
+  expect(JSON.stringify(instantCard().elements.at(-1))).not.toContain('serviceTier');
+  const parts = formatSessionModelReplyParts(config.session.dataDir, 'session-a', '> **TraeX · glm-5.4-ap · max**\n\n答复', true);
+  expect(parts.text).toBe('答复');
+  expect(JSON.stringify(parts.footerModel)).toContain('公司 TraeX');
+  const back = callback(await instantField('model'), 'gpt-6.3-astra');
+  back.value.surface = 'codex_final';
+  expect((await handleSessionModelAction(back)).toast.type).toBe('success');
+  expect(readSessionModel(config.session.dataDir, 'session-a')).toMatchObject({ executor: 'codex-app', effort: 'xhigh' });
+});
 
 it('即时卡不显示收件人，末行右侧保留原生菜单、原链接及模型选择', async () => {
   const card = instantCard();

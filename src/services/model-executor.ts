@@ -7,12 +7,14 @@ import { config } from '../config.js';
 import { readSessionCardCustomization } from './session-card-customization.js';
 import { agentPlanLaunch, agentPlanRoot, isAgentPlanExecutor } from './agent-plan-provider.js';
 import { listCodexAppModels } from './codex-app-threads.js';
+import { companyEnv, dualAccount, withCompanyChoices } from './company-traex.js';
 import type { AvailableSessionModel } from './session-model-selection.js';
 
 export type ModelExecutor = 'codex-app' | 'traex' | 'ark' | 'gateway' | 'agent-plan-codex' | 'deepseek-harness';
 
 /** 方舟使用独立 CODEX_HOME；禁止复用默认目录或把凭据写进共享进程环境。 */
 export function modelExecutorEnv(executor: ModelExecutor, env = process.env): NodeJS.ProcessEnv {
+  if (executor === 'traex' && dualAccount(env)) return companyEnv(env);
   if (executor !== 'ark' && executor !== 'gateway') return env;
   const home = executor === 'ark' ? env.ARK_CODEX_HOME : env.GATEWAY_CODEX_HOME;
   if (!home || !isAbsolute(home) || !existsSync(home + '/config.toml')) throw new Error(`${executor}_isolated_config_required`);
@@ -46,6 +48,11 @@ export function providerModels(executor: 'ark' | 'gateway', env = process.env): 
 export async function executorModels(executor: ModelExecutor, cwd = process.cwd(), codexBin?: string,
   env = process.env, traexBin = env.TRAEX_APP_SERVER_BIN || 'traex'): Promise<AvailableSessionModel[]> {
   if (isAgentPlanExecutor(executor)) throw new Error('agent_plan_routes_required');
+  if (dualAccount(env)) {
+    if (executor !== 'traex' && executor !== 'codex-app') throw new Error('unsupported_account');
+    const personal = await listCodexAppModels({ cwd, codexBin }).catch(() => []);
+    return withCompanyChoices(personal, { ...env, TRAEX_APP_SERVER_BIN: traexBin }, cwd);
+  }
   if (executor === 'codex-app' && (agentPlanRoot(env) || env.ARK_AGENT_PLAN_DENY_PERSONAL_CODEX === '1')) {
     throw new Error('agent_plan_personal_codex_forbidden');
   }
@@ -55,6 +62,10 @@ export async function executorModels(executor: ModelExecutor, cwd = process.cwd(
 
 /** 套餐执行器从独立入口启动，旧执行器继续使用其既有启动路径。 */
 export function createModelAppClient(executor: ModelExecutor, cwd: string, codexBin: string, traexBin: string): AppServerClient {
+  if (executor === 'traex' && dualAccount()) {
+    return new AppServerClient(traexBin, cwd, modelExecutorEnv(executor),
+      ['app-server', '--listen', 'stdio://', '-c', 'personality="pragmatic"', '-c', 'model_verbosity="low"']);
+  }
   // 0.180.0 虽有协议定义，但默认没有开启同轮切换。仅对启用该菜单的原生子进程开启。
   if (executor === 'codex-app' && readSessionCardCustomization(config.session.dataDir, process.env.BOTMUX_LARK_APP_ID).codexModelMenu) {
     return new AppServerClient(codexBin, cwd, modelExecutorEnv(executor),

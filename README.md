@@ -243,6 +243,18 @@ TraeX 自动路由优先空闲候选；全部繁忙或负载未知时最多探�
 真实回归使用 `pnpm exec tsx scripts/verify-traex-admission.ts --fallback`，验证工具读取与连续三轮追问，
 测试不会发送飞书消息，证据保存在独立临时目录。
 
+### 个人 Codex 与公司 TraeX 分开选用
+
+仅给目标 Codex App 机器人设置 `TRAEX_COMPANY_MENU_APP_ID` 为自己的 AppID，并启用原生模型菜单。
+新话题保留个人默认设置。通过卡片、`切换到 DeepSeek`、`切换到 Kimi`、`切换到 GLM` 选择公司模型，
+通过 `切回 Codex` 回到个人 6.3 Astra / xhigh。公司目录仅列出明确不占内部共享周额度且支持 max 的指定型号，
+首次选择默认 max。目录失败、配额不足时不跨账户降级。混合路由和仅公司套餐机器人不启用该入口。
+
+两个账户使用各自的认证、额度与线程，工作目录和操作系统用户仍然相同。切换不转发历史，切回恢复各自线程。
+个人订阅和公司 Agent Plan 的额度卡分别读取，后者复用经席位校验的 `ARK_AGENT_PLAN_BYTECLOUD_*` 配置，
+按公司席位汇总。可在 `~/.botmux/providers/<AppID>/work-preferences.md` 放置经确认的通用工作偏好
+（当前用户所有，权限 0600，最多 8192 字节）。公司线程启动或恢复时加载，避免写入个人记忆、授权或凭据。
+
 命令会自动将 `dev-version.json` 的 patch 尾号 +1，先完成测试和构建，再提交并 push `dev`；只有远程 HEAD 回读与本地一致后才重启。重启通知因此显示可追溯的 `v0.0.N`，不再显示源码占位版本 `v0.0.0`。npm 正式版本仍由 tag/CI 管理。
 
 ---
