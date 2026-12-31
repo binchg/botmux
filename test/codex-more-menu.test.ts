@@ -30,8 +30,8 @@ const f = vi.hoisted(() => ({
 vi.mock('../src/services/session-store.js', () => ({ getSession: () => f.session }));
 vi.mock('../src/services/traex-model-catalog.js', async original => ({
   ...await original<typeof import('../src/services/traex-model-catalog.js')>(),
-  fetchTraexCatalog: async () => ['deepseek-v4.1-flash-1214', 'kimi-k3.1-pro-ap', 'glm-5.4-ap'].map(model =>
-    ({ model, internalQuotaApplies: false, efforts: ['high', 'max'] })),
+  fetchTraexCatalog: async () => ['deepseek-v4.1-flash-1214', 'gpt-6.2-sol', 'kimi-k3.1-pro-ap', 'glm-5.4-ap'].map(model =>
+    ({ model, internalQuotaApplies: false, efforts: ['high', 'xhigh', 'max'] })),
 }));
 vi.mock('../src/services/codex-app-threads.js', () => ({
   readCodexAppModelSetup: async () => ({ models: f.models, defaults: { model: 'gpt-6.3-astra' } }),
@@ -96,8 +96,16 @@ it('双账户即时卡和最终卡均能显式换回个人模型，公司模型�
   const model = await instantField('model');
   expect(model.placeholder.content).toBe('模型');
   expect(model.options.map((o: any) => o.text.content)).toEqual([
-    'Codex 6.3 Astra', 'Codex 6.2 Astra', 'Codex 6.2 Sol', 'DeepSeek V4.1 Flash', 'Kimi K3.1 Pro', 'GLM 5.4',
+    'Codex 6.3 Astra', 'Codex 6.2 Sol', 'DeepSeek V4.1 Flash', 'TraeX 6.2 Sol', 'Kimi K3.1 Pro', 'GLM 5.4',
   ]);
+  expect((await handleSessionModelAction(callback(model, 'traex:gpt-6.2-sol'))).toast.type).toBe('success');
+  expect(readSessionModel(config.session.dataDir, 'session-a')).toMatchObject({ executor: 'traex', model: 'gpt-6.2-sol', effort: 'max' });
+  const levels = await instantField('effort');
+  expect(levels.options.map((o: any) => o.value)).toEqual(['xhigh', 'max']);
+  expect((await handleSessionModelAction(callback(levels, 'xhigh'))).toast.type).toBe('success');
+  expect(readSessionModel(config.session.dataDir, 'session-a')).toMatchObject({ executor: 'traex', effort: 'xhigh' });
+  expect((await handleSessionModelAction(callback(model, 'gpt-6.2-sol'))).toast.type).toBe('success');
+  expect(readSessionModel(config.session.dataDir, 'session-a')).toMatchObject({ executor: 'codex-app', model: 'gpt-6.2-sol' });
   const result = await handleSessionModelAction(callback(model, 'glm-5.4-ap'));
   expect(result.toast.type).toBe('success');
   expect(readSessionModel(config.session.dataDir, 'session-a')).toMatchObject({ executor: 'traex', effort: 'max', serviceTier: 'default' });

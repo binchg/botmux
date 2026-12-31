@@ -14,7 +14,7 @@ import { buildRepoSelectCard } from './card-builder.js';
 import { localeForBot } from '../../i18n/index.js';
 import { mixedModels } from '../../services/mixed-model-policy.js';
 import { planTopicPolicy, preparePlanTopic, renderPlanTopicCard } from './plan-topic-start.js';
-import { accountOption, withCompanyChoices } from '../../services/company-traex.js';
+import { accountOption, optionKey, selectionSummary, withCompanyChoices } from '../../services/company-traex.js';
 import { codexTopicCard, prepareCodexTopic } from './codex-topic-start.js';
 
 export function requiresNewSessionModelSetup(ds: DaemonSession): boolean {
@@ -64,14 +64,15 @@ export function buildNewSessionDirectoryCard(ds: DaemonSession, projects: Projec
   };
   bind(card);
   const selection = readSessionModel(config.session.dataDir, ds.session.sessionId);
-  if (selection) card.elements.unshift({ tag: 'div', text: { tag: 'plain_text', content: `${selection.model} · ${selection.effort} · Fast ${selection.serviceTier === 'priority' ? 'ON' : 'OFF'}` } });
+  if (selection) card.elements.unshift({ tag: 'div', text: { tag: 'plain_text', content: selectionSummary(selection) } });
   return JSON.stringify(card);
 }
 
 export function buildNewSessionModelCard(ds: DaemonSession, rootId: string, models: AvailableSessionModel[], expanded = false): string {
   const en = localeForBot(ds.larkAppId) === 'en';
   const selection = readSessionModel(config.session.dataDir, ds.session.sessionId);
-  const selected = models.find(m => (m.configName ?? m.model) === selection?.model || m.model === selection?.model);
+  const selected = models.find(m => (!m.executor || !selection?.executor || m.executor === selection.executor)
+    && ((m.configName ?? m.model) === selection?.model || m.model === selection?.model));
   const base = { root_id: rootId, session_id: ds.session.sessionId, cli_id: 'codex-app' };
   const select = (field: string, label: string, options: string[], current?: string) => ({ tag: 'action', actions: [{
     tag: 'select_static', placeholder: { tag: 'plain_text', content: label },
@@ -83,7 +84,7 @@ export function buildNewSessionModelCard(ds: DaemonSession, rootId: string, mode
   const previousDir = lastSessionSetupDirectory(ds);
   const elements: any[] = [
     { tag: 'div', text: { tag: 'plain_text', content: selection
-      ? `${accountOption(models, selection.model)} · ${selection.effort}${selected?.companyRoute ? '' : ' · Fast ' + (selection.serviceTier === 'priority' ? 'ON' : 'OFF')}${previousDir ? `\n📁 ${previousDir}` : ''}`
+      ? `${accountOption(models, selected ? optionKey(selected) : selection.model)} · ${selection.effort}${selected?.companyRoute ? '' : ' · Fast ' + (selection.serviceTier === 'priority' ? 'ON' : 'OFF')}${previousDir ? `\n📁 ${previousDir}` : ''}`
       : (en ? 'Choose settings for this session' : '请选择本次会话配置') } },
     { tag: 'div', text: { tag: 'plain_text', content: en ? 'Confirm to start, or customize. Your confirmed settings will be remembered for next time.' : '确认即可开始，也可自定义。实际确认的配置会记作下次默认。' } },
   ];
@@ -93,7 +94,7 @@ export function buildNewSessionModelCard(ds: DaemonSession, rootId: string, mode
     return JSON.stringify({ config: { wide_screen_mode: true }, header: { template: 'blue', title: { tag: 'plain_text', content: en ? 'New session · Confirm settings' : '新会话 · 确认模型与工作目录' } }, elements });
   }
   elements.push(
-    select('model', en ? 'Model' : '模型', [...new Set(models.map(m => m.configName ?? m.model))], selection?.model));
+    select('model', en ? 'Model' : '模型', [...new Set(models.map(optionKey))], selected ? optionKey(selected) : selection?.model));
   if (selected) elements.push(select('effort', en ? 'Reasoning' : '推理强度', selected.supportedReasoningEfforts.map(e => e.reasoningEffort), selection?.effort),
     ...(selected.companyRoute ? [] : [select('serviceTier', 'Fast', ['default', ...(selected.serviceTiers?.some(t => t.id === 'priority') ? ['priority'] : [])], selection?.serviceTier)]));
   elements.push({ tag: 'action', actions: [{ tag: 'button', type: 'primary', text: { tag: 'plain_text', content: en ? 'Next · Working directory' : '下一步：选择工作目录' }, value: { ...base, action: 'new_session_model_next' } }] });

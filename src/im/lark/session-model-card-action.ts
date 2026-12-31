@@ -11,7 +11,7 @@ import { validateModelSelection } from '../../services/session-model-selection.j
 import { buildSessionModelCard } from './session-model-card.js';
 import { localeForBot } from '../../i18n/index.js';
 import { executorModels } from '../../services/model-executor.js';
-import { dualAccount } from '../../services/company-traex.js';
+import { dualAccount, optionKey } from '../../services/company-traex.js';
 import { mixedModels, readMixedPolicy } from '../../services/mixed-model-policy.js';
 import { handleAgentPlanModelAction } from './session-agent-plan-action.js';
 import { requestSessionModelCardRefresh } from '../../services/session-model-card-refresh.js';
@@ -67,7 +67,7 @@ export async function handleSessionModelAction(context: SessionCardContext): Pro
       const patch: Record<string, string> = { [value.field]: option };
       if (inline && !mixed && !dual) patch.executor = 'codex-app';
       if (value.field === 'model') {
-        const target = models.find(m => (mixed ? m.id : m.configName ?? m.model) === option);
+        const target = models.find(m => (mixed ? m.id : optionKey(m)) === option);
         if (!target) return error('该模型当前不可用');
         if (dual && target.executor) patch.executor = target.executor;
         patch.effort = !target.companyRoute && (!dual || latest?.executor === target.executor)

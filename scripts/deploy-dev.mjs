@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bumpPatchVersion, readVersionPayload } from './lib/dev-version.mjs';
@@ -54,7 +54,7 @@ function parseArgs(argv) {
   if (!message.trim()) throw new Error('必须通过 --message 提供本次提交说明');
   if (/[\r\n]/.test(message)) throw new Error('--message 只允许单行提交标题');
   if (bots.some(bot => !/^cli_[a-z0-9]+$/.test(bot))) throw new Error('--bot 必须为准确 AppID');
-  if (isolated && (bots.length !== 1 || local)) throw new Error('独立发布要求一个准确 --bot 和远端 push');
+  if (isolated && (!bots.length || local)) throw new Error('独立发布要求准确 --bot 和远端 push');
   return { message: message.trim(), local, deferRestart, bots, isolated };
 }
 
@@ -118,7 +118,13 @@ function main() {
   const targets = before ? resolveDeployTargets(bots, Array.isArray(botConfigs) ? botConfigs : botConfigs.bots, before, repoRoot) : [];
   if (!local) assertNotBehindRemote();
   const stage = isolated ? stageIsolatedBuild(bots[0], repoRoot) : undefined;
-  const currentTargetVersion = stage ? resolve(dirname(before.find(row => row.pid === targets[0].pid).pm2_env.pm_exec_path), '..', 'dev-version.json') : versionPath;
+  // 同机双入口只构建一次，选取目标中的最高版本递增，各自保留独立发布目录。
+  const versions = stage ? targets.map(target => {
+    const file = resolve(dirname(before.find(row => row.pid === target.pid).pm2_env.pm_exec_path), '..', 'dev-version.json');
+    return existsSync(file) ? file : versionPath;
+  }) : [versionPath];
+  const version = path => readVersionPayload(readFileSync(path, 'utf8')).version;
+  const currentTargetVersion = versions.sort((a, b) => version(b).localeCompare(version(a), 'en', { numeric: true }))[0];
   const { current, next } = bumpVersion(stage ? join(stage, 'dev-version.json') : versionPath,
     existsSync(currentTargetVersion) ? currentTargetVersion : versionPath);
 
@@ -131,7 +137,7 @@ function main() {
   // 同机还承载活跃会话；限制门禁并发，避免调度延迟污染缓存和进程时序断言。
   run('corepack', ['pnpm', 'exec', 'vitest', 'run', '--project', 'unit', '--maxWorkers', '4',
     'test/session-card-customization.test.ts', 'test/session-model-card-status.test.ts', 'test/session-model-card-refresh.test.ts',
-    'test/codex-more-menu.test.ts',
+    'test/codex-more-menu.test.ts', 'test/topic-pair.test.ts', 'test/company-traex.test.ts', 'test/deploy-target.test.ts',
     'test/external-dm-access.test.ts',
     'test/session-card-statistics.test.ts', 'test/agent-plan-workday-budget.test.ts',
     'test/agent-plan-billing.test.ts', 'test/session-agent-plan.test.ts', 'test/session-agent-plan-card.test.ts',
@@ -182,7 +188,16 @@ function main() {
   }
 
   // 只有远程回读已包含当前 HEAD 后，才能改变 live 运行态。
-  const release = stage ? registerIsolatedBuild(stage, targets[0], head, repoRoot) : undefined;
+  const releases = [];
+  if (stage) for (const [index, target] of targets.entries()) {
+    const copy = index ? stageIsolatedBuild(target.appId, repoRoot) : stage;
+    if (index) {
+      cpSync(join(releases[0], 'dist'), join(copy, 'dist'), { recursive: true });
+      copyFileSync(join(releases[0], 'dev-version.json'), join(copy, 'dev-version.json'));
+    }
+    releases.push(registerIsolatedBuild(copy, target, head, repoRoot));
+  }
+  const release = releases[0];
   let targetedRestarts;
   if (!deferRestart) {
     if (!release) run('corepack', ['pnpm', 'use:here']);
@@ -191,7 +206,14 @@ function main() {
       const latest = JSON.parse(pm2(['jlist']));
       const matched = resolveDeployTargets(bots, Array.isArray(botConfigs) ? botConfigs : botConfigs.bots, latest, repoRoot);
       if (matched.some((target, index) => target.pid !== targets[index].pid)) throw new Error('目标 PID 已漂移');
-      if (release) targetedRestarts = [activateIsolatedBuild(release, targets[0], before, pm2)];
+      if (release) {
+        for (const [index, target] of targets.entries()) {
+          const currentApps = JSON.parse(pm2(['jlist']));
+          if (!currentApps.some(app => app.name === target.name && app.pid === target.pid)) throw new Error('定向切换前 PID 漂移');
+          activateIsolatedBuild(releases[index], target, currentApps, pm2);
+        }
+        targetedRestarts = verifyTargetRestarts(targets, before, JSON.parse(pm2(['jlist'])));
+      }
       else {
         pm2(['restart', ...targets.map(target => target.name)], false);
         targetedRestarts = verifyTargetRestarts(targets, before, JSON.parse(pm2(['jlist'])));
@@ -213,7 +235,7 @@ function main() {
     deployedAfterPush: !local,
     localDeployment: local,
     restartDeferred: deferRestart,
-    ...(release ? { isolatedRelease: release } : {}),
+    ...(release ? { isolatedRelease: release, isolatedReleases: releases } : {}),
     ...(targetedRestarts ? { targetedRestarts,
       ...(targetedRestarts.length === 1 ? { targetedRestart: targetedRestarts[0] } : {}) } : {}),
   }, null, 2));

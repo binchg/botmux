@@ -19,6 +19,7 @@ import { maybeMirrorThreadUserMessage } from './thread-user-mirror-runtime.js';
 import { buildSummaryCommandPrompt } from './summary-command.js';
 import { RoutingContext } from './event-types.js';
 import { dispatchSessionMessage } from './regular-group-continuation.js';
+import { hostInput } from './topic-pair.js';
 
 /** 已确定落点的消息继续完成准入、总结和串行会话投递。 */
 export async function handleHumanMessage(context: IncomingMessageContext): Promise<void> {
@@ -149,6 +150,7 @@ export async function handleHumanMessage(context: IncomingMessageContext): Promi
         }
 
         // 只补发已经通过权限检查的真实用户追加消息，补发自身不会进入此路径。
+        await hostInput(context, routing.anchor);
         void maybeMirrorThreadUserMessage(larkAppId, message, senderType, senderOpenId ?? '', ownsSession);
 
         const promptOverride = summaryCommandTriggered && summaryCommandMatch

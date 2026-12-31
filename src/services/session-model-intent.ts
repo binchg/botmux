@@ -47,6 +47,16 @@ export function parseSessionModelIntent(content: string, stablePlan = false, dua
     const body = command ? value.slice(command[0].length) : value.replace(/^模型\s*[:：]\s*/u, '');
     const clause = body.split(/[，,。；;]/u)[0];
     if (/[?？]|哪个|区别|是否|怎么样|会不会|能不能|对比|比较|吗/u.test(clause)) continue;
+    if (dual) {
+      const named = /^(?:(codex|traex|treax)\s*)?(?:gpt-?)?(6\.2[\s-]*sol|6\.3[\s-]*(?:astra|a))(?:\s+(xh|xhigh|max|high|low|medium))?(?:\s+(?:fast(?:\s+(on|off))?))?[!！.]?$/iu.exec(clause.trim());
+      if (named) {
+        const traex = /^(traex|treax)$/i.test(named[1] ?? '');
+        const effort = named[3]?.toLowerCase();
+        return { executor: traex ? 'traex' : 'codex-app', model: named[2].startsWith('6.2') ? 'gpt-6.2-sol' : 'gpt-6.3-astra',
+          routingMode: 'fixed', effort: effort === 'xh' ? 'xhigh' : effort ?? (traex ? 'max' : 'xhigh'),
+          serviceTier: /fast/i.test(clause) && named[4]?.toLowerCase() !== 'off' ? 'priority' : 'default' };
+      }
+    }
     // 只接受套餐中明确指定的型号或单一品牌，保留 TraeX 的实际接入点后缀。目录校验由输入层完成。
     if ((stablePlan || dual) && /^(?:traex\s+)?(?:kimi|glm)/iu.test(clause)) {
       const match = /^(?:traex\s+)?(kimi(?:[\s_-]*k?3\.1[\s_-]*pro)?|glm(?:[\s_-]*5\.4)?)(?:[-_]ap)?(?:\s+(low|medium|high|max)|\s*最高(?:档|强度)?)?\s*[!！.]?$/iu.exec(clause);

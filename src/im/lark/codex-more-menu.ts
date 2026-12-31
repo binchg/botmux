@@ -3,7 +3,7 @@ import type { Locale } from '../../i18n/index.js';
 import type { Session } from '../../types.js';
 import { config } from '../../config.js';
 import { cardModelCatalog, codexMenuSession } from '../../services/codex-card-models.js';
-import { shortModelName } from '../../services/company-traex.js';
+import { optionKey, shortModelName } from '../../services/company-traex.js';
 import type { AvailableSessionModel } from '../../services/session-model-selection.js';
 import { sessionModelStatus } from '../../services/session-model-store.js';
 
@@ -35,8 +35,8 @@ export function codexMenuParts(session: Session | undefined, final: boolean, loc
       && !(catalog.dual && selection.executor === 'traex')) return;
     const models = refreshed ?? catalog.models;
     const dual = catalog.dual;
-    const key = (m: AvailableSessionModel) => mixed ? m.id ?? m.configName ?? m.model : m.configName ?? m.model;
-    const current = models.find(m => mixed
+    const key = (m: AvailableSessionModel) => mixed ? m.id ?? m.configName ?? m.model : optionKey(m);
+    const current = models.find(m => mixed || dual
       ? m.model === selection?.model && (!selection?.executor || !m.executor || m.executor === selection.executor)
       : key(m) === selection?.model);
     const en = locale === 'en';
@@ -66,6 +66,7 @@ export function codexMenuParts(session: Session | undefined, final: boolean, loc
         mixed ? (en ? 'Plan model' : '套餐模型') : dual ? (en ? 'Model' : '模型') : (en ? 'Codex model' : 'Codex 模型'),
         [...new Set(models.map(key))], current ? key(current) : selection?.model);
       if (!current) return;
+      if (current.companyRoute && field === 'serviceTier') return;
       if (field === 'effort') return select(field, en ? 'Reasoning effort' : '推理强度',
         current.supportedReasoningEfforts.map(e => e.reasoningEffort), selection?.effort);
       if (field === 'serviceTier') return select(field, 'Fast',

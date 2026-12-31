@@ -30,7 +30,7 @@ it('目录不符、缺少 max 或探测失败时不冒充企业型号', async ()
   expect(companyChoices([{ ...rows[0], efforts: ['high'] }, { ...rows[0], internalQuotaApplies: true },
     { ...rows[1], internalQuotaApplies: undefined }, { ...rows[2], model: 'unknown' }])).toEqual([]);
   const catalog = await withCompanyChoices([choices[3]], { ...env, TRAEX_APP_SERVER_BIN: '/missing/company-cli' });
-  expect(catalog).toEqual([choices[3]]);
+  expect(catalog).toEqual([{ ...choices[3], id: choices[3].model }]);
   expect(() => validateModelSelection({ model: ids[0] }, catalog, personal)).toThrow('unsupported_model');
 });
 
@@ -39,7 +39,7 @@ it('切换三款公司模型默认 max，保持可手动调档，拒绝个人速
     const current = validateModelSelection({ model }, choices, personal);
     expect(current).toMatchObject({ executor: 'traex', model, effort: 'max', serviceTier: 'default', routingMode: 'fixed' });
     checkAccountChoice(current, env);
-    expect(validateModelSelection({ effort: 'low' }, choices, current).effort).toBe('low');
+    expect(() => validateModelSelection({ effort: 'low' }, choices, current)).toThrow();
     expect(validateModelSelection({ model: personal.model }, choices, current)).toMatchObject({ executor: 'codex-app', effort: 'xhigh' });
     expect(() => validateModelSelection({ serviceTier: 'priority' }, choices, current)).toThrow();
     expect(() => validateModelSelection({ routingMode: 'adaptive' }, choices, current)).toThrow();
@@ -54,6 +54,8 @@ it('只识别明确指令，普通讨论、引用和非目标机器人不切账�
     expect(parseSessionModelIntent('切换到 ' + brand)).toBeUndefined();
   }
   expect(parseSessionModelIntent('切回 Codex', false, true)).toMatchObject({ executor: 'codex-app', effort: 'xhigh', serviceTier: 'default' });
+  expect(parseSessionModelIntent('切到 TraeX 6.2sol XH', false, true)).toMatchObject({ executor: 'traex', model: 'gpt-6.2-sol', effort: 'xhigh' });
+  expect(parseSessionModelIntent('切换到 Codex 6.3a Fast', false, true)).toMatchObject({ executor: 'codex-app', model: 'gpt-6.3-astra', serviceTier: 'priority' });
   for (const text of ['用 Kimi 和 GLM 对比', '用 DeepSeek 还是 Kimi？', '> 切换到 Kimi', '举例：切换到 GLM']) {
     expect(parseSessionModelIntent(text, false, true)).toBeUndefined();
   }

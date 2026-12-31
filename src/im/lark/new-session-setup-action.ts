@@ -5,6 +5,7 @@ import { validateModelSelection } from '../../services/session-model-selection.j
 import { announcePendingRepoSession } from '../../core/session-activity.js';
 import { getSessionWorkingDir } from '../../core/session-manager.js';
 import { buildNewSessionDirectoryCard, buildNewSessionModelCard, buildNewSessionSetupCard, newSessionModelCatalog, pendingNewSessionModelSetup } from './new-session-setup.js';
+import { optionKey } from '../../services/company-traex.js';
 import { deleteMessage } from './client.js';
 import { validateWorkingDir } from '../../core/working-dir.js';
 import { commitRepoSelection } from './card-action-repo-selection.js';
@@ -86,8 +87,9 @@ export async function handleNewSessionSetupAction(ctx: SessionCardContext): Prom
       const patch: Record<string, string> = { [value.field]: action.option };
       if (scoped && value.field === 'effort' && typeof value.route_id === 'string') patch.model = value.route_id;
       if (value.field === 'model') {
-        const target = models.find(m => (scoped ? m.id : m.configName ?? m.model) === action.option);
+        const target = models.find(m => (scoped ? m.id : optionKey(m)) === action.option);
         if (!target) return error('该模型当前不可用');
+        if (!scoped && target.executor) patch.executor = target.executor;
         patch.effort = !target.companyRoute && (!target.executor || target.executor === previous?.executor)
           && target.supportedReasoningEfforts.some(e => e.reasoningEffort === previous?.effort) ? previous!.effort : target.defaultReasoningEffort;
         patch.serviceTier = previous?.serviceTier === 'priority' && target.serviceTiers?.some(t => t.id === 'priority') ? 'priority' : 'default';

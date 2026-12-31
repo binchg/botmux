@@ -12,6 +12,7 @@ import { logger } from '../../utils/logger.js';
 import { IncomingMessageContext } from './event-message-context.js';
 import { handleBotMessage } from './event-bot-message.js';
 import { handleHumanMessage } from './event-human-message.js';
+import { peerInput } from './topic-pair.js';
 
 /** 应答后归一平台消息，完成身份探测，再按发送者类型分派。 */
 export async function handleIncomingMessage(data: any, larkAppId: string, handlers: EventHandlers): Promise<void> {
@@ -68,6 +69,6 @@ export async function handleIncomingMessage(data: any, larkAppId: string, handle
         const isBotSenderType = senderType === 'app' || senderType === 'bot';
     const context: IncomingMessageContext = { data, larkAppId, handlers, message, sender, chatId, chatType, messageId };
     if (isBotSenderType) await handleBotMessage(context);
-    else await handleHumanMessage(context);
+    else if (!await peerInput(context)) await handleHumanMessage(context);
   } catch (error) { logger.error(`Error handling message event: ${error}`); }
 }

@@ -8,8 +8,11 @@ import { fetchTraexCatalog, type TraexCatalogModel } from './traex-model-catalog
 import type { AvailableSessionModel } from './session-model-selection.js';
 import type { ModelSelection } from './session-model-store.js';
 
+export const nativeModels = ['gpt-6.2-sol', 'gpt-6.3-astra'];
+const sol = 'gpt-6.2-sol';
 const names = new Map([
   ['deepseek-v4.1-flash-1214', 'DeepSeek V4.1 Flash'],
+  [sol, 'TraeX 6.2 Sol'],
   ['kimi-k3.1-pro-ap', 'Kimi K3.1 Pro'],
   ['glm-5.4-ap', 'GLM 5.4'],
 ]);
@@ -43,12 +46,15 @@ export function companyEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 /** 从实际目录取出允许的型号和档位。没有 max 的型号不伪造高档能力。 */
 export function companyChoices(rows: TraexCatalogModel[]): AvailableSessionModel[] {
-  return rows.flatMap(row => {
+  return [...names.keys()].flatMap(id => {
+    const row = rows.find(r => (r.configName ?? r.model) === id);
+    if (!row) return [];
     const model = row.configName ?? row.model;
     if (!names.has(model) || row.internalQuotaApplies !== false || !row.efforts.includes('max')) return [];
-    return [{ model, executor: 'traex' as const, companyRoute: true,
+    return [{ model, ...(model === sol ? { id: 'traex:' + sol } : {}), executor: 'traex' as const, companyRoute: true,
       displayName: names.get(model), defaultReasoningEffort: 'max',
-      supportedReasoningEfforts: row.efforts.map(reasoningEffort => ({ reasoningEffort })), serviceTiers: [{ id: 'default' }] }];
+      supportedReasoningEfforts: row.efforts.filter(e => e === 'max' || (model === sol && e === 'xhigh'))
+        .map(reasoningEffort => ({ reasoningEffort })), serviceTiers: [{ id: 'default' }] }];
   });
 }
 
@@ -56,18 +62,18 @@ export function companyChoices(rows: TraexCatalogModel[]): AvailableSessionModel
 export async function withCompanyChoices(models: AvailableSessionModel[], env: NodeJS.ProcessEnv, cwd = process.cwd()) {
   if (!dualAccount(env)) return models;
   const company = await fetchTraexCatalog(env.TRAEX_APP_SERVER_BIN, cwd, companyEnv(env)).then(companyChoices, () => []);
-  return [...models.map(m => ({ ...m, executor: 'codex-app' as const,
-    defaultReasoningEffort: (m.configName ?? m.model) === 'gpt-6.3-astra'
-      && m.supportedReasoningEfforts.some(e => e.reasoningEffort === 'xhigh') ? 'xhigh' : m.defaultReasoningEffort })), ...company];
+  const native = models.filter(m => nativeModels.includes(m.configName ?? m.model));
+  return [...native.map(m => ({ ...m, executor: 'codex-app' as const, id: m.configName ?? m.model,
+    defaultReasoningEffort: m.supportedReasoningEfforts.some(e => e.reasoningEffort === 'xhigh') ? 'xhigh' : m.defaultReasoningEffort })), ...company];
 }
 
 /** 运行前再次核验执行器、模型和速度。拒绝非本套餐型号以及跨账户自动接续。 */
 export function checkAccountChoice(choice?: ModelSelection, env = process.env) {
   if (!dualAccount(env) || !choice) return;
   if (choice.executor === 'traex') {
-    if (!names.has(choice.model) || !['low', 'medium', 'high', 'max'].includes(choice.effort)
+    if (!names.has(choice.model) || !(choice.effort === 'max' || (choice.model === sol && choice.effort === 'xhigh'))
       || choice.serviceTier === 'priority' || choice.routingMode !== 'fixed') throw new Error('模型或推理档位不可用');
-  } else if ((choice.executor && choice.executor !== 'codex-app') || names.has(choice.model)) {
+  } else if ((choice.executor && choice.executor !== 'codex-app') || (names.has(choice.model) && choice.model !== sol)) {
     throw new Error('模型与账户不匹配');
   }
 }
@@ -89,11 +95,25 @@ export function runnerInstructions(base: string, executor: string) {
 }
 
 /** 手机选项只展示可辨认的型号，回调和计费仍使用原始模型 ID 与执行器。 */
-export function shortModelName(id: string): string {
-  return names.get(id.toLowerCase()) ?? id.replace(/^gpt-/, 'Codex ').replace(/-(astra|sol)$/, (_, variant: string) =>
+export function shortModelName(id: string, executor?: string): string {
+  const key = id.toLowerCase().replace(/^traex:/, '');
+  if (key === sol && (executor === 'traex' || id.startsWith('traex:'))) return names.get(sol)!;
+  return (key === sol ? undefined : names.get(key)) ?? id.replace(/^gpt-/, 'Codex ').replace(/-(astra|sol)$/, (_, variant: string) =>
     ' ' + variant[0].toUpperCase() + variant.slice(1));
+}
+
+/** 同名 Sol 用界面专属键区分，写入运行器时仍用上游原始型号。 */
+export function optionKey(model: AvailableSessionModel): string {
+  return (model.companyRoute ? model.id : undefined) ?? model.configName ?? model.model;
 }
 
 export function accountOption(models: AvailableSessionModel[], key: string) {
   return models.some(m => m.companyRoute) ? shortModelName(key) : key;
+}
+
+/** 确认页和目录页不向没有速度档位的模型展示 Fast。 */
+export function selectionSummary(selection: ModelSelection) {
+  const name = shortModelName(selection.model, selection.executor);
+  const tier = selection.executor === 'traex' ? '' : ' · Fast ' + (selection.serviceTier === 'priority' ? 'ON' : 'OFF');
+  return name + ' · ' + selection.effort + tier;
 }

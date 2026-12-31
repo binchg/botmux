@@ -9,7 +9,7 @@ import { readSessionCardCustomization } from '../../services/session-card-custom
 import { readSessionModel, readSessionModelRuntime, writeSessionModel, type ModelSelection } from '../../services/session-model-store.js';
 import { validateModelSelection, type AvailableSessionModel } from '../../services/session-model-selection.js';
 import { menuModels } from '../../services/codex-card-models.js';
-import { shortModelName } from '../../services/company-traex.js';
+import { optionKey, selectionSummary, shortModelName } from '../../services/company-traex.js';
 import { commitRepoSelection } from './card-action-repo-selection.js';
 import { updateMessage } from './client.js';
 import { logger } from '../../utils/logger.js';
@@ -72,7 +72,7 @@ export function codexTopicCard(ds: DaemonSession, models: AvailableSessionModel[
   const setup = ds.session.pendingRepoSelection!.codexStart!;
   const choice = readSessionModel(dir(), ds.session.sessionId)!;
   const choices = menuModels(models);
-  const model = choices.find(m => (m.configName ?? m.model) === choice.model);
+  const model = choices.find(m => (m.configName ?? m.model) === choice.model && (!m.executor || !choice.executor || m.executor === choice.executor));
   if (!model) throw new Error('当前模型已不可用');
   const dual = choices.some(row => row.companyRoute);
   const label = (value: string) => dual ? shortModelName(value) : value.replace(/^gpt-/, 'Codex ');
@@ -90,7 +90,7 @@ export function codexTopicCard(ds: DaemonSession, models: AvailableSessionModel[
     `${remaining} 秒内可调整，超时按所选配置启动。初始值${setup.recent ? '沿用上次设置' : '使用机器人默认设置'}。`;
   return { config: { wide_screen_mode: true }, header: { template: 'blue', title: plain(title) }, elements: [
     { tag: 'div', text: plain(hint) },
-    { tag: 'action', actions: [select('model', [...new Set(choices.map(m => m.configName ?? m.model))], choice.model)] },
+    { tag: 'action', actions: [select('model', [...new Set(choices.map(optionKey))], optionKey(model))] },
     { tag: 'action', actions: [select('effort', model.supportedReasoningEfforts.map(e => e.reasoningEffort), choice.effort),
       ...(model.companyRoute ? [] : [select('serviceTier', tiers, choice.serviceTier ?? 'default')])] },
     { tag: 'action', actions: [{ tag: 'button', type: 'primary', text: plain('立即开始'),
@@ -117,7 +117,7 @@ export async function startCodexTopic(ds: DaemonSession, active: Map<string, Dae
   if (active.get(sessionKey(rootId, ds.larkAppId)) !== ds || ds.session.status !== 'active') return;
   const title = setup.quick ? '已快速启动' : automatic ? '已按所选配置启动' : '已确认并启动';
   return { config: { wide_screen_mode: true }, header: { template: 'green', title: plain(title) },
-    elements: [{ tag: 'div', text: plain(`${selection.model} · ${selection.effort} · Fast ${selection.serviceTier === 'priority' ? 'ON' : 'OFF'}`) }] };
+    elements: [{ tag: 'div', text: plain(selectionSummary(selection)) }] };
 }
 
 /** 只在首卡发送成功后计时，重启按已保存的绝对时间恢复，补充消息不会重置计时。 */

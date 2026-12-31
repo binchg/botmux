@@ -33,7 +33,7 @@ export function validateModelSelection(input: unknown, models: AvailableSessionM
   const model = typeof body.model === 'string' ? body.model.trim() : previous?.model;
   const matches = (m: AvailableSessionModel) => (m.model === model || m.configName === model || m.id === model)
     && (!body.executor || !m.executor || m.executor === executor);
-  const available = models.find(m => matches(m) && m.id === model)
+  const available = models.find(m => matches(m) && m.id === model && (body.model !== undefined || !executor || m.executor === executor))
     ?? models.find(m => matches(m) && m.executor === executor) ?? models.find(matches);
   if (!available) throw new Error('unsupported_model');
   if (available.executor) executor = available.executor;

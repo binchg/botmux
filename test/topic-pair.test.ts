@@ -1,0 +1,151 @@
+/** 让两端同时打开同一持久队列。用飞书接口夹具验证单会话、原话题回复、断线重投和授权边界。 */
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { config } from '../src/config.js';
+import { TopicPairStore, readTopicPair, type TopicPair } from '../src/services/topic-pair-store.js';
+import { PairRuntime } from '../src/im/lark/topic-pair.js';
+import { answerContent } from '../src/im/lark/topic-pair-content.js';
+import { pairedControls, pairCardAction } from '../src/im/lark/topic-pair-card.js';
+
+const pair: TopicPair = {
+  host: { app: 'cli_internal', chat: 'oc_one', owner: 'ou_one', users: ['ou_one'] },
+  peer: { app: 'cli_partner', chat: 'oc_two', owner: 'ou_two', users: ['ou_two', 'ou_alt'] },
+  since: 100,
+};
+const f = vi.hoisted(() => ({ bots: new Map<string, any>(), extra: false }));
+vi.mock('../src/bot-registry.js', async original => ({
+  ...await original<typeof import('../src/bot-registry.js')>(),
+  getBotClient: (app: string) => f.bots.get(app).client, getBot: (app: string) => f.bots.get(app),
+}));
+vi.mock('../src/im/lark/event-access.js', async original => ({
+  ...await original<typeof import('../src/im/lark/event-access.js')>(), canTalk: () => true,
+}));
+const original = config.session.dataDir;
+let dir: string, host: PairRuntime, peer: PairRuntime;
+const answers: any[] = [], sessions = new Set<string>();
+const handlers = {
+  isSessionOwner: (id: string) => sessions.has(id),
+  handleNewTopic: async (event: any, ctx: any) => { sessions.add(ctx.anchor); answers.push({ seed: true, event, ctx }); },
+  handleThreadReply: async (event: any, ctx: any) => { answers.push({ seed: false, event, ctx }); },
+  handleCardAction: async () => {},
+};
+const send = vi.fn(async (args: any) => ({ code: 0, data: { message_id: 'om_' + args.data.uuid } }));
+beforeEach(() => {
+  dir = config.session.dataDir = mkdtempSync(join(tmpdir(), 'paired-'));
+  writeFileSync(join(dir, 'topic-pair.json'), JSON.stringify(pair), { mode: 0o600 });
+  f.extra = false; answers.length = 0; sessions.clear(); send.mockClear();
+  for (const ep of [pair.host, pair.peer]) {
+    const api = { chat: { get: async () => ({ code: 0, data: { owner_id: ep.owner, user_count: ep.users.length, bot_count: 1 } }) },
+      chatMembers: { get: async () => ({ code: 0, data: { items: [...ep.users, ...(f.extra ? ['ou_other'] : [])]
+        .map(member_id => ({ member_id })) } }) },
+      message: { create: send, reply: send } };
+    f.bots.set(ep.app, { resolvedAllowedUsers: [ep.owner], client: { im: { v1: api } } });
+  }
+  host = new PairRuntime(new TopicPairStore(dir, pair), 'host', handlers);
+  peer = new PairRuntime(new TopicPairStore(dir, pair), 'peer', handlers);
+});
+afterEach(() => {
+  host.store.db.close(); peer.store.db.close(); config.session.dataDir = original;
+  rmSync(dir, { recursive: true, force: true });
+});
+function input(side: 'host' | 'peer', id: string, root = '', sender = pair[side].owner, type = 'user') {
+  const ep = pair[side], data = { sender: { sender_id: { open_id: sender }, sender_type: type },
+    message: { message_id: id, chat_id: ep.chat, root_id: root, message_type: 'text', create_time: '200', content: JSON.stringify({ text: '测试 ' + id }) } };
+  return { data, ...data, handlers, chatId: ep.chat, chatType: 'group' as const, messageId: id, larkAppId: ep.app };
+}
+const card = JSON.stringify({ schema: '2.0', body: { elements: [
+  { tag: 'markdown', content: '最终结果' }, { tag: 'markdown', text_size: 'notation_small_v2', content: '发送给 <at id=ou_one></at>' },
+  { tag: 'button', action: 'terminal', url: 'https://example.invalid' },
+] } });
+
+it('外部发起、内部回答、外部跟帖只执行一次，回复与两侧后续输入都指向同一根', async () => {
+  await peer.receive(input('peer', 'om_a', '', 'ou_alt'));
+  await peer.receive(input('peer', 'om_a', '', 'ou_alt'));
+  await host.drain();
+  expect(answers).toHaveLength(1);
+  const root = answers[0].ctx.anchor;
+  expect(answers[0].seed).toBe(true);
+  expect(answers[0].ctx.larkAppId).toBe(pair.host.app);
+  host.answer(pair.host.app, root, 'om_answer', 'interactive', card);
+  host.answer(pair.host.app, root, 'om_answer', 'interactive', card);
+  await peer.drain();
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[1][0].path.message_id).toBe('om_a');
+  expect(send.mock.calls[1][0].data.content).toContain('最终结果');
+  expect(send.mock.calls[1][0].data.content).not.toMatch(/terminal|ou_one|example/);
+  await peer.receive(input('peer', 'om_b', 'om_a'));
+  await host.drain();
+  expect(answers[1]).toMatchObject({ seed: false, ctx: { anchor: root } });
+  expect(sessions.size).toBe(1);
+  await host.receive(input('host', 'om_back', root), root);
+  await peer.drain();
+  expect(send.mock.calls.at(-1)![0].path.message_id).toBe('om_a');
+  expect(answers).toHaveLength(2);
+  expect(host.store.db.prepare('SELECT COUNT(*) n FROM jobs WHERE payload IS NOT NULL').get()?.n).toBe(0);
+});
+
+it('原会话首次追问创建配对，重启后引用副本仍回到该会话，无关回复不转发', async () => {
+  sessions.add('om_old');
+  host.answer(pair.host.app, 'om_old', 'om_previous', 'interactive', card);
+  await host.receive(input('host', 'om_follow', 'om_old'), 'om_old');
+  peer.store.db.close();
+  peer = new PairRuntime(new TopicPairStore(dir, pair), 'peer', handlers);
+  await peer.drain();
+  const copy = 'om_' + send.mock.calls[0][0].data.uuid;
+  expect(send).toHaveBeenCalledTimes(1);
+  await peer.receive(input('peer', 'om_next', copy));
+  await host.drain();
+  expect(answers[0]).toMatchObject({ seed: false, ctx: { anchor: 'om_old' } });
+});
+
+it('陌生账号、其他群、机器人回声和旧消息都不能开工，新增群成员阻断同步', async () => {
+  await peer.receive(input('peer', 'om_bad', '', 'ou_bad'));
+  await peer.receive(input('peer', 'om_bot', '', 'ou_two', 'app'));
+  await peer.receive({ ...input('peer', 'om_another'), chatId: 'oc_wrong' });
+  const early = input('host', 'om_past'); early.message.create_time = '50';
+  await host.receive(early);
+  expect(send).not.toHaveBeenCalled();
+  await peer.receive(input('peer', 'om_ok'));
+  f.extra = true;
+  await host.drain();
+  expect(answers).toEqual([]);
+  expect(send).not.toHaveBeenCalled();
+  expect(host.store.db.prepare('SELECT state FROM jobs').get()?.state).toBe('pending');
+});
+
+it('队列过租约后保持消息键，已认领执行的消息不得自动二次调用模型', async () => {
+  await peer.receive(input('peer', 'om_once'));
+  const first = host.store.claim('host', 1000)!;
+  expect(host.store.claim('host', 2000)).toBeUndefined();
+  const retry = host.store.claim('host', 200000)!;
+  expect(first.key).toBe(retry.key);
+  expect(host.store.dispatch(retry)).toBe(true);
+  expect(host.store.dispatch(first)).toBe(false);
+  expect(host.store.claim('host', 400000)).toBeUndefined();
+});
+
+it('卡片确认按真实消息绑定，非授权点击、错误群和未绑定卡片均拒绝', async () => {
+  expect(readTopicPair(dir)).toEqual(pair);
+  const event = { action: { value: { action: 'paired_model', field: 'model', current: 'gpt-6.3-astra' }, option: 'traex:gpt-6.2-sol' },
+    context: { open_chat_id: pair.peer.chat, open_message_id: 'om_card' }, operator: { open_id: 'ou_alt' } };
+  expect(pairCardAction(peer.store, event).toast.type).toBe('error');
+  peer.store.bind('topic', 'peer', 'om_root', 'om_card');
+  expect(pairCardAction(peer.store, { ...event, operator: { open_id: 'ou_bad' } }).toast.type).toBe('error');
+  expect(pairCardAction(peer.store, { ...event, context: { ...event.context, open_chat_id: 'oc_other' } }).toast.type).toBe('error');
+  expect(pairCardAction(peer.store, event).toast.type).toBe('info');
+  expect(host.store.claim('host')?.kind).toBe('select');
+});
+
+it('镜像副本不含通用审批入口，仅 Codex 显示 Fast，四个 TraeX 只开放指定档位', () => {
+  expect(answerContent('interactive', '{"config":{},"elements":[]}')).toBeUndefined();
+  const native = JSON.stringify(pairedControls({ executor: 'codex-app', model: 'gpt-6.2-sol', effort: 'xhigh' }));
+  expect(native).toContain('Fast ON');
+  expect(native).toContain('TraeX 6.2 Sol');
+  for (const model of ['deepseek-v4.1-flash-1214', 'kimi-k3.1-pro-ap', 'glm-5.4-ap', 'gpt-6.2-sol']) {
+    const controls = JSON.stringify(pairedControls({ executor: 'traex', model, effort: 'max' }));
+    expect(controls).not.toContain('Fast ON');
+    expect(controls.includes('xhigh')).toBe(model === 'gpt-6.2-sol');
+  }
+});

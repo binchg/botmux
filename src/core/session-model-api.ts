@@ -115,7 +115,7 @@ export function registerSessionModelApi(appId: string): void {
       const env = sessionRoutingEnv(modelApiAppId, live?.initConfig?.env);
       const mixed = readMixedPolicy(env);
       const models = mixed ? mixedModels(mixed) : await executorModels(executor, session.workingDir, modelBin(env, live?.initConfig?.cliPathOverride), env);
-      jsonRes(res, 200, { ok: true, executor, mixed: !!mixed, models: models.map(m => ({ model: mixed ? m.id : m.configName ?? m.model,
+      jsonRes(res, 200, { ok: true, executor, mixed: !!mixed, models: models.map(m => ({ model: mixed ? m.id : (m.companyRoute ? m.id : undefined) ?? m.configName ?? m.model,
         executor: m.executor ?? executor, displayName: m.displayName,
         efforts: m.supportedReasoningEfforts.map(e => e.reasoningEffort), defaultEffort: m.defaultReasoningEffort,
         serviceTiers: ['default', ...(m.serviceTiers?.map(t => t.id).filter(t => t !== 'default') ?? [])] })) });

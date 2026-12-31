@@ -62,7 +62,7 @@ export class SessionModelInput {
       }
       const runtime = readSessionModelRuntime(dataDir, sessionId);
       const changed = runtime?.revision !== request.revision;
-      if (dual) this.options.notice(`已选 ${shortModelName(selection.model)} · ${selection.effort}`);
+      if (dual) this.options.notice(`已选 ${shortModelName(selection.model, selection.executor)} · ${selection.effort}`);
       else this.options.notice(`已接收本会话设置：${selection.model} · ${selection.effort} · ${selection.serviceTier === 'priority' ? 'fast' : '标准速度（非 fast）'}；自动应用并接续，无需再次发送“继续”。`);
       this.options.deliver(content, changed);
     }).catch(error => { if (generation === this.generation) this.options.notice(`模型设置未应用：${error.message}`, true); });

@@ -90,7 +90,7 @@ export function formatSessionModelReplyParts(dir: string, id: string, content: s
       if (!body.trim()) return { text: body };
       const [stampedModel, stampedEffort] = match[3]?.split(' · ', 2) ?? [];
       const tag = stampedModel && menu.dual && /^[\w.-]{1,120}$/.test(stampedModel)
-        ? [shortModelName(stampedModel), stampedEffort?.match(/^[a-z]+$/)?.[0]].filter(Boolean).join(' · ')
+        ? [shortModelName(stampedModel, 'traex'), stampedEffort?.match(/^[a-z]+$/)?.[0]].filter(Boolean).join(' · ')
         : stampedModel ? planReplyTag('TraeX', stampedModel, stampedEffort) : undefined;
       return { text: body.trimEnd(), footerModel: { sessionId: id, ...(tag ? { label: tag } : {}) } };
     }

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { config } from '../config.js';
 import { findOnlineDaemon } from '../utils/daemon-discovery.js';
 import { logger } from '../utils/logger.js';
+import { recordTopicReply } from './topic-pair-events.js';
 
 export const HOOK_EVENTS = [
   'topic.new',
@@ -410,6 +411,9 @@ export function emitHookEventLocal(event: HookEvent, body: Record<string, unknow
 
 function runHooksLocally(payload: HookPayload): void {
   const event = payload.event;
+  if (event === 'outbound.reply' && payload.msgType === 'interactive') {
+    recordTopicReply(payload.larkAppId, payload.messageId, payload.replyId, payload.msgType, payload.content);
+  }
   const hooks = loadHookConfigs().filter(hook => hook.event === event && filterMatches(hook.filter, payload));
   if (hooks.length === 0) return;
 
