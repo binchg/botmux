@@ -25,6 +25,8 @@ export function assertSessionModelScope(session: Session | undefined, appId: str
 /** 专属套餐和个人额度禁用策略在会话休眠、没有 worker 配置时仍然生效。 */
 function sessionRoutingEnv(appId: string, liveEnv?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const env = { ...process.env, ...liveEnv };
+  // 继承自启动进程的双账户菜单不能改变其他机器人的模型目录。
+  if (env.TRAEX_COMPANY_MENU_APP_ID !== appId) delete env.TRAEX_COMPANY_MENU_APP_ID;
   const configured = getAllBots().find(bot => bot.config.larkAppId === appId)?.config.env;
   if (!configured?.ARK_AGENT_PLAN_ROOT && configured?.ARK_AGENT_PLAN_DENY_PERSONAL_CODEX !== '1'
     && configured?.TRAEX_COMPANY_MENU_APP_ID !== appId) return env;

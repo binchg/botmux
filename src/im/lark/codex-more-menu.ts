@@ -3,13 +3,11 @@ import type { Locale } from '../../i18n/index.js';
 import type { Session } from '../../types.js';
 import { config } from '../../config.js';
 import { cardModelCatalog, codexMenuSession } from '../../services/codex-card-models.js';
+import { shortModelName } from '../../services/company-traex.js';
 import type { AvailableSessionModel } from '../../services/session-model-selection.js';
 import { sessionModelStatus } from '../../services/session-model-store.js';
 
 const plain = (content: string) => ({ tag: 'plain_text', content });
-const key = (m: AvailableSessionModel) => m.configName ?? m.model;
-const label = (id: string) => id.replace(/^gpt-/, 'Codex ').replace(/-(astra|sol)$/, (_, variant: string) =>
-  ' ' + variant[0].toUpperCase() + variant.slice(1));
 
 // 即时卡由原有推送队列持续刷新，展开状态只作用于当前会话。
 const expanded = new Map<string, { field: string; until: number }>();
@@ -46,8 +44,7 @@ export function codexMenuParts(session: Session | undefined, final: boolean, loc
       session_id: session.sessionId, cli_id: 'codex-app', surface: final ? 'codex_final' : 'codex_instant' };
     const callback = (value: object) => final ? { behaviors: [{ type: 'callback', value }] } : { value };
     const modelLabel = (value: string) => {
-      if (!mixed) return models.find(m => m.companyRoute && key(m) === value)?.displayName
-        ?? (dual ? '个人 ' : '') + label(value);
+      if (!mixed) return shortModelName(value);
       const found = models.find(m => key(m) === value);
       return found?.displayName ?? found?.model ?? value;
     };
@@ -66,7 +63,7 @@ export function codexMenuParts(session: Session | undefined, final: boolean, loc
     ], ...callback({ ...base, action: 'session_model_open' }) };
     function control(field: string) {
       if (field === 'model' && models.length) return select(field,
-        mixed ? (en ? 'Plan model' : '套餐模型') : dual ? '账户和模型' : (en ? 'Codex model' : 'Codex 模型'),
+        mixed ? (en ? 'Plan model' : '套餐模型') : dual ? (en ? 'Model' : '模型') : (en ? 'Codex model' : 'Codex 模型'),
         [...new Set(models.map(key))], current ? key(current) : selection?.model);
       if (!current) return;
       if (field === 'effort') return select(field, en ? 'Reasoning effort' : '推理强度',

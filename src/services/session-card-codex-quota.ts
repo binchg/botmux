@@ -110,12 +110,12 @@ function quotaLabel(dir: string, id: string, locale: Locale, now: number): strin
     const selected = runtime?.phase === 'running' ? runtime.selection : desired ?? runtime?.selection;
     if (selected?.executor === 'traex') {
       const plan = readByteCloudPlan(appId, env, now);
-      return '公司 TraeX · Agent Plan · ' + byteCloudPlanLines(plan, now, true).headline;
+      return 'TraeX · ' + byteCloudPlanLines(plan, now, true).headline;
     }
   }
   const snapshot = botQuota(appId, now);
   const label = prefs.codexQuotaAllSessions ? quotaStatus(snapshot, locale, now).label : formatCodexCardQuota(snapshot.windows, locale, now);
-  return dual && label ? '个人 Codex · ' + label : label;
+  return dual && label && !label.startsWith('Codex') ? 'Codex · ' + label : label;
 }
 
 /** 记下本次渲染的额度行，以便后台只在内容变化后补刷。 */

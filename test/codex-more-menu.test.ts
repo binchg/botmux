@@ -94,15 +94,17 @@ it('双账户即时卡和最终卡均能显式换回个人模型，公司模型�
   f.botConfig.env = { TRAEX_COMPANY_MENU_APP_ID: 'snow' };
   await cardModelCatalog('snow')?.pending;
   const model = await instantField('model');
-  expect(JSON.stringify(model)).toContain('公司 TraeX · Kimi');
-  expect(JSON.stringify(model)).toContain('个人 Codex');
+  expect(model.placeholder.content).toBe('模型');
+  expect(model.options.map((o: any) => o.text.content)).toEqual([
+    'Codex 6.3 Astra', 'Codex 6.2 Astra', 'Codex 6.2 Sol', 'DeepSeek V4.1 Flash', 'Kimi K3.1 Pro', 'GLM 5.4',
+  ]);
   const result = await handleSessionModelAction(callback(model, 'glm-5.4-ap'));
   expect(result.toast.type).toBe('success');
   expect(readSessionModel(config.session.dataDir, 'session-a')).toMatchObject({ executor: 'traex', effort: 'max', serviceTier: 'default' });
   expect(JSON.stringify(instantCard().elements.at(-1))).not.toContain('serviceTier');
   const parts = formatSessionModelReplyParts(config.session.dataDir, 'session-a', '> **TraeX · glm-5.4-ap · max**\n\n答复', true);
   expect(parts.text).toBe('答复');
-  expect(JSON.stringify(parts.footerModel)).toContain('公司 TraeX');
+  expect(parts.footerModel).toEqual({ sessionId: 'session-a', label: 'GLM 5.4 · max' });
   const back = callback(await instantField('model'), 'gpt-6.3-astra');
   back.value.surface = 'codex_final';
   expect((await handleSessionModelAction(back)).toast.type).toBe('success');

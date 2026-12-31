@@ -75,6 +75,8 @@ it('rejects a session closed while the model catalog was being read', async () =
   expect((await update(a.sessionId,{model:'synthetic-a'})).code).toBe(409); expect(readSessionModel(dir,a.sessionId)).toBeUndefined();
 });
 it('uses the requested executor catalog and current runtime for executor-only and speed-only changes', async () => {
+  vi.stubEnv('BOTMUX_LARK_APP_ID', 'cli_other');
+  vi.stubEnv('TRAEX_COMPANY_MENU_APP_ID', 'cli_other');
   const a=session();
   writeSessionModelRuntime(dir,{sessionId:a.sessionId,pid:process.pid,phase:'completed',selection:{model:'synthetic-a',effort:'xhigh',serviceTier:'priority',executor:'codex-app'}});
   const r=await update(a.sessionId,{executor:'traex'});

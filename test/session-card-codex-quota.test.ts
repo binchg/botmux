@@ -51,10 +51,10 @@ it('公司席位未同步时不读取个人订阅，活动轮不提前显示待�
     f.bot.config.env = { TRAEX_COMPANY_MENU_APP_ID: f.session.larkAppId };
     const selection = { executor: 'traex' as const, model: 'glm-5.4-ap', effort: 'max' };
     writeSessionModel(dir, 's', selection);
-    expect(sessionCardCodexQuota(dir, 's', 'zh', 'card')).toContain('公司 TraeX · Agent Plan');
+    expect(sessionCardCodexQuota(dir, 's', 'zh', 'card')).toBe('TraeX · 月额度待同步');
     writeSessionModelRuntime(dir, { sessionId: 's', pid: process.pid, phase: 'running', selection });
     writeSessionModel(dir, 's', { executor: 'codex-app', model: 'gpt-6.3-astra', effort: 'xhigh' });
-    expect(sessionCardCodexQuota(dir, 's', 'zh', 'card')).toContain('公司 TraeX');
+    expect(sessionCardCodexQuota(dir, 's', 'zh', 'card')).toBe('TraeX · 月额度待同步');
     await settleRead();
     expect(f.read).not.toHaveBeenCalled();
     expect(f.readOriginal).not.toHaveBeenCalled();

@@ -47,7 +47,7 @@ export function companyChoices(rows: TraexCatalogModel[]): AvailableSessionModel
     const model = row.configName ?? row.model;
     if (!names.has(model) || row.internalQuotaApplies !== false || !row.efforts.includes('max')) return [];
     return [{ model, executor: 'traex' as const, companyRoute: true,
-      displayName: '公司 TraeX · ' + names.get(model), defaultReasoningEffort: 'max',
+      displayName: names.get(model), defaultReasoningEffort: 'max',
       supportedReasoningEfforts: row.efforts.map(reasoningEffort => ({ reasoningEffort })), serviceTiers: [{ id: 'default' }] }];
   });
 }
@@ -66,7 +66,7 @@ export function checkAccountChoice(choice?: ModelSelection, env = process.env) {
   if (!dualAccount(env) || !choice) return;
   if (choice.executor === 'traex') {
     if (!names.has(choice.model) || !['low', 'medium', 'high', 'max'].includes(choice.effort)
-      || choice.serviceTier === 'priority' || choice.routingMode !== 'fixed') throw new Error('公司模型或推理档位不可用');
+      || choice.serviceTier === 'priority' || choice.routingMode !== 'fixed') throw new Error('模型或推理档位不可用');
   } else if ((choice.executor && choice.executor !== 'codex-app') || names.has(choice.model)) {
     throw new Error('模型与账户不匹配');
   }
@@ -88,8 +88,12 @@ export function runnerInstructions(base: string, executor: string) {
   return executor === 'traex' ? [base, companyInstructions()].filter(Boolean).join('\n\n') : base;
 }
 
-/** 目录中有双账户选项时，各类设置卡统一标明套餐归属。 */
+/** 手机选项只展示可辨认的型号，回调和计费仍使用原始模型 ID 与执行器。 */
+export function shortModelName(id: string): string {
+  return names.get(id.toLowerCase()) ?? id.replace(/^gpt-/, 'Codex ').replace(/-(astra|sol)$/, (_, variant: string) =>
+    ' ' + variant[0].toUpperCase() + variant.slice(1));
+}
+
 export function accountOption(models: AvailableSessionModel[], key: string) {
-  if (!models.some(m => m.companyRoute)) return key;
-  return models.find(m => m.companyRoute && m.model === key)?.displayName ?? key.replace(/^gpt-/, '个人 Codex ');
+  return models.some(m => m.companyRoute) ? shortModelName(key) : key;
 }

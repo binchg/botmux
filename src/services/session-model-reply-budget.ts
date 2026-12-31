@@ -9,6 +9,7 @@ import { agentPlanRoot, isAgentPlanExecutor } from './agent-plan-provider.js';
 import { withSessionModelDisplay, type SessionModelDisplay } from './session-model-display.js';
 import { getSession } from './session-store.js';
 import { cardModelCatalog, codexMenuSession } from './codex-card-models.js';
+import { shortModelName } from './company-traex.js';
 
 interface Budget { epoch: string; count: number }
 const header = /^> \*\*(?:模型：)?((TraeX|方舟|网关|Codex(?:（方舟套餐）)?|DeepSeek Harness) · ([^\r\n]+))\*\*(?:\r?\n){2}/u;
@@ -88,7 +89,9 @@ export function formatSessionModelReplyParts(dir: string, id: string, content: s
       if (match?.[2] !== 'TraeX') return { text: content, footerModel: { sessionId: id } };
       if (!body.trim()) return { text: body };
       const [stampedModel, stampedEffort] = match[3]?.split(' · ', 2) ?? [];
-      const tag = stampedModel ? (menu.mode === 'codex' ? '公司 ' : '') + planReplyTag('TraeX', stampedModel, stampedEffort) : undefined;
+      const tag = stampedModel && menu.dual && /^[\w.-]{1,120}$/.test(stampedModel)
+        ? [shortModelName(stampedModel), stampedEffort?.match(/^[a-z]+$/)?.[0]].filter(Boolean).join(' · ')
+        : stampedModel ? planReplyTag('TraeX', stampedModel, stampedEffort) : undefined;
       return { text: body.trimEnd(), footerModel: { sessionId: id, ...(tag ? { label: tag } : {}) } };
     }
     if (menu?.mode === 'codex') return { text: content, footerModel: { sessionId: id } };

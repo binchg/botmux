@@ -1,5 +1,5 @@
 import { isAgentPlanExecutor, stableAgentPlanRoot } from './agent-plan-provider.js';
-import { dualAccount } from './company-traex.js';
+import { dualAccount, shortModelName } from './company-traex.js';
 import type { ModelExecutor } from './model-executor.js';
 import { normalizeModelAlias, parseSessionModelIntent } from './session-model-intent.js';
 import { validateModelSelection, type AvailableSessionModel } from './session-model-selection.js';
@@ -62,7 +62,7 @@ export class SessionModelInput {
       }
       const runtime = readSessionModelRuntime(dataDir, sessionId);
       const changed = runtime?.revision !== request.revision;
-      if (dual) this.options.notice(`已选择${selection.executor === 'traex' ? '公司 TraeX' : '个人 Codex'} · ${selection.model} · ${selection.effort}。两端分别保留对话。`);
+      if (dual) this.options.notice(`已选 ${shortModelName(selection.model)} · ${selection.effort}`);
       else this.options.notice(`已接收本会话设置：${selection.model} · ${selection.effort} · ${selection.serviceTier === 'priority' ? 'fast' : '标准速度（非 fast）'}；自动应用并接续，无需再次发送“继续”。`);
       this.options.deliver(content, changed);
     }).catch(error => { if (generation === this.generation) this.options.notice(`模型设置未应用：${error.message}`, true); });

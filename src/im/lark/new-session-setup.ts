@@ -97,7 +97,7 @@ export function buildNewSessionModelCard(ds: DaemonSession, rootId: string, mode
   if (selected) elements.push(select('effort', en ? 'Reasoning' : '推理强度', selected.supportedReasoningEfforts.map(e => e.reasoningEffort), selection?.effort),
     ...(selected.companyRoute ? [] : [select('serviceTier', 'Fast', ['default', ...(selected.serviceTiers?.some(t => t.id === 'priority') ? ['priority'] : [])], selection?.serviceTier)]));
   elements.push({ tag: 'action', actions: [{ tag: 'button', type: 'primary', text: { tag: 'plain_text', content: en ? 'Next · Working directory' : '下一步：选择工作目录' }, value: { ...base, action: 'new_session_model_next' } }] });
-  const title = selected?.companyRoute ? '第 1/2 步 · 公司模型 / 推理' : en ? 'Step 1/2 · Model / Reasoning / Fast' : '第 1/2 步 · 模型 / 推理 / Fast';
+  const title = selected?.companyRoute ? '第 1/2 步 · 模型 / 推理' : en ? 'Step 1/2 · Model / Reasoning / Fast' : '第 1/2 步 · 模型 / 推理 / Fast';
   return JSON.stringify({ config: { wide_screen_mode: true }, header: { template: 'blue', title: { tag: 'plain_text', content: title } }, elements });
 }
 
