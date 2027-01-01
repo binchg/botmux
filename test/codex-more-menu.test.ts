@@ -14,13 +14,14 @@ import { privateCardContent } from '../src/im/lark/outbound-privacy.js';
 import { rememberCodexReply } from '../src/im/lark/codex-reply-menu.js';
 import { handleSessionModelAction } from '../src/im/lark/session-model-card-action.js';
 import { checkCardActionPermission } from '../src/im/lark/card-action-permissions.js';
+import { CARD_ACTION_UNHANDLED } from '../src/im/lark/card-action-context.js';
 import { sessionModelCardNeedsRefresh } from '../src/services/session-model-card-status.js';
 
 const f = vi.hoisted(() => ({
   session: { sessionId: 'session-a', rootMessageId: 'root', larkAppId: 'snow', cliId: 'codex-app',
     status: 'active', chatId: 'chat', workingDir: '/work', scope: 'thread', ownerOpenId: 'ou_owner' },
   refresh: vi.fn(), canOperate: vi.fn(),
-  botConfig: { cliId: 'codex-app' } as { cliId: string; env?: Record<string, string> },
+  botConfig: { cliId: 'codex-app' } as { cliId: string; env?: Record<string, string>; chatGrants?: Record<string, string[]> },
   models: ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-sol'].map(model => ({
     model, defaultReasoningEffort: 'medium', serviceTiers: [{ id: 'priority' }],
     supportedReasoningEfforts: ['medium', 'xhigh', ...(model === 'gpt-6.3-astra' ? ['persistent'] : [])]
@@ -203,13 +204,35 @@ it('原有权限门禁拦截旁观者，错误机器人、旧根消息、错会�
   const ctx = callback(model, 'gpt-6.2-astra');
   f.canOperate.mockReturnValue(false);
   const denied = await checkCardActionPermission({ ...ctx, activeSessions: new Map([['root::snow', ctx.ds]]), operatorOpenId: 'observer' });
-  expect(denied).toBeUndefined();
+  expect(denied.toast.type).toBe('warning');
   expect(f.canOperate).toHaveBeenCalledWith('snow', 'chat', 'observer');
   for (const change of [{ larkAppId: 'other' }, { rootId: 'old' }, { value: { ...ctx.value, session_id: 'other' } },
     { action: { option: 'gpt-6.1-sol' } }, { ds: { ...ctx.ds, adoptedFrom: {} } }]) {
     expect((await handleSessionModelAction({ ...ctx, ...change })).toast.type).toBe('error');
   }
   expect(readSessionModel(config.session.dataDir, 'session-a')).toBeUndefined();
+});
+
+it('保留群授权的话题所有者可从两种卡选模，授权失效、错话题及管理操作仍被拦截', async () => {
+  f.canOperate.mockReturnValue(false);
+  f.botConfig.chatGrants = { chat: ['ou_owner', 'ou_other'] };
+  const menu = instantCard().elements.at(-1).columns[1].elements[0];
+  const control = await instantField('model');
+  for (const surface of ['codex_instant', 'codex_final']) {
+    for (const ctx of [callback(menu, 'model'), callback(control, 'gpt-6.2-sol')]) {
+      const value = { ...ctx.value, surface };
+      const owned = { ...ctx, value, activeSessions: new Map([['root::snow', ctx.ds]]), operatorOpenId: 'ou_owner' };
+      expect(await checkCardActionPermission(owned)).toBe(CARD_ACTION_UNHANDLED);
+      expect((await checkCardActionPermission({ ...owned, operatorOpenId: 'ou_other' })).toast.type).toBe('warning');
+      expect((await checkCardActionPermission({ ...owned, value: { ...value, root_id: 'other' } })).toast.type).toBe('warning');
+      expect(await checkCardActionPermission({ ...owned, value: { ...value, action: 'restart' } })).toBeUndefined();
+      expect(await checkCardActionPermission({ ...owned, value: { ...value, surface: undefined } })).toBeUndefined();
+    }
+  }
+  const ctx = callback(control, 'gpt-6.2-sol');
+  delete f.botConfig.chatGrants;
+  expect((await checkCardActionPermission({ ...ctx, activeSessions: new Map([['root::snow', ctx.ds]]),
+    operatorOpenId: 'ou_owner' })).toast.type).toBe('warning');
 });
 
 it('无菜单配置的机器人、普通进度和独立命令行保留原样', () => {
