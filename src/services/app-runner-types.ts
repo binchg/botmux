@@ -65,6 +65,7 @@ export interface ActiveTurn {
   usedTools?: boolean;
   /** 对照执行目录，只记录已成功的结构化读取动作，不保存原始命令和输出。 */
   planCwd?: string;
+  planPaths?: Set<string>;
   confirmedReads?: Set<string>;
   modelSwitchPending?: boolean;
   modelSwitchInFlight?: boolean;

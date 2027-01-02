@@ -27,6 +27,7 @@ vi.mock('../src/services/codex-quota.js', async importOriginal => ({
 vi.mock('../src/services/codex-original-daemon.js', () => ({ readOriginalCodexQuota: f.readOriginal }));
 
 import { sessionModelCardElements } from '../src/im/lark/session-model-card.js';
+import { pendingCardQuota } from '../src/services/session-card-codex-quota.js';
 import * as seatApi from '../src/services/bytecloud-agent-plan.js';
 import { nativeSessionCardQuota, sessionCardCodexFactor, sessionCardCodexQuota, sessionCardCodexQuotaNeedsRefresh } from '../src/services/session-card-codex-quota.js';
 
@@ -101,7 +102,10 @@ it('首张即时卡不等网络，后台读到真实窗口后只补刷一次', a
   expect(JSON.stringify(sessionModelCardElements('s', 'codex-app', 'zh', 'card-a'))).not.toContain('额度');
   expect(f.read).not.toHaveBeenCalled();
   expect(sessionCardCodexQuotaNeedsRefresh('/data', 's', 'zh', 'card-a')).toBe(false);
-  await settleRead();
+  const pending = pendingCardQuota(f.session.larkAppId);
+  expect(pending).toBeInstanceOf(Promise);
+  await pending;
+  expect(pendingCardQuota(f.session.larkAppId)).toBeUndefined();
   expect(f.read).toHaveBeenCalledOnce();
   expect(sessionCardCodexQuotaNeedsRefresh('/data', 's', 'zh', 'card-a')).toBe(true);
   const rows = sessionModelCardElements('s', 'codex-app', 'zh', 'card-a');

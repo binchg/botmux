@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { writeSessionModelRuntime } from '../src/services/session-model-store.js';
+import { recordConfirmedReads, requestedPaths } from '../src/services/plan-exec-reads.js';
 import { normalizeAppReplyReminder } from '../src/services/app-runner-progress-checkpoint.js';
 import { AppRunnerInput } from '../src/services/app-runner-input.js';
 import { deepseekProgressMcp, deepseekProgressText } from '../src/services/deepseek-public-progress.js';
@@ -116,6 +117,18 @@ describe('TraeX 阶段回复检查点', () => {
 });
 
 describe('协同 worker 执行进展', () => {
+  it('跨目录多文件读取只确认点名原路径，不把同名、失败和管道命令当成凭据', () => {
+    const turn = makeTurn();
+    turn.planCwd = '/repo';
+    turn.planPaths = requestedPaths('核对 /release/version.json 和 /repo/docs/notes.md 。');
+    const cmd = { type: 'commandExecution', status: 'completed', cwd: '/repo', exitCode: 0 };
+    recordConfirmedReads(turn, { ...cmd, command: 'cat /repo/version.json /else/notes.md' });
+    recordConfirmedReads(turn, { ...cmd, command: 'cat /release/version.json | head' });
+    recordConfirmedReads(turn, { ...cmd, command: 'cat /repo/docs/notes.md', exitCode: 1 });
+    expect([...turn.confirmedReads!]).toEqual([]);
+    recordConfirmedReads(turn, { ...cmd, command: "/bin/zsh -lc 'cat /release/version.json /repo/docs/notes.md'" });
+    expect([...turn.confirmedReads!]).toEqual(['version.json', 'notes.md']);
+  });
   it('协同工具和推理事件保留在内部，不逐条变成聊天卡片', () => {
     const turn = makeTurn();
     turn.turnId = 'turn';

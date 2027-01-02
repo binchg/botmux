@@ -22,7 +22,7 @@ interface QuotaSnapshot {
   env?: Record<string, string>;
   nextReadAt: number;
   windows: CodexQuotaWindow[];
-  pending?: boolean;
+  pending?: Promise<void>;
 }
 
 const botSnapshots = new Map<string, QuotaSnapshot>();
@@ -32,17 +32,20 @@ const cardLabels = new Map<string, string>();
 function refreshQuota(snapshot: QuotaSnapshot, now: number, read: () => Promise<CodexQuotaWindow[]>): void {
   if (now < snapshot.nextReadAt) return;
   snapshot.nextReadAt = now + REFRESH_MS;
-  snapshot.pending = true;
-  setImmediate(() => {
-    void read().then(windows => { snapshot.windows = windows; }, () => { snapshot.windows = []; })
-      .finally(() => { snapshot.pending = false; });
-  });
+  snapshot.pending = new Promise<void>(resolve => setImmediate(resolve))
+    .then(read).then(windows => { snapshot.windows = windows; }, () => { snapshot.windows = []; })
+    .finally(() => { snapshot.pending = undefined; });
+}
+
+/** 仅观察已通过权限校验并发出的查询，不为补卡额外请求额度。 */
+export function pendingCardQuota(appId: string) {
+  return botSnapshots.get(appId)?.pending;
 }
 
 function quotaStatus(snapshot: QuotaSnapshot, locale: Locale, now: number) {
   const label = formatCodexCardQuota(snapshot.windows, locale, now);
   if (label) return { label };
-  const pending = snapshot.pending === true;
+  const pending = !!snapshot.pending;
   return { pending, label: locale === 'en'
     ? `Codex remaining quota · ${pending ? 'Reading' : 'Unavailable'}`
     : `Codex 剩余额度 · ${pending ? '读取中' : '暂不可用'}` };

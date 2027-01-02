@@ -1,7 +1,7 @@
 /** 卡片补齐必须隔离机器人、绕过正在发出的卡片，并限制单批请求数。 */
 import { beforeEach, expect, it, vi } from 'vitest';
 const f = vi.hoisted(() => ({ sessions: [] as any[], prefs: {} as any, patch: vi.fn(), needs: vi.fn(() => true), statsNeeds: vi.fn(() => false) }));
-const quota = vi.hoisted(() => ({ needs: vi.fn(() => false) }));
+const quota = vi.hoisted(() => ({ needs: vi.fn(() => false), pending: vi.fn() }));
 const plan = vi.hoisted(() => ({ needs: vi.fn(() => false) }));
 vi.mock('../src/config.js', () => ({ config: { session: { dataDir: '/data' } } }));
 vi.mock('../src/bot-registry.js', () => ({ getBot: () => ({ config: { cliId: 'codex-app', ...f.prefs } }) }));
@@ -15,7 +15,7 @@ vi.mock('../src/core/terminal-url.js', () => ({ buildTerminalUrl: () => 'http://
 vi.mock('../src/services/session-model-card-status.js', () => ({ sessionModelCardNeedsRefresh: f.needs }));
 vi.mock('../src/services/session-card-statistics.js', () => ({ sessionCardStatisticsNeedsRefresh: f.statsNeeds }));
 vi.mock('../src/services/session-card-task-context.js', () => ({ sessionCardTaskContextNeedsRefresh: () => false }));
-vi.mock('../src/services/session-card-codex-quota.js', () => ({ sessionCardCodexQuotaNeedsRefresh: quota.needs }));
+vi.mock('../src/services/session-card-codex-quota.js', () => ({ sessionCardCodexQuotaNeedsRefresh: quota.needs, pendingCardQuota: quota.pending }));
 vi.mock('../src/services/session-agent-plan.js', () => ({ sessionAgentPlanNeedsRefresh: plan.needs }));
 import { refreshSessionModelCards } from '../src/services/session-model-card-refresh.js';
 
@@ -58,6 +58,19 @@ it('额度出现时通过相同的串行队列补刷新卡片', () => {
   expect(refreshSessionModelCards('selected')).toBe(1);
   expect(f.patch).toHaveBeenCalledTimes(1);
   expect(refreshSessionModelCards('selected')).toBe(0);
+});
+
+it.each(['same', 'changed', 'closed'])('定向补卡等额度就绪，只补原卡 %s', async mode => {
+  const ds = live('one');
+  f.sessions = [ds];
+  quota.pending.mockReturnValueOnce(Promise.resolve());
+  quota.needs.mockReturnValue(true);
+  expect(refreshSessionModelCards('selected', 'one')).toBe(1);
+  if (mode === 'changed') ds.streamCardNonce = 'changed';
+  if (mode === 'closed') f.sessions = [];
+  await Promise.resolve();
+  quota.needs.mockReturnValue(false);
+  expect(f.patch).toHaveBeenCalledTimes(mode === 'same' ? 2 : 1);
 });
 
 it('Agent Plan 目录变化复用原补刷队列', () => {

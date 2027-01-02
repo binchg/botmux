@@ -11,7 +11,7 @@ import { cardModelCatalog } from './codex-card-models.js';
 import { logger } from '../utils/logger.js';
 import { sessionCardStatisticsNeedsRefresh } from './session-card-statistics.js';
 import { sessionCardTaskContextNeedsRefresh } from './session-card-task-context.js';
-import { prewarmSessionCardCodexQuota, sessionCardCodexQuotaNeedsRefresh } from './session-card-codex-quota.js';
+import { pendingCardQuota, prewarmSessionCardCodexQuota, sessionCardCodexQuotaNeedsRefresh } from './session-card-codex-quota.js';
 import { sessionAgentPlanNeedsRefresh } from './session-agent-plan.js';
 import { stableAgentPlanRoot } from './agent-plan-provider.js';
 import { notifyWorkdayBudgetCrossing } from './agent-plan-budget-notify.js';
@@ -62,6 +62,17 @@ export function refreshSessionModelCards(appId: string, sessionId?: string): num
       status, cli, ds.displayMode ?? 'hidden', ds.streamCardNonce,
       ds.currentImageKey, false, false, locale, cardUsageLimit(ds), writableTerminalLinkFor(ds));
     scheduleCardPatch(ds, card);
+    // 定向补卡首次读取额度时先显示已有数据。窗口返回后仅补同一张卡，避免再等一轮全局扫描。
+    if (sessionId && cli === 'codex-app') {
+      const cardId = ds.streamCardId;
+      void pendingCardQuota(appId)?.then(() => {
+        if (cardId !== ds.streamCardId || key !== (ds.streamCardNonce || sessionAnchorId(ds))
+          || !listActiveSessions().includes(ds) || ds.session.status !== 'active') return;
+        if (sessionCardCodexQuotaNeedsRefresh(config.session.dataDir, sessionId, locale, key)) {
+          refreshSessionModelCards(appId, sessionId);
+        }
+      }).catch(error => logger.debug(`Quota card refresh deferred: ${error}`));
+    }
     count++;
   }
   return count;

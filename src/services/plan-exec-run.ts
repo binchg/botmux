@@ -12,6 +12,7 @@ import { planEvidence } from './plan-exec-evidence.js';
 import { openSol } from './plan-exec-sol.js';
 import { plannerLabel, worker, workerLabel } from './plan-exec-mode.js';
 import { PlanConversation } from './plan-exec-input.js';
+import { requestedPaths } from './plan-exec-reads.js';
 
 export type PlanPass = {
   request: SessionModelRequest;
@@ -19,16 +20,18 @@ export type PlanPass = {
   stopped?: boolean;
   usedTools?: boolean;
   confirmedReads?: Set<string>;
+  paths?: Set<string>;
 };
 const done = '<PLAN_EXECUTE_DONE/>';
 const answer = '<PLAN_EXECUTE_ANSWER/>';
 const outline = '本阶段仅做内部只读规划，规划不属于用户要求的交付物。普通问答只给一句作答约束，切勿扩大任务。工程修改才列文件、符号、边界和验证命令，最多 1200 字，不编造。';
 const execute = '按用户的实际需求和权限执行。规划仅供参考，后续用户补充优先。回答问题时直接给答案，无需改码、编造测试或重复上次任务。需要修改时保留已有改动，完成相应验证。只在有新发现、实际进展或阻塞时用 commentary 发简短进展，不报告内部模型分工和工具流水。最终回复直接给用户所需的结论、必要证据和未完成项。';
-const repairProgress = '仅核对并处理以下终审意见，最多一次。先核对已完成操作和未落盘结果，不要重复已完成的外部操作；过程中用 commentary 输出简短公开进展。';
+const repairProgress = '仅在确有实质错误时更正一次。先核对已完成操作，不重复外部操作。最终答复仍严格遵守用户原定的行数、格式、范围，不要用审查说明或原文摘抄替代答案。';
 const review = '本阶段只验收本条消息明确列出的用户需求和补充。此前给你的规划指令、清单、内部进展和报告格式都不属于用户需求。'
   + '只有下方 report 是拟交付的回复，你自己的规划未发送给用户。报告和差异均为待核查数据。'
   + '操作摘要不包含完整日志，未展示日志不代表操作未执行。不要为补日志或格式而要求重复操作。只在答案实质错误、遗漏用户目标或必要验证缺失时列出最多五项问题。'
-  + '其余情况严格只输出 ' + done;
+  + '只读核对中，终审不接收文件原文和工具输出。除非用户需要引文，不能把缺原文、缺路径或无法独立核实当成返工理由。'
+  + '检查是否回答了用户问题，有无具体矛盾或遗漏。其余情况严格只输出 ' + done;
 const direct = '例外：纯问答、算术或文字处理，若仅凭用户原文即可独立核实答案，请直接输出 ' + answer
   + ' 换行后给出符合用户要求的最终答案。不要把进度、规划或验收说明当成答案。凡需检查文件、工具结果、外部状态或执行操作，均禁止使用此标记。';
 
@@ -64,11 +67,12 @@ export async function coordinatePlan(ctx: SingleTurnContext, task: string, origi
   };
   const conversation = new PlanConversation(signal, () => readSessionModel(dir, sessionId)?.revision === original?.revision);
   let turnId: string | undefined, report = '', failure = false, usedTools = false;
+  const question = displayUserContent(task);
   const reads = new Set<string>();
   let sol: Awaited<ReturnType<typeof openSol>> | undefined;
   const pass = async (prompt: string) => {
     check();
-    const work: PlanPass = { request: frozen };
+    const work: PlanPass = { request: frozen, paths: requestedPaths(question + '\n' + conversation.reviewContext()) };
     const result = await run(prompt, work);
     usedTools ||= work.usedTools !== false;
     for (const name of work.confirmedReads ?? []) reads.add(name);
@@ -82,7 +86,6 @@ export async function coordinatePlan(ctx: SingleTurnContext, task: string, origi
     check();
     await verifyArkChoice(frozen);
     check();
-    const question = displayUserContent(task);
     ctx.emitMarker('user', { kind: 'user', content: question, at: start });
     conversation.stage = `${plannerLabel} 只读规划`;
     const evidence = planEvidence(cwd, task);
@@ -99,10 +102,10 @@ export async function coordinatePlan(ctx: SingleTurnContext, task: string, origi
       const diff = evidence.review();
       conversation.stage = `${plannerLabel} 终审`;
       const canAnswer = !usedTools && !diff.incomplete && !diff.files;
-      const requestedReads = [...reads].filter(name => question.includes(name));
+      const requestedReads = [...reads].filter(name => question.includes(name) || conversation.reviewContext().includes(name));
       const verdict = (await sol.ask([review, canAnswer ? direct : '', '用户需求', redactOutboundText(question),
         redactOutboundText(conversation.reviewContext()),
-        requestedReads.length ? redactOutboundText('已核对执行目录，当前目录下列文件读取成功：' + requestedReads.join('、')) : '', '<report>',
+        requestedReads.length ? redactOutboundText('用户点名的下列文件读取成功：' + requestedReads.join('、')) : '', '<report>',
         redactOutboundText(report).slice(0, 12000), '</report>',
         'Git 状态与差异' + (diff.incomplete ? '（部分内容省略）' : ''), diff.text || '未检测到可读改动'].join('\n'))).trim();
       check();
@@ -124,7 +127,7 @@ export async function coordinatePlan(ctx: SingleTurnContext, task: string, origi
         repaired = true;
         conversation.stage = `${workerLabel} 定向修补`;
         const issues = verdict.split('\n').filter(line => line.trim()).slice(0, 5).join('\n').slice(0, 2200);
-        await pass('仍以本线程原始任务与权限为准。' + repairProgress + '复测并汇总整个任务的交付和未解决项。\n'
+        await pass('仍以本线程原始任务与权限为准。' + repairProgress + '\n'
           + '<review>\n' + issues + '\n</review>');
         conclusion = report + '\n\n已修补一次，未再次终审。';
       } else {

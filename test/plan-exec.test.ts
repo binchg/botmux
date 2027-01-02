@@ -173,7 +173,7 @@ it('工具任务只向终审提供点名文件的读取回执，不允许改写�
     return { startedAtMs: 1, turnId: 'exec' };
   });
   await coordinatePlan(f.ctx, '读取 math.txt 计算答案', writeSessionModel(dir, id, combo), f.run);
-  expect(f.ask.mock.calls[1][0]).toContain('当前目录下列文件读取成功：math.txt');
+  expect(f.ask.mock.calls[1][0]).toContain('用户点名的下列文件读取成功：math.txt');
   expect(f.ask.mock.calls[1][0]).not.toMatch(/unrelated.txt|PLAN_EXECUTE_ANSWER/);
   expect(f.finals()).toEqual(['math.txt 27 + 15 = 42']);
 });

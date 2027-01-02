@@ -1,5 +1,5 @@
 import { observeOutputTokens } from './session-plan-speed.js';
-import { basename, dirname, isAbsolute, resolve } from 'node:path';
+import { recordConfirmedReads } from './plan-exec-reads.js';
 import type { ModelExecutor } from './model-executor.js';
 import { config } from '../config.js';
 import type { AppServerClient } from './app-runner-client.js';
@@ -111,19 +111,7 @@ export function handleAppNotification(msg: JsonObject, context: NotificationCont
   if (activeTurn.modelRuntime?.selection?.planExec && ['item/started', 'item/completed'].includes(msg.method)
       && /commandExecution|fileChange|tool|webSearch|image|agentTask/i.test(params.item?.type ?? '')) {
     activeTurn.usedTools = true;
-    const item = params.item;
-    // 只归纳已成功的读操作，终审不会看到完整路径、命令参数和工具输出。
-    if (msg.method === 'item/completed' && item.type === 'commandExecution' && item.exitCode === 0
-        && item.status === 'completed' && Array.isArray(item.commandActions)) {
-      const reads = activeTurn.confirmedReads ??= new Set();
-      for (const action of item.commandActions) {
-        if (action?.type !== 'read' || typeof action.path !== 'string' || reads.size >= 32) continue;
-        if (!activeTurn.planCwd || (!isAbsolute(action.path) && !isAbsolute(item.cwd ?? ''))) continue;
-        const path = resolve(item.cwd ?? activeTurn.planCwd, action.path);
-        const name = basename(path);
-        if (dirname(path) === resolve(activeTurn.planCwd) && /^[\p{L}\d_][\p{L}\d_.-]{0,99}$/u.test(name)) reads.add(name);
-      }
-    }
+    if (msg.method === 'item/completed') recordConfirmedReads(activeTurn, params.item);
   }
   if (msg.method === 'item/completed') {
     activeTurn.toolItems?.delete(String(params.item?.id));
