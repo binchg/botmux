@@ -12,6 +12,7 @@ import { cardModelCatalog, codexMenuSession } from './codex-card-models.js';
 import { arkName } from './ark-codex-menu.js';
 import { compactAccountModel, dualCardEnv, nativeModels } from './company-traex.js';
 import { readSessionModelRuntime } from './session-model-store.js';
+import type { AvailableSessionModel } from './session-model-selection.js';
 
 interface Budget { epoch: string; count: number }
 const header = /^> \*\*(?:模型：)?((TraeX|方舟|网关|Codex(?:（方舟套餐）)?|DeepSeek Harness) · ([^\r\n]+))\*\*(?:\r?\n){2}/u;
@@ -45,10 +46,10 @@ function planReplyDriver(label: string | undefined, display: SessionModelDisplay
 export function isTraexModelReply(content: string): boolean { return header.test(content); }
 
 /** 仅在投递时缩短原始标记，进度保留排队提示，最终卡只保留执行型号。 */
-function compactTxLabel(stamp: string, footer: boolean) {
+function compactTxLabel(stamp: string, footer: boolean, models?: AvailableSessionModel[]) {
   const [model, effort, ...status] = stamp.split(' · ');
   if (!/^[\w.-]{1,120}$/.test(model) || !/^[a-z]+$/.test(effort ?? '')) return;
-  const label = compactAccountModel({ executor: 'traex', model, effort }, footer);
+  const label = compactAccountModel({ executor: 'traex', model, effort }, footer, models);
   return footer ? label : [label, ...status].join(' · ');
 }
 function budgetPath(dir: string, id: string): string {
@@ -90,7 +91,7 @@ export function formatSessionModelReplyParts(dir: string, id: string, content: s
   const match = header.exec(content);
   const body = match ? content.slice(match[0].length) : content;
   if (final && display === undefined) {
-    let menu: { mode: 'codex' | 'mixed'; dual?: boolean } | undefined;
+    let menu: ReturnType<typeof cardModelCatalog>;
     try {
       const session = getSession(id);
       if (codexMenuSession(session)) menu = cardModelCatalog(session!.larkAppId);
@@ -100,7 +101,7 @@ export function formatSessionModelReplyParts(dir: string, id: string, content: s
       if (!body.trim()) return { text: body };
       const [stampedModel, stampedEffort] = match[3]?.split(' · ', 2) ?? [];
       const tag = menu.dual
-        ? compactTxLabel(match[3], true)
+        ? compactTxLabel(match[3], true, menu.models)
         : stampedModel ? planReplyTag('TraeX', stampedModel, stampedEffort) : undefined;
       return { text: body.trimEnd(), footerModel: { sessionId: id, ...(tag ? { label: tag } : {}), ...(menu.dual ? { compact: true as const } : {}) } };
     }
@@ -111,7 +112,7 @@ export function formatSessionModelReplyParts(dir: string, id: string, content: s
         if (runtime?.turnId && ['running', 'completed'].includes(runtime.phase)
           && (actual?.executor === 'codex-app' && nativeModels.includes(actual.model)
             || actual?.executor === 'agent-plan-codex' && arkName(actual.model)) && /^[a-z]+$/.test(actual.effort)) {
-          return { text: content, footerModel: { sessionId: id, label: compactAccountModel(actual, true), compact: true } };
+          return { text: content, footerModel: { sessionId: id, label: compactAccountModel(actual, true, menu.models), compact: true } };
         }
       } catch { /* 缺回执时保留原回复。 */ }
       return { text: content, footerModel: { sessionId: id, compact: true } };

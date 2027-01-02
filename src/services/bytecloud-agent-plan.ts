@@ -40,13 +40,18 @@ export function parseSeatWindows(items: unknown, now: number): SeatWindow[] {
   });
 }
 
-/** 显示倍率原样取自方舟目录，只接受明确的单数值格式。 */
+/** 席位和 Connector 只接受单个明确的展示倍率，不从价格、负载或额度反推。 */
+export function planDisplayFactor(raw: unknown): string | undefined {
+  if (typeof raw !== 'string' || raw.length > 32) return;
+  const match = /^(\d+(?:\.\d+)?)\s*[xX×倍]?$/.exec(raw.trim());
+  if (match) return match[1].replace(/\.0+$/, '') + '×';
+}
+
 export function parseSeatModels(rows: unknown): Record<string, SeatModel> {
   if (!Array.isArray(rows)) return {};
   return Object.fromEntries(rows.flatMap(row => {
     if (typeof row?.VirtualModelID !== 'string' || !/^[\w.-]{1,120}$/.test(row.VirtualModelID)) return [];
-    const factor = typeof row.DisplayFactor === 'string' && /^\d+(?:\.\d+)?\s*[xX×倍]?$/.test(row.DisplayFactor.trim())
-      ? row.DisplayFactor.trim().replace(/\s*[xX×倍]$/, '') + '×' : undefined;
+    const factor = planDisplayFactor(row.DisplayFactor);
     const load = amount(row.Load);
     return [[row.VirtualModelID.toLowerCase(), { factor, load }]];
   }));
@@ -116,15 +121,17 @@ async function fetchSeatPlan(bin: string, expectedSeat: string, endpointFile: st
 
 interface Cache { nextAt: number; pending?: boolean; value?: ByteCloudPlan }
 const cache = new Map<string, Cache>();
-export function readByteCloudPlan(appId: string, env: NodeJS.ProcessEnv, now: number): ByteCloudPlan | undefined {
+export function readByteCloudPlan(appId: string, env: NodeJS.ProcessEnv, now: number, mode: 'refresh' | 'cached' = 'refresh'): ByteCloudPlan | undefined {
   const expectedSeat = env.ARK_AGENT_PLAN_BYTECLOUD_SEAT_HASH;
   const endpointFile = env.ARK_AGENT_PLAN_BYTECLOUD_ENDPOINTS_FILE;
   if (env.ARK_AGENT_PLAN_BYTECLOUD_APP_ID !== appId || !endpointFile || !expectedSeat || !/^[a-f0-9]{64}$/.test(expectedSeat)) return;
   const bin = env.ARK_AGENT_PLAN_BYTECLOUD_CLI || 'bytedcli';
   const key = `${appId}:${expectedSeat}:${bin}:${endpointFile}`;
   let state = cache.get(key);
+  // 展示菜单只借用现有额度快照，避免发起额外的认证或用量查询。
+  if (!state && mode === 'cached') return;
   if (!state) { state = { nextAt: 0 }; cache.set(key, state); }
-  if (!state.pending && now >= state.nextAt) {
+  if (mode === 'refresh' && !state.pending && now >= state.nextAt) {
     const target = state;
     target.pending = true;
     target.nextAt = now + 60_000;

@@ -12,6 +12,8 @@ export interface AvailableSessionModel {
   planRoute?: boolean;
   /** 仅在个人与公司分开选模的机器人上标识企业入口。 */
   companyRoute?: boolean;
+  /** 仅用于界面展示，不随模型选择写入运行配置或参与金额计算。 */
+  planFactor?: string;
   supportedReasoningEfforts: Array<{ reasoningEffort: string }>;
   defaultReasoningEffort: string;
   serviceTiers?: Array<{ id: string }>;

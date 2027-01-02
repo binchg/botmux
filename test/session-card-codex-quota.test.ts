@@ -27,6 +27,7 @@ vi.mock('../src/services/codex-quota.js', async importOriginal => ({
 vi.mock('../src/services/codex-original-daemon.js', () => ({ readOriginalCodexQuota: f.readOriginal }));
 
 import { sessionModelCardElements } from '../src/im/lark/session-model-card.js';
+import * as seatApi from '../src/services/bytecloud-agent-plan.js';
 import { nativeSessionCardQuota, sessionCardCodexQuota, sessionCardCodexQuotaNeedsRefresh } from '../src/services/session-card-codex-quota.js';
 
 let scenario = 0;
@@ -44,6 +45,27 @@ afterEach(() => vi.unstubAllEnvs());
 
 /** 等待已排队的额度查询与其微任务更新快照。 */
 const settleRead = () => new Promise<void>(resolve => setImmediate(resolve));
+
+it('用量小字按活动轮展示席位倍率，兼容 -ap，缺失时不猜，账单金额不再乘倍率', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'quota-factor-')), now = Date.now();
+  const plan = vi.spyOn(seatApi, 'readByteCloudPlan').mockReturnValue({
+    observedAt: now, windows: [{ label: 'monthly', start: now - 60000, reset: now + 3600000, spent: 4, limit: 10 }],
+    models: { 'glm-5.4': { factor: '11.5×' }, 'gpt-6.2-astra': { factor: '26.8×' } },
+    limits: { tokenWindows: [] }, groupLimits: { tokenWindows: [] },
+  });
+  try {
+    f.bot.config.env = { TRAEX_COMPANY_MENU_APP_ID: f.session.larkAppId };
+    const quota = () => sessionCardCodexQuota(dir, 's', 'zh', 'card', now);
+    writeSessionModel(dir, 's', { executor: 'agent-plan-codex', model: 'gpt-6.2-astra', effort: 'max' });
+    expect(quota()).toMatch(/^Ark用\$4\.00剩\$6\.00总\$10\.00 .*26\.8×$/);
+    writeSessionModelRuntime(dir, { sessionId: 's', pid: process.pid, phase: 'running',
+      selection: { executor: 'traex', model: 'glm-5.4-ap', effort: 'max' } });
+    expect(quota()).toMatch(/^Tx用\$4\.00剩\$6\.00总\$10\.00 .*11\.5×$/);
+    writeSessionModelRuntime(dir, { sessionId: 's', pid: process.pid, phase: 'running',
+      selection: { executor: 'agent-plan-codex', model: 'ark-code-latest', effort: 'max' } });
+    expect(quota()).not.toContain('×');
+  } finally { plan.mockRestore(); rmSync(dir, { recursive: true, force: true }); }
+});
 
 it('公司席位未同步时不读取个人订阅，活动轮不提前显示待切换账户的额度', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'company-quota-'));

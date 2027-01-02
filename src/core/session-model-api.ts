@@ -119,7 +119,7 @@ export function registerSessionModelApi(appId: string): void {
       const arkIssue = dualAccount(env) ? arkMenuIssue(modelApiAppId) : undefined;
       jsonRes(res, 200, { ok: true, executor, mixed: !!mixed, ...(arkIssue ? { arkIssue } : {}),
         models: models.map(m => ({ model: mixed ? m.id : (m.companyRoute ? m.id : undefined) ?? m.configName ?? m.model,
-        executor: m.executor ?? executor, displayName: m.displayName,
+        executor: m.executor ?? executor, displayName: m.displayName, ...(m.companyRoute && m.planFactor ? { planFactor: m.planFactor } : {}),
         efforts: m.supportedReasoningEfforts.map(e => e.reasoningEffort), defaultEffort: m.defaultReasoningEffort,
         serviceTiers: ['default', ...(m.serviceTiers?.map(t => t.id).filter(t => t !== 'default') ?? [])] })) });
     } catch (e) { jsonRes(res, 409, { ok: false, error: (e as Error).message }); }

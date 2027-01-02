@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { getBot, loadBotConfigs } from '../bot-registry.js';
 import { agentPlanProcessEnv, executorLabel } from './agent-plan-provider.js';
 import { arkMenu, arkName, checkArkChoice } from './ark-codex-menu.js';
+import { readByteCloudPlan, seatModelFor, type SeatModel } from './bytecloud-agent-plan.js';
 import { fetchTraexCatalog, type TraexCatalogModel } from './traex-model-catalog.js';
 import type { AvailableSessionModel } from './session-model-selection.js';
 import type { ModelSelection } from './session-model-store.js';
@@ -69,14 +70,27 @@ export function companyChoices(rows: TraexCatalogModel[]): AvailableSessionModel
   });
 }
 
+/** TraeX 优先使用本席位目录。仅在 Connector 已按相同席位校验时，才用它补齐冷启动倍率。 */
+export function traexPlanChoices(company: AvailableSessionModel[], seat?: Record<string, SeatModel>, ark: AvailableSessionModel[] = []) {
+  const shared = Object.fromEntries(ark.map(row => [row.model, { factor: row.planFactor }]));
+  return company.map(row => {
+    if (!row.companyRoute || row.executor !== 'traex') return row;
+    const planFactor = seatModelFor(seat, row.model)?.factor ?? seatModelFor(shared, row.model)?.factor;
+    return planFactor ? { ...row, planFactor } : row;
+  });
+}
+
 /** 个人入口保留原能力。公司目录探测失败只隐藏企业选项，不替用户改选另一账户。 */
 export async function withCompanyChoices(models: AvailableSessionModel[], env: NodeJS.ProcessEnv, cwd = process.cwd()) {
   if (!dualAccount(env)) return models;
+  const app = env.BOTMUX_LARK_APP_ID!;
+  const sharedSeat = env.ARK_AGENT_PLAN_BYTECLOUD_APP_ID === app && /^[a-f0-9]{64}$/.test(env.ARK_AGENT_PLAN_BYTECLOUD_SEAT_HASH ?? '');
   const [ark, company] = await Promise.all([arkMenu(env),
     fetchTraexCatalog(env.TRAEX_APP_SERVER_BIN, cwd, companyEnv(env)).then(companyChoices, () => [])]);
   const native = models.filter(m => nativeModels.includes(m.configName ?? m.model));
+  const tx = sharedSeat ? traexPlanChoices(company, readByteCloudPlan(app, env, Date.now(), 'cached')?.models, ark) : company;
   return [...ark, ...native.map(m => ({ ...m, executor: 'codex-app' as const, id: m.configName ?? m.model,
-    defaultReasoningEffort: m.supportedReasoningEfforts.some(e => e.reasoningEffort === 'xhigh') ? 'xhigh' : m.defaultReasoningEffort })), ...company];
+    defaultReasoningEffort: m.supportedReasoningEfforts.some(e => e.reasoningEffort === 'xhigh') ? 'xhigh' : m.defaultReasoningEffort })), ...tx];
 }
 
 /** 运行前再次核验执行器、模型和速度。拒绝非本套餐型号以及跨账户自动接续。 */
@@ -132,7 +146,15 @@ export function optionKey(model: AvailableSessionModel): string {
 }
 
 export function accountOption(models: AvailableSessionModel[], key: string) {
-  return models.some(m => m.companyRoute) ? shortModelName(key) : key;
+  if (!models.some(m => m.companyRoute)) return key;
+  const factor = models.find(m => m.companyRoute && optionKey(m) === key)?.planFactor;
+  return shortModelName(key) + (factor ? ' ' + factor : '');
+}
+
+/** 必须按真实执行器和原始型号匹配，避免同名 Codex 显示套餐倍率。 */
+export function accountFactor(selection: ModelSelection, models?: AvailableSessionModel[]) {
+  if (selection.executor !== 'traex' && selection.executor !== 'agent-plan-codex') return;
+  return models?.find(row => row.companyRoute && row.executor === selection.executor && row.model === selection.model)?.planFactor;
 }
 
 /** 确认页和目录页不向没有速度档位的模型展示 Fast。 */
@@ -143,7 +165,7 @@ export function selectionSummary(selection: ModelSelection) {
 }
 
 /** 状态行和回复页脚共用短名，保留同名型号的执行器区别。菜单值与真实请求使用原始 ID。 */
-export function compactAccountModel(selection: ModelSelection, footer = false): string {
+export function compactAccountModel(selection: ModelSelection, footer = false, models?: AvailableSessionModel[]): string {
   const ark = selection.executor === 'agent-plan-codex';
   const tx = selection.executor === 'traex';
   const id = selection.model.toLowerCase().replace(/-ap$/, '');
@@ -153,5 +175,7 @@ export function compactAccountModel(selection: ModelSelection, footer = false): 
   const level = levels[selection.effort] ?? selection.effort.replace(/[^a-z]/gi, '');
   const fast = selection.serviceTier === 'priority' ? '√' : selection.serviceTier === 'default' ? '×' : '?';
   const prefix = ark ? 'Ark' : tx ? 'Tx' : 'Cx';
-  return prefix + (footer ? ' ' : ' · ') + model + (level ? ' ' + level : '') + (tx || ark ? '' : ' F' + fast);
+  const factor = footer && accountFactor(selection, models);
+  return prefix + (footer ? ' ' : ' · ') + model + (level ? ' ' + level : '') + (tx || ark ? '' : ' F' + fast)
+    + (factor ? ' ' + factor : '');
 }

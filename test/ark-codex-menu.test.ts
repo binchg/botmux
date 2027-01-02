@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { arkChoices, arkKey, arkMenu, arkMenuLaunch } from '../src/services/ark-codex-menu.js';
-import { compactAccountModel, optionKey, selectionSummary } from '../src/services/company-traex.js';
+import { accountOption, compactAccountModel, optionKey, selectionSummary, traexPlanChoices } from '../src/services/company-traex.js';
 import { validateModelSelection, type AvailableSessionModel } from '../src/services/session-model-selection.js';
 import { parseSessionModelIntent } from '../src/services/session-model-intent.js';
 import { pairedCommand } from '../src/im/lark/topic-pair-switch.js';
@@ -23,6 +23,23 @@ const models: AvailableSessionModel[] = [...ark,
   { model: sol, id: 'traex:' + sol, executor: 'traex', companyRoute: true, supportedReasoningEfforts: levels, defaultReasoningEffort: 'max' },
   { model: ds, executor: 'traex', companyRoute: true, supportedReasoningEfforts: levels, defaultReasoningEffort: 'max' }];
 const selected = validateModelSelection({ model: arkKey(sol), serviceTier: 'default' }, models);
+
+it('菜单和回复倍率按执行器及实际型号展示，同名 Codex 无倍率，选择值不含倍率', () => {
+  const live = arkChoices([{ ...rows[1], displayFactor: '7.0x' }, { ...rows[0], displayFactor: '0.6×' },
+    { ...rows[2], displayFactor: '1x~2x' }], [sol, ds, lite]);
+  const tx = traexPlanChoices(models.slice(ark.length), { [sol]: { factor: '8×' } }, live);
+  const menu = [...live, ...tx];
+  expect(accountOption(menu, sol)).toBe('Codex 6.2 Sol');
+  expect(accountOption(menu, arkKey(sol))).toBe('Ark 6.2s 7×');
+  expect(accountOption(menu, 'traex:' + sol)).toBe('TraeX 6.2 Sol 8×');
+  expect(accountOption(menu, ds)).toContain('0.6×');
+  expect(accountOption(menu, arkKey(lite))).not.toContain('×');
+  expect(compactAccountModel(selected, true, menu)).toBe('Ark 6.2s Max 7×');
+  expect(compactAccountModel({ ...selected, executor: 'traex' }, true, menu)).toBe('Tx 6.2s Max 8×');
+  expect(compactAccountModel({ ...selected, executor: 'codex-app' }, true, menu)).not.toContain('7×');
+  expect(validateModelSelection({ model: arkKey(sol) }, menu)).toEqual(selected);
+  expect(traexPlanChoices(tx.slice(0, 1), undefined, live)[0].planFactor).toBeUndefined();
+});
 
 it('Ark 只展示白名单与实时可选目录的交集，Lite 没有 Max，未绑定的机器不能启动', async () => {
   expect(ark[0].id).toBe(arkKey(sol));

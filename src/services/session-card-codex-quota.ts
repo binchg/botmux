@@ -9,7 +9,7 @@ import { readSessionCardCustomization } from './session-card-customization.js';
 import { getSession } from './session-store.js';
 import { sessionModelStatus } from './session-model-store.js';
 import { dualAccount } from './company-traex.js';
-import { byteCloudPlanLines, readByteCloudPlan } from './bytecloud-agent-plan.js';
+import { byteCloudPlanLines, readByteCloudPlan, seatModelFor } from './bytecloud-agent-plan.js';
 
 const REFRESH_MS = 60_000;
 const MAX_CARDS = 512;
@@ -110,8 +110,10 @@ function quotaLabel(dir: string, id: string, locale: Locale, now: number): strin
     const selected = runtime?.phase === 'running' ? runtime.selection : desired ?? runtime?.selection;
     if (selected?.executor === 'traex' || selected?.executor === 'agent-plan-codex') {
       const plan = readByteCloudPlan(appId, env, now);
-      const label = byteCloudPlanLines(plan, now, 'tx').headline;
-      return selected.executor === 'agent-plan-codex' ? label?.replace(/^Tx/, 'Ark') : label;
+      const line = byteCloudPlanLines(plan, now, 'tx').headline;
+      const label = selected.executor === 'agent-plan-codex' ? line.replace(/^Tx/, 'Ark') : line;
+      const factor = seatModelFor(plan?.models, selected.model)?.factor;
+      return factor ? label + ' · ' + factor : label;
     }
   }
   const snapshot = botQuota(appId, now);

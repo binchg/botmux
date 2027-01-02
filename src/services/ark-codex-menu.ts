@@ -6,6 +6,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { ArkProbeError, arkMenuNotice, cachedArkMenu, connectorFailure } from './ark-menu-health.js';
+import { planDisplayFactor } from './bytecloud-agent-plan.js';
 import { agentPlanLaunch, agentPlanProcessEnv } from './agent-plan-provider.js';
 import type { AvailableSessionModel } from './session-model-selection.js';
 import type { ModelSelection } from './session-model-store.js';
@@ -23,7 +24,7 @@ export const arkKey = (id: string) => 'ark:' + id;
 export const arkHome = (app: string) => join(homedir(), '.botmux', 'providers', app, 'ark-codex');
 
 interface Binding { appId: string; root: string; bin: string; endpoint: string; seatHash: string; models: string[] }
-interface Row { id: string; selectable: boolean; retiring?: boolean; reasoningLevels: string[] }
+interface Row { id: string; selectable: boolean; retiring?: boolean; reasoningLevels: string[]; displayFactor?: unknown }
 
 /** 私有绑定只保存目标与白名单。凭据仍由既有驱动在启动子进程时读取。 */
 function binding(env: NodeJS.ProcessEnv): Binding | undefined {
@@ -50,6 +51,7 @@ export function arkChoices(rows: Row[], allowed: string[]): AvailableSessionMode
     const efforts = levels.filter(e => row.reasoningLevels.includes(e));
     if (!efforts.length) return [];
     return [{ model, id: arkKey(model), displayName: 'Ark ' + label, executor: 'agent-plan-codex' as const, companyRoute: true,
+      planFactor: planDisplayFactor(row.displayFactor),
       supportedReasoningEfforts: efforts.map(reasoningEffort => ({ reasoningEffort })),
       defaultReasoningEffort: efforts[efforts.length - 1], serviceTiers: [{ id: 'default' }] }];
   });

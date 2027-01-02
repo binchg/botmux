@@ -11,7 +11,7 @@ import { readSessionModel, readSessionModelRuntime, writeSessionModel, type Mode
 import { validateModelSelection, type AvailableSessionModel } from '../../services/session-model-selection.js';
 import { menuModels } from '../../services/codex-card-models.js';
 import { arkMenuNotice } from '../../services/ark-menu-health.js';
-import { optionKey, selectionSummary, shortModelName } from '../../services/company-traex.js';
+import { accountOption, optionKey, selectionSummary } from '../../services/company-traex.js';
 import { commitRepoSelection } from './card-action-repo-selection.js';
 import { updateMessage } from './client.js';
 import { logger } from '../../utils/logger.js';
@@ -93,7 +93,7 @@ export function codexTopicCard(ds: DaemonSession, models: AvailableSessionModel[
   const model = choices.find(m => (m.configName ?? m.model) === choice.model && (!m.executor || m.executor === (choice.executor ?? 'codex-app')));
   if (!model) throw new Error('当前模型已不可用');
   const dual = choices.some(row => row.companyRoute);
-  const label = (value: string) => dual ? shortModelName(value) : value.replace(/^gpt-/, 'Codex ');
+  const label = (value: string) => dual ? accountOption(choices, value) : value.replace(/^gpt-/, 'Codex ');
   const base = { session_id: ds.session.sessionId, root_id: sessionAnchorId(ds), cli_id: 'codex-app' };
   const select = (field: string, options: string[], initial: string) => ({
     tag: 'select_static', initial_option: initial,

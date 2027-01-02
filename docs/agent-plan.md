@@ -80,6 +80,8 @@ AFP 使用官方 Ark CLI 的 `usage plan`。将方舟授权配置在独立目录
 3. 启动后回读模型列表，确认 `ark:` 前缀和最高档位。用隔离会话检查执行器为 `agent-plan-codex`，上游提供方为 `ark-agent-plan`。同一席位的 Ark 与 Tx 共用额度。估算费用只用于参考。
 4. 目录、代理或席位校验失败时暂停使用 Ark，不自动切换扣费来源。停用前先将相关会话切回可用入口，等当前任务结束，再移除私有菜单文件并定向重载。
 
+主端选模、额度行和回复页脚可显示套餐倍率。Ark 选项取 Connector 的 `displayFactor`，TraeX 优先取本人席位目录的 `DisplayFactor`，冷启动只复用已核验同席位的 Ark 条目。用量行按实际运行型号匹配席位，切换待生效时保留当前轮倍率。未提供倍率的条目和原生 Codex 不标倍率。倍率仅作参考，不参与账单或估算金额计算。
+
 如果只剩 Codex 和 TraeX，先看启动卡提示或模型列表 API 的 `arkIssue`。遇到 `update_required` 时，在主端运行 `ark-connector update check --json --no-input` 核对版本，按官方流程空闲升级后检查 `ark-connector proxy status` 和 `ark-connector models codex`。失败结果只缓存 5 秒，启动卡可点「刷新模型」立即重试，保留原选择和截止时间。已启动的话题用回复菜单重新选择。副端沿用主端最新同步的目录，无需另配席位。
 
 ## 员工个人席位
