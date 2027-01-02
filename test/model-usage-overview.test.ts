@@ -53,9 +53,12 @@ it('卡片先展示费用与 Token 拆分，倍率紧邻模型，其余指标放
   };
   const overview: ModelUsageOverview = { sessions: 3, models: [row], hourly: new Map(), generatedAt: 0 };
   const lines = modelUsageLines(overview);
-  expect(lines[0]).toBe('累计 3 个会话');
-  expect(lines[1]).toBe('6.2 Sol 7× · 累计 2 会话 · 理想 11.67× · 实际 实时 1.00× / 时 — / 天 —');
-  expect(lines[2]).toBe('费用 总 估 $0.0021 / 本会话 估 $0.0004 · Token 总 0.00006亿 / 本会话 0.00001亿 · 上下文 2.4K/8% · 缓存 68.6% · 工具 4次');
+  expect(lines).toEqual([
+    '6.2 Sol 7× · 理想 11.67× · 实际 实时 1.00× / 时 — / 天 —',
+    '费用 本会话 估 $0.0004 · Token 本会话 0.00001亿 · 上下文 2.4K/8% · 缓存 12.5% · 工具 4次',
+  ]);
+  expect(lines.join(' ')).not.toContain('累计');
+  expect(lines.join(' ')).not.toContain('总 ');
 });
 
 it('实际倍率按区间分别汇总分子分母后相除，左闭右开，空窗口为 undefined', () => {
@@ -121,10 +124,10 @@ it('6.2 倍率以 DS 0.6 为基准显示 10.33×，带秒等非倍数单位时�
   f.cost.set('/ark/t1', { hourly });
   const overview = readModelUsageOverview('/data', 's1', 'app', factors, snapshot, now)!;
   expect(overview.models[0].ideal).toBeCloseTo(6.2 / 0.6, 6);
-  expect(modelUsageLines(overview)[1]).toContain('理想 10.33×');
+  expect(modelUsageLines(overview)[0]).toContain('理想 10.33×');
   const wrongUnit = readModelUsageOverview('/data', 's1', 'app', {
     'deepseek-v4.1-flash-1214': { factor: '0.6×' }, 'gpt-6.2-sol': { factor: '6.2s' },
   }, snapshot, now)!;
   expect(wrongUnit.models[0].ideal).toBeUndefined();
-  expect(modelUsageLines(wrongUnit)[1]).toContain('理想 —');
+  expect(modelUsageLines(wrongUnit)[0]).toContain('理想 —');
 });

@@ -167,7 +167,7 @@ export function readModelUsageOverview(dir: string, sessionId: string, appId: st
         item.sessions.add(row.sessionId);
         add(item.total, usage);
         if (row.sessionId === sessionId) add(item.current, usage);
-        if (Number.isFinite(hour) && hour >= 0) {
+        if (row.sessionId === sessionId && Number.isFinite(hour) && hour >= 0) {
           const globalKey = `${hour}|${model}`;
           const bucket = hourly.get(globalKey) ?? zero();
           add(bucket, usage); hourly.set(globalKey, bucket);
@@ -235,19 +235,19 @@ const formatContext = (tokens: number) => tokens >= 1_000_000 ? `${(tokens / 1_0
 const formatOther = (row: ModelUsageRow) => {
   const context = row.contextTokens !== undefined && row.contextWindow
     ? `上下文 ${formatContext(row.contextTokens)}/${Math.round(row.contextTokens / row.contextWindow * 100)}%` : undefined;
-  const cache = row.total.input > 0 ? `缓存 ${(Math.min(1, row.total.cached / row.total.input) * 100).toFixed(1)}%` : undefined;
+  const cache = row.current.input > 0 ? `缓存 ${(Math.min(1, row.current.cached / row.current.input) * 100).toFixed(1)}%` : undefined;
   return [context, cache, row.tools > 0 ? `工具 ${row.tools}次` : undefined].filter(Boolean).join(' · ');
 };
 
-/** 卡片文本：费用、Token 拆分总/本会话并置前，其余指标对应放在后面。 */
+/** 卡片文本：只展示当前会话，费用和 Token 置前，其余指标对应放在后面。 */
 export function modelUsageLines(overview: ModelUsageOverview): string[] {
-  const lines = [`累计 ${overview.sessions} 个会话`];
+  const lines: string[] = [];
   for (const row of overview.models) {
     const actual = `实时 ${multiplierText(row.actual.realtime)} / 时 ${multiplierText(row.actual.hour)} / 天 ${multiplierText(row.actual.day)}`;
-    lines.push(`${row.label} ${factorText(row.factor)} · 累计 ${row.sessions} 会话 · 理想 ${multiplierText(row.ideal)} · 实际 ${actual}`);
-    const total = tokensOf(row.total), current = tokensOf(row.current);
-    const cost = `费用 总 ${formatCost(row.totalUsd, row.totalPriced, total)} / 本会话 ${formatCost(row.currentUsd, row.currentPriced, current)}`;
-    const token = `Token 总 ${formatAgentPlanTokens(total)} / 本会话 ${formatAgentPlanTokens(current)}`;
+    lines.push(`${row.label} ${factorText(row.factor)} · 理想 ${multiplierText(row.ideal)} · 实际 ${actual}`);
+    const current = tokensOf(row.current);
+    const cost = `费用 本会话 ${formatCost(row.currentUsd, row.currentPriced, current)}`;
+    const token = `Token 本会话 ${formatAgentPlanTokens(current)}`;
     const other = formatOther(row);
     lines.push([cost, token, other].filter(Boolean).join(' · '));
   }
