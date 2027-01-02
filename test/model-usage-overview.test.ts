@@ -95,6 +95,7 @@ it('按稳定会话去重并只展示当前与基准两个模型，模型名归�
     [`${hour(now)}|glm-5.4`, tokens(500, 500)],
   ]) });
   f.stats.set('/ark/t1', { tools: 4, contextTokens: 2400, contextWindowTokens: 32000 });
+  f.stats.set('/ark/t2', { tools: 99, contextTokens: 9000, contextWindowTokens: 32000 });
   const overview = readModelUsageOverview('/data', 's1', 'app', {
     'deepseek-v4.1-flash-1214': { factor: '0.6×' }, 'gpt-6.2-sol': { factor: '7×' },
   }, snapshot, now)!;
@@ -114,6 +115,7 @@ it('按稳定会话去重并只展示当前与基准两个模型，模型名归�
   const flash = overview.models[1];
   expect(flash.ideal).toBeCloseTo(1, 6);
   expect(flash.actual.realtime).toBeCloseTo(1, 6);
+  expect(flash.tools).toBe(0);
 });
 
 it('6.2 倍率以 DS 0.6 为基准显示 10.33×，带秒等非倍数单位时不计算理想倍率', () => {

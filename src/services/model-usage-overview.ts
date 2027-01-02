@@ -178,8 +178,8 @@ export function readModelUsageOverview(dir: string, sessionId: string, appId: st
         : lastModel ?? [...modelsInPath][0];
       if (stats && statsModel && aggregates.has(statsModel)) {
         const item = aggregates.get(statsModel)!;
-        item.tools += stats.tools;
         if (row.sessionId === sessionId) {
+          item.tools += stats.tools;
           item.contextTokens = stats.contextTokens;
           item.contextWindow = stats.contextWindowTokens;
         }
