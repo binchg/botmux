@@ -43,8 +43,10 @@ function measure(dir: string, id: string, state: State, locale: string | undefin
   const prices = env ? pricesFor(`${dir}:${session?.larkAppId}`, { ...process.env, ...env }, now) : undefined;
   const cost = stats && resolved && env && (ark || state.runtime?.selection?.executor === 'traex') && state.runtime?.threadId
     ? estimate(prices, resolved.path, now) : undefined;
-  const plan = env && session?.larkAppId ? readByteCloudPlan(session.larkAppId, { ...process.env, ...env }, now, 'cached') : undefined;
-  const overview = env && session?.larkAppId
+  // 只有已回执的 Cx Ark 强弱协同会话展示双模型明细；普通单模型保持原来的简洁统计行。
+  const coordinated = state.runtime?.selection?.planExec === true;
+  const plan = coordinated && env && session?.larkAppId ? readByteCloudPlan(session.larkAppId, { ...process.env, ...env }, now, 'cached') : undefined;
+  const overview = coordinated && env && session?.larkAppId
     ? readModelUsageOverview(dir, id, session.larkAppId, plan?.models, prices, now) : undefined;
   if (overview?.models.length) {
     lines.splice(1, lines.length - 1, ...modelUsageLines(overview));

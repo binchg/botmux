@@ -11,6 +11,7 @@ import * as accounts from '../src/services/company-traex.js';
 import * as plan from '../src/services/session-agent-plan.js';
 import * as bytecloud from '../src/services/bytecloud-agent-plan.js';
 import * as overview from '../src/services/model-usage-overview.js';
+import * as codexTranscript from '../src/services/codex-transcript.js';
 vi.mock('../src/services/session-store.js', () => ({ getSession: () => ({ larkAppId: 'selected', workingDir: '/workspace', createdAt: '2026-11-16T00:00:00Z' }) }));
 beforeEach(() => vi.stubEnv('BOTMUX_BOT_INDEX', '2'));
 afterEach(() => vi.unstubAllEnvs());
@@ -73,7 +74,11 @@ it('真实统计最多每分钟更新，无新测量时不因创建时长变化�
 });
 
 it('读到模型汇总时保留首行运行信息，按模型替换费用与 Token 统计行', () => {
-  const dir = setup(), state = sessionModelStatus(dir, 's');
+  const dir = setup();
+  writeSessionModelRuntime(dir, { sessionId: 's', pid: process.pid, phase: 'completed', threadId: 'native-traex',
+    selection: { executor: 'agent-plan-codex', model: 'deepseek-v4.1-flash-1214', effort: 'low', planExec: true } });
+  const state = sessionModelStatus(dir, 's');
+  vi.spyOn(codexTranscript, 'findCodexRolloutBySessionId').mockReturnValue('/ark-rollout');
   vi.mocked(resolver.resolveSessionTranscriptPath).mockReturnValue({ path: '/native-rollout', kind: 'traex' });
   vi.spyOn(statistics, 'readCodexSessionStatistics').mockReturnValue(sample);
   vi.spyOn(accounts, 'dualCardEnv').mockReturnValue({ BOTMUX_LARK_APP_ID: 'selected' });
@@ -95,4 +100,27 @@ it('读到模型汇总时保留首行运行信息，按模型替换费用与 Tok
   expect(lines[3]).toContain('费用 总 估 $0.0021 / 本会话 估 $0.0021 · Token 总');
   expect(lines).toHaveLength(4);
   expect(lines.join(' ')).not.toContain('创建1秒');
+});
+
+it('普通单模型会话不展示双模型汇总，仍保持原来的简洁费用与统计行', () => {
+  const dir = setup(), state = sessionModelStatus(dir, 's');
+  vi.mocked(resolver.resolveSessionTranscriptPath).mockReturnValue({ path: '/native-rollout', kind: 'traex' });
+  vi.spyOn(statistics, 'readCodexSessionStatistics').mockReturnValue(sample);
+  vi.spyOn(accounts, 'dualCardEnv').mockReturnValue({ BOTMUX_LARK_APP_ID: 'selected' });
+  vi.spyOn(plan, 'pricesFor').mockReturnValue(undefined);
+  const usage = vi.spyOn(overview, 'readModelUsageOverview').mockReturnValue({
+    sessions: 3, generatedAt: 0, hourly: new Map(),
+    models: [{
+      model: 'deepseek-v4.1-flash-1214', label: '4.1 Flash', factor: '0.6×', ideal: 1, sessions: 2,
+      total: { input: 1000, output: 500, cached: 500, created: 0 }, current: { input: 1000, output: 500, cached: 500, created: 0 },
+      totalUsd: 0.0021, currentUsd: 0.0021, totalPriced: true, currentPriced: true, tools: 4,
+      contextTokens: 2400, contextWindow: 32000, actual: { realtime: 1 },
+    }],
+  });
+  const lines = sessionCardStatistics(dir, 's', state, 'zh', 'card', 0);
+  expect(lines).toHaveLength(2);
+  expect(lines[1]).toBe('费用待估 — 0.08亿 90.0% 95次');
+  expect(lines.join(' ')).not.toContain('累计');
+  expect(lines.join(' ')).not.toContain('理想');
+  expect(usage).not.toHaveBeenCalled();
 });
