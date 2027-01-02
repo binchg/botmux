@@ -22,6 +22,26 @@ function plainCat(command: unknown): string[] {
   return parts.flatMap(part => part.split(/[ \t]+/u).slice(1).filter(file => file !== '--'));
 }
 
+/** 核对原命令和每个动作。原生动作可能省略管道和重定向，不能单凭动作名称跳过差异终审。 */
+function readOnlyCommands(command: unknown, actions: JsonObject[]): boolean {
+  if (typeof command !== 'string' || command.length > 8192 || !actions.length || /[\r\n<>$`\\]/u.test(command)) return false;
+  // 还原 CLI 展示 shell 参数时拼接的多段引号，不求值，不执行。
+  const wrapper = /^(?:(?:\/usr)?\/bin\/)?(?:ba|z)?sh -l?c ((?:"[^"]*"|'[^']*')+)$/u.exec(command);
+  const line = wrapper ? wrapper[1].replace(/"([^"]*)"|'([^']*)'/gu, (_, a, b) => a ?? b) : command;
+  const commands = line.trim().split(/\s*(?:;|&&)\s*/u);
+  if (commands.length !== actions.length) return false;
+  return commands.every((part, i) => {
+    const action = actions[i];
+    if (action?.type === 'read') {
+      // sed 只允许打印行号范围，排除 -i、w、e 等有副作用的程序。
+      return /^(?:sed -n (?:'\d+(?:,\d+)?p'|"\d+(?:,\d+)?p"|\d+(?:,\d+)?p)|(?:head|tail) -(?:n )?\d+|cat)(?: +[\p{L}\d_./][\p{L}\d_./-]*)+$/u.test(part);
+    }
+    // 检索只允许普通词或引号内的模式，允许用行数截取结果。成功检索不冒充文件读取回执。
+    return action?.type === 'search'
+      && /^rg (?:-n )?(?:'[^'-][^']*'|"[^"-][^"]*"|[\p{L}\d_.]+)(?: +[\p{L}\d_./][\p{L}\d_./-]*)+(?: *\| *(?:head|tail) -(?:n )?\d+)?$/u.test(part);
+  });
+}
+
 export function recordConfirmedReads(turn: ActiveTurn, item: JsonObject) {
   if (!turn.planCwd || item.type !== 'commandExecution' || item.status !== 'completed' || item.exitCode !== 0) return;
   const reads = turn.confirmedReads ??= new Set();
@@ -34,10 +54,11 @@ export function recordConfirmedReads(turn: ActiveTurn, item: JsonObject) {
     if (turn.planPaths?.has(path) || (dirname(path) === resolve(turn.planCwd!)
       && ![...turn.planPaths ?? []].some(requested => basename(requested) === name))) reads.add(name);
   };
-  for (const action of Array.isArray(item.commandActions) ? item.commandActions : []) {
+  const actions = Array.isArray(item.commandActions) ? item.commandActions : [];
+  for (const action of actions) {
     if (action?.type === 'read') add(action.path);
   }
   const files = plainCat(item.command);
   for (const file of files) add(file);
-  return files.length > 0;
+  return files.length > 0 || readOnlyCommands(item.command, actions);
 }

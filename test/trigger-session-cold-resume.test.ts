@@ -30,6 +30,16 @@ beforeEach(() => {
   mocks.fork.mockImplementation(ds => { ds.worker = { killed: false, exitCode: null, signalCode: null, send: vi.fn() }; });
 });
 describe('explicit trigger session keeps its original thread', () => {
+  it('原话题界面触发的进展不沿用上一条提问，也不泄漏事件原文', async () => {
+    const { ds, req, activeSessions } = fixture({ killed: false, exitCode: null, signalCode: null, send: vi.fn() });
+    ds.session.cliId = 'codex-app';
+    ds.currentTurnTitle = ds.session.currentTurnTitle = '上一次问题';
+    req.envelope.sourceName = '仅供内部使用的事件';
+    req.instruction = '仅供内部使用的指令';
+    await triggerSessionTurn(req, { larkAppId: 'app', activeSessions });
+    expect(ds.currentTurnTitle).toMatch(/^(任务进展|Task progress)$/);
+    expect(ds.session.currentTurnTitle).toBe(ds.currentTurnTitle);
+  });
   it.each([null, { killed: true }])('cold or killed worker resumes original history (%s)', async worker => {
     const { ds, activeSessions, req } = fixture(worker);
     const result = await triggerSessionTurn(req, { larkAppId: 'app', activeSessions });

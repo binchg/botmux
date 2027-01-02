@@ -237,6 +237,11 @@ export async function triggerSessionTurn(
       whiteboardId: ds.session.whiteboardId,
     });
     markSessionActivity(ds);
+    // 已有话题的界面触发没有飞书提问标题。避免沿用上次提问，也不把外部信封或内部指令展示到进度卡。
+    if (req.source.type === 'ui' && ds.session.cliId === 'codex-app'
+      && !req.options?.waitForFinalOutput && !req.options?.asyncReturnSessionId) {
+      ds.currentTurnTitle = ds.session.currentTurnTitle = localeForBot(larkAppId) === 'zh' ? '任务进展' : 'Task progress';
+    }
     rememberLastCliInput(ds, prompt, content);
 
     if (req.options?.waitForFinalOutput) {

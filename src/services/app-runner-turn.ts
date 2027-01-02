@@ -313,7 +313,8 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
     const finalText = (turn.finalText || turn.allAgentText).trim();
     if (pass) {
       pass.usedTools = !!turn.usedTools;
-      pass.onlyReads = !!turn.confirmedReads?.size && !turn.mayWrite && !turn.toolItems?.size;
+      // 成功的只读搜索未必有点名文件。是否写入和能否转交文件名分别核验。
+      pass.onlyReads = !!turn.confirmedReads && !turn.mayWrite && !turn.toolItems?.size;
       pass.confirmedReads = turn.confirmedReads;
       pass.stopped = failed || !!turn.userInterrupted || !!turn.modelSwitchPending || !!turn.providerError;
       if (!pass.stopped) pass.report = turn.finalText.trim();
