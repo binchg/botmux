@@ -3,7 +3,12 @@ import { scanJsonlFromOffset, jsonlFrontierAnchor } from './jsonl-cursor.js';
 import { normalizeCodexAppTimestampMs } from './codex-app-activity.js';
 
 interface Turn { start?: number; end?: number; duration?: number }
+export interface ToolActivity {
+  turnId: string; since: number; lastEvent: number; returned: number; pending: number;
+}
 interface Aggregate {
+  activity?: ToolActivity;
+  pending?: Set<string>;
   offset: number; size: number; mtime: number; inode: number; created?: number;
   turns: Map<string, Turn>; active?: string; tools: Set<string>;
   input?: number; output?: number; cached?: number;
@@ -12,6 +17,7 @@ interface Aggregate {
   anchor?: string;
 }
 export interface CodexSessionStatistics {
+  activity?: ToolActivity;
   createdAtMs?: number; runningMs: number; turns: number; tools: number;
   inputTokens?: number; outputTokens?: number; cachedTokens?: number;
   contextTokens?: number; contextWindowTokens?: number;
@@ -38,7 +44,26 @@ function fold(a: Aggregate, row: any): void {
   // TraeX 原生历史把调用放在 mutation.items；按 call_id 与旧 response_item 统一去重。
   const items = row.type === 'history_mutation' && Array.isArray(p.items) ? p.items : row.type === 'response_item' ? [p] : [];
   for (const item of items) {
-    if (['function_call', 'custom_tool_call'].includes(item?.type) && item.call_id) a.tools.add(String(item.call_id));
+    const active = a.activity;
+    if (['function_call', 'custom_tool_call'].includes(item?.type) && item.call_id) {
+      const id = String(item.call_id);
+      if (active && at && !a.tools.has(id)) {
+        a.pending!.add(id);
+        active.pending = a.pending!.size;
+        active.lastEvent = at;
+      }
+      a.tools.add(id);
+    } else if (active && at && ['function_call_output', 'custom_tool_call_output'].includes(item?.type)
+        && a.pending?.delete(String(item.call_id))) {
+      active.pending = a.pending.size;
+      active.returned++;
+      active.lastEvent = at;
+    } else if (active && at && item?.type === 'message' && item.role === 'assistant'
+        && item.channel !== 'analysis' && item.phase === 'commentary') {
+      // 压缩摘要也可能标成 final_answer。只按公开进展重置计数，轮次结束另看原生终态。
+      active.since = at;
+      active.returned = 0;
+    }
   }
   if (row.type !== 'event_msg') return;
   if (at !== undefined) a.created = Math.min(a.created ?? at, at);
@@ -59,6 +84,10 @@ function fold(a: Aggregate, row: any): void {
     if (typeof id !== 'string') return;
     const t = { ...a.turns.get(id) };
     t.start ??= timestamp(p.started_at) ?? at;
+    if (a.active !== id && t.start) {
+      a.activity = { turnId: id, since: t.start, lastEvent: t.start, returned: 0, pending: 0 };
+      a.pending = new Set();
+    }
     setTurn(a, id, t); a.active = id;
   }
   if (p.type === 'task_complete' || p.type === 'turn_aborted') {
@@ -69,7 +98,7 @@ function fold(a: Aggregate, row: any): void {
     t.end = timestamp(p.completed_at) ?? at;
     t.duration = numeric(p.duration_ms) ?? (t.start !== undefined && t.end !== undefined ? Math.max(0, t.end - t.start) : undefined);
     setTurn(a, id, t);
-    if (a.active === id) a.active = undefined;
+    if (a.active === id) { a.active = undefined; a.activity = undefined; a.pending = undefined; }
   }
 }
 
@@ -99,6 +128,7 @@ export function readCodexSessionStatistics(path: string, now = Date.now(), runni
     const live = running && active?.duration === undefined && active?.start !== undefined;
     const runningMs = a.totalRuntime + (live ? Math.max(0, now - active!.start!) : 0);
     return { createdAtMs: a.created, runningMs, turns: a.completed, tools: a.tools.size,
+      ...(live && a.activity ? { activity: { ...a.activity } } : {}),
       inputTokens: a.input, outputTokens: a.output, cachedTokens: a.cached,
       contextTokens: a.contextTokens, contextWindowTokens: a.contextWindowTokens, incomplete: a.unfinished > (live ? 1 : 0) };
   } catch { return; }

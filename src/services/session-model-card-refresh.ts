@@ -16,6 +16,7 @@ import { sessionAgentPlanNeedsRefresh } from './session-agent-plan.js';
 import { stableAgentPlanRoot } from './agent-plan-provider.js';
 import { notifyWorkdayBudgetCrossing } from './agent-plan-budget-notify.js';
 import { sessionModelStatus } from './session-model-store.js';
+import { checkArkSession } from './ark-session-recovery.js';
 
 const started = new Set<string>();
 const positions = new Map<string, number>();
@@ -101,6 +102,10 @@ export function startSessionModelCardRefresh(appId: string): void {
   setInterval(() => {
     try { refreshSessionModelCards(appId); }
     catch (error) { logger.debug(`Model card refresh deferred: ${error}`); }
+    for (const ds of listActiveSessions()) {
+      try { checkArkSession(config.session.dataDir, appId, ds); }
+      catch (error) { logger.debug(`Ark session check deferred: ${error}`); }
+    }
     void notifyWorkdayBudgetCrossing(appId).catch(() => logger.debug('Workday budget snapshot unavailable'));
   }, 15_000).unref();
 }

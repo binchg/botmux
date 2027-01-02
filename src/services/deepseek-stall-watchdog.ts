@@ -167,7 +167,7 @@ export function startDeepSeekStallWatchdog(options: DeepSeekStallWatchdogOptions
         await requestWithTimeout(client, 'turn/steer', {
           threadId, expectedTurnId: turn.turnId,
           input: userTextInput(kind === 'batch'
-            ? '用户追加已接收。保持最新任务和授权，遵守用户的静默和格式要求。如有新证据，下一次工具前先用普通 commentary 简短报告结果或阻塞，然后继续。不要重做已执行操作。'
+            ? '保持最新任务和授权，遵守用户的静默和格式要求。如有新证据，下一次工具前先用普通 commentary 简短报告结果或阻塞，然后继续。不要重做已执行操作。'
             : kind === 'visible'
             ? deepseekStallVisibleSteerPrompt(options.locale, visibleThresholdMs)
             : deepseekStallSteerPrompt(options.locale, policy.thresholdMs)),

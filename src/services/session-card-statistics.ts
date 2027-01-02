@@ -5,7 +5,7 @@ import { findCodexRolloutBySessionId } from './codex-transcript.js';
 import { getSession } from './session-store.js';
 import { readPlanUsage, sessionModelStatus } from './session-model-store.js';
 import { resolveSessionTranscriptPath } from './transcript-resolver.js';
-import { readCodexSessionStatistics, codexStatisticsText } from './codex-session-statistics.js';
+import { readCodexSessionStatistics, codexStatisticsText, type ToolActivity } from './codex-session-statistics.js';
 import { readSessionCardCustomization } from './session-card-customization.js';
 import { dualCardEnv } from './company-traex.js';
 import { readThreadReferenceCost, type ThreadCost } from './agent-plan-cost.js';
@@ -14,7 +14,7 @@ import { planner } from './plan-exec-mode.js';
 import { pricesFor } from './session-agent-plan.js';
 
 type State = ReturnType<typeof sessionModelStatus>;
-interface Snapshot { lines: string[]; signature: string; nextAt: number; thread: string }
+interface Snapshot { lines: string[]; signature: string; nextAt: number; thread: string; activity?: ToolActivity }
 const snapshots = new Map<string, Snapshot>();
 const keyFor = (dir: string, id: string, locale: string | undefined, card: string) => `${dir}:${id}:${locale ?? 'zh'}:${card}`;
 
@@ -67,10 +67,29 @@ function measure(dir: string, id: string, state: State, locale: string | undefin
   const usage = pair ?? [price, tokens(count)].filter(Boolean).join(' ');
   const lines = codexStatisticsText(stats, session?.createdAt, now, locale === 'en', compact ? usage : undefined).split('\n');
   if (!compact && price) lines[1] = (pair ?? (usd === undefined ? price : '估 ' + price)) + ' ' + lines[1];
-  return { lines, thread: threadKey(state),
+  const activity = ark && state.runnerAlive && state.runtime?.phase === 'running' && /deepseek/i.test(state.runtime.selection?.model ?? '')
+    && stats?.activity?.turnId === state.runtime.turnId ? stats?.activity : undefined;
+  if (activity && now - activity.since >= 60_000 && locale !== 'en') {
+    const waiting = activity.pending ? '等工具返回' + Math.floor((now - activity.lastEvent) / 1000) + '秒' : '';
+    const returned = activity.returned ? '工具已返回' + activity.returned + '次' : '';
+    const hint = waiting || returned;
+    if (hint) lines[0] += ' · ' + hint;
+  }
+  return { lines, thread: threadKey(state), activity,
     signature: stats ? JSON.stringify([resolved?.path, usage, stats.runningMs, stats.tools, stats.inputTokens, stats.outputTokens,
-      stats.cachedTokens, stats.contextTokens, stats.contextWindowTokens]) : '',
+      stats.cachedTokens, stats.contextTokens, stats.contextWindowTokens, activity]) : '',
     nextAt: now + (stats && !usage.includes('费用待估') ? 60_000 : 15_000) };
+}
+
+/** 复用当前即时卡的增量读数，不为静默检查重复扫描历史。 */
+export function sessionCardToolActivity(dir: string, id: string, locale: string, card: string, state: State, now: number) {
+  const snapshot = snapshots.get(keyFor(dir, id, locale, card));
+  return snapshot && snapshot.thread === threadKey(state) && snapshot.nextAt >= now ? snapshot.activity : undefined;
+}
+
+/** 守护进程只复核有当前执行快照的线程，避免每个周期重新读完所有历史会话文件。 */
+export function hasSessionToolActivity(dir: string, id: string, locale: string, card: string) {
+  return !!snapshots.get(keyFor(dir, id, locale, card))?.activity;
 }
 
 /** 同一卡在窗口内复用统计，保留三行布局；空统计不会永久冻结。 */

@@ -60,6 +60,24 @@ async function launch(model = worker.model) {
   return { ctx, calls, emitMarker, queued, steering, event, tool, finish, answer, completion };
 }
 
+it('方舟 DS 没有追加时也在第八次工具后提醒，进展后重新计数', async () => {
+  const f = await launch();
+  for (let i = 0; i < 7; i++) f.tool(i);
+  f.tool(0);
+  expect(f.calls('turn/steer')).toHaveLength(0);
+  f.tool(7);
+  await f.ctx.activeTurn!.steerChain;
+  expect(f.calls('turn/steer')).toHaveLength(1);
+  expect(f.calls('turn/steer')[0].input[0].text).not.toContain('用户追加');
+  await vi.advanceTimersByTimeAsync(16000);
+  f.event('item/completed', { item: { id: 'c', type: 'agentMessage', phase: 'commentary', text: '已确认部分结果' } });
+  for (let i = 8; i < 16; i++) f.tool(i);
+  await f.ctx.activeTurn!.steerChain;
+  expect(f.calls('turn/steer')).toHaveLength(2);
+  expect(f.calls('turn/interrupt')).toHaveLength(0);
+  await f.answer();
+});
+
 it('方舟追问被确认后累计八次独立工具，提醒和计时共用额度，持续执行不中断', async () => {
   expect(readDeepSeekStallPolicy({}, true)).toMatchObject({ thresholdMs: 60000, visibleThresholdMs: 60000, recoveryMs: 180000 });
   const f = await launch();

@@ -25,12 +25,12 @@ export function normalizeAppReplyReminder(content: string): string {
     + content.slice(boundary);
 }
 
-/** 方舟 DS 追问与计时检查共用提醒限额。TraeX 仍走独立的工具批次检查。 */
+/** 方舟 DS 首轮及已确认的追问共用计时提醒限额。追问在途时不向旧任务追加提醒。 */
 export function observeProgressCheckpoint(msg: JsonObject, context: NotificationContext): void {
   const turn = context.activeTurn;
   if (!turn || turn.structuredOutput) return;
-  const ark = context.activeExecutor === 'agent-plan-codex' && turn.onSilentToolBatch && turn.guidanceEpoch > 0
-    && turn.acceptedGuidanceEpoch === turn.guidanceEpoch;
+  const ark = context.activeExecutor === 'agent-plan-codex' && turn.onSilentToolBatch
+    && (turn.guidanceEpoch === 0 || turn.acceptedGuidanceEpoch === turn.guidanceEpoch);
   if (!ark && context.activeExecutor !== 'traex') return;
   if (msg.method !== 'item/completed') return;
   const item = msg.params?.item;
