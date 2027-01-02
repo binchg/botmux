@@ -73,7 +73,7 @@ it('真实统计最多每分钟更新，无新测量时不因创建时长变化�
   expect(sessionCardStatistics(dir, 's', state, 'zh', 'card', 120000)[1]).toBe('189.9K/25% 0.08亿 90.0% 95次');
 });
 
-it('读到模型汇总时保留首行运行信息，按模型替换费用与 Token 统计行', () => {
+it('已确认双模型协同（planExec，简单或复杂任务）展示详细模型统计行', () => {
   const dir = setup();
   writeSessionModelRuntime(dir, { sessionId: 's', pid: process.pid, phase: 'completed', threadId: 'native-traex',
     selection: { executor: 'agent-plan-codex', model: 'deepseek-v4.1-flash-1214', effort: 'low', planExec: true } });
@@ -93,7 +93,9 @@ it('读到模型汇总时保留首行运行信息，按模型替换费用与 Tok
       contextTokens: 2400, contextWindow: 32000, actual: { realtime: 1 },
     }],
   });
+  const usage = vi.spyOn(overview, 'readModelUsageOverview');
   const lines = sessionCardStatistics(dir, 's', state, 'zh', 'card', 0);
+  expect(usage).toHaveBeenCalled();
   expect(lines[0]).toContain('运行1分');
   expect(lines[1]).toBe('累计 1 个会话');
   expect(lines[2]).toContain('6.2 Sol 7× · 累计 1 会话 · 理想 11.67×');
@@ -102,8 +104,15 @@ it('读到模型汇总时保留首行运行信息，按模型替换费用与 Tok
   expect(lines.join(' ')).not.toContain('创建1秒');
 });
 
-it('普通单模型会话不展示双模型汇总，仍保持原来的简洁费用与统计行', () => {
-  const dir = setup(), state = sessionModelStatus(dir, 's');
+it.each([
+  ['模式缺失', undefined],
+  ['模式未知', 'unknown-mode'],
+  ['未确认布尔值', false],
+])('普通单模型（%s）不展示双模型汇总，只保留两行简洁统计', (_name, planExec) => {
+  const dir = setup();
+  writeSessionModelRuntime(dir, { sessionId: 's', pid: process.pid, phase: 'completed', threadId: 'native-traex',
+    selection: { executor: 'traex', model: 'gpt-6.1-sol', effort: 'xhigh', planExec } as any });
+  const state = sessionModelStatus(dir, 's');
   vi.mocked(resolver.resolveSessionTranscriptPath).mockReturnValue({ path: '/native-rollout', kind: 'traex' });
   vi.spyOn(statistics, 'readCodexSessionStatistics').mockReturnValue(sample);
   vi.spyOn(accounts, 'dualCardEnv').mockReturnValue({ BOTMUX_LARK_APP_ID: 'selected' });
@@ -118,8 +127,7 @@ it('普通单模型会话不展示双模型汇总，仍保持原来的简洁费�
     }],
   });
   const lines = sessionCardStatistics(dir, 's', state, 'zh', 'card', 0);
-  expect(lines).toHaveLength(2);
-  expect(lines[1]).toBe('费用待估 — 0.08亿 90.0% 95次');
+  expect(lines).toEqual(['创建不足1分钟 运行1分', '费用待估 — 0.08亿 90.0% 95次']);
   expect(lines.join(' ')).not.toContain('累计');
   expect(lines.join(' ')).not.toContain('理想');
   expect(usage).not.toHaveBeenCalled();
