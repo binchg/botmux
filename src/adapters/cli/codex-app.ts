@@ -92,8 +92,8 @@ export function createCodexAppAdapter(pathOverride?: string): CliAdapter {
     },
 
     completionPattern: undefined,
-    // 只认运行器单独成行的提示符。命令输出、源码和菜单里的箭头不能把运行中任务切到空闲。
-    readyPattern: /(?:^|[\r\n])› ?$/u,
+    // 只认最后一个非空行的独立提示符。tmux 重连会在光标后保留整屏空行，不裁剪供终端回放的原始数据。
+    readyPattern: /(?:^|[\r\n])› ?[\r\n]*$/u,
     // 重连时没有新的终端输出，旧版提示符还可能紧贴上一行。仅在同会话存活且已空闲时
     // 允许 worker 用屏幕末尾的提示符确认空闲，真正重载前仍会检查待处理输入。
     get busyPattern() {

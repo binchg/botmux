@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { makeTurn } from '../src/services/app-runner-protocol.js';
 import { createAssistantProgressEmitter, handleAppNotification, type NotificationContext } from '../src/services/app-runner-events.js';
 import { createCodexAppAdapter } from '../src/adapters/cli/codex-app.js';
+import { IdleDetector } from '../src/utils/idle-detector.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -229,6 +230,24 @@ it('工具输出和源码箭头不结束执行，只识别单独一行的提示�
   expect(ready.test('列表 › 详情')).toBe(false);
   expect(ready.test("process.stdout.write('› ');")).toBe(false);
   expect(ready.test('完成\r\n› ')).toBe(true);
+});
+
+it('重连终端保留光标后面的空白行，仍能识别空闲且不误认旧提示符', () => {
+  vi.useFakeTimers();
+  const detector = new IdleDetector(createCodexAppAdapter()), idle = vi.fn();
+  detector.onIdle(idle);
+  try {
+    const tail = '\r\n'.repeat(30) + '\x1b[21;3H';
+    detector.feed('› \r\n开始任务' + tail);
+    vi.advanceTimersByTime(10000);
+    expect(idle).not.toHaveBeenCalled();
+    detector.feed('完成\r\n›' + tail);
+    vi.advanceTimersByTime(10000);
+    expect(idle).toHaveBeenCalledOnce();
+  } finally {
+    detector.dispose();
+    vi.useRealTimers();
+  }
 });
 
 it('重连旧终端只在已结束且末尾仍有提示符时确认空闲', () => {
