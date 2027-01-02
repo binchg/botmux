@@ -105,10 +105,12 @@ it('首张即时卡不等网络，后台读到真实窗口后只补刷一次', a
   expect(f.read).toHaveBeenCalledOnce();
   expect(sessionCardCodexQuotaNeedsRefresh('/data', 's', 'zh', 'card-a')).toBe(true);
   const rows = sessionModelCardElements('s', 'codex-app', 'zh', 'card-a');
-  expect(rows).toHaveLength(4);
+  // 此用例没有任何线程日志，只补入已到达的额度行，不保留空白统计。
+  expect(rows).toHaveLength(3);
   expect(rows.map(row => row.text.content)).toEqual([
-    expect.stringMatching(/^📁 /), '额度34% 6天3时刷新', expect.stringMatching(/^创建/), expect.any(String),
+    expect.stringMatching(/^📁 /), '额度34% 6天3时刷新', expect.stringMatching(/^创建/),
   ]);
+  expect(JSON.stringify(rows)).not.toContain('运行—');
   expect(rows.every(row => row.text.lines === undefined && !row.text.content.includes('\n'))).toBe(true);
   expect(sessionCardCodexQuotaNeedsRefresh('/data', 's', 'zh', 'card-a')).toBe(false);
   expect(JSON.stringify(sessionModelCardElements('s', 'codex-app', 'zh'))).not.toContain('额度');

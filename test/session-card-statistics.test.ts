@@ -9,7 +9,6 @@ import * as resolver from '../src/services/transcript-resolver.js';
 import * as statistics from '../src/services/codex-session-statistics.js';
 import * as accounts from '../src/services/company-traex.js';
 import * as plan from '../src/services/session-agent-plan.js';
-import * as bytecloud from '../src/services/bytecloud-agent-plan.js';
 import * as overview from '../src/services/model-usage-overview.js';
 import * as codexTranscript from '../src/services/codex-transcript.js';
 vi.mock('../src/services/session-store.js', () => ({ getSession: () => ({ larkAppId: 'selected', workingDir: '/workspace', createdAt: '2026-11-16T00:00:00Z' }) }));
@@ -73,7 +72,7 @@ it('真实统计最多每分钟更新，无新测量时不因创建时长变化�
   expect(sessionCardStatistics(dir, 's', state, 'zh', 'card', 120000)[1]).toBe('189.9K/25% 0.08亿 90.0% 95次');
 });
 
-it('已确认双模型协同（planExec，简单或复杂任务）展示详细模型统计行', () => {
+it('协同只展示当前执行线程的实测统计，不跨话题扫描、不把临时 Sol 标成零', () => {
   const dir = setup();
   writeSessionModelRuntime(dir, { sessionId: 's', pid: process.pid, phase: 'completed', threadId: 'native-traex',
     selection: { executor: 'agent-plan-codex', model: 'deepseek-v4.1-flash-1214', effort: 'low', planExec: true } });
@@ -83,25 +82,13 @@ it('已确认双模型协同（planExec，简单或复杂任务）展示详细�
   vi.spyOn(statistics, 'readCodexSessionStatistics').mockReturnValue(sample);
   vi.spyOn(accounts, 'dualCardEnv').mockReturnValue({ BOTMUX_LARK_APP_ID: 'selected' });
   vi.spyOn(plan, 'pricesFor').mockReturnValue(undefined);
-  vi.spyOn(bytecloud, 'readByteCloudPlan').mockReturnValue(undefined);
-  vi.spyOn(overview, 'readModelUsageOverview').mockReturnValue({
-    sessions: 1, generatedAt: 0, hourly: new Map(),
-    models: [{
-      model: 'gpt-6.2-sol', label: '6.2 Sol', factor: '7×', ideal: 7 / 0.6, sessions: 1,
-      total: { input: 1000, output: 500, cached: 500, created: 0 }, current: { input: 1000, output: 500, cached: 500, created: 0 },
-      totalUsd: 0.0021, currentUsd: 0.0021, totalPriced: true, currentPriced: true, tools: 4,
-      contextTokens: 2400, contextWindow: 32000, actual: { realtime: 1 },
-    }],
-  });
   const usage = vi.spyOn(overview, 'readModelUsageOverview');
   const lines = sessionCardStatistics(dir, 's', state, 'zh', 'card', 0);
-  expect(usage).toHaveBeenCalled();
+  expect(usage).not.toHaveBeenCalled();
+  expect(lines).toHaveLength(2);
   expect(lines[0]).toContain('运行1分');
-  expect(lines[1]).toBe('6.2 Sol 7× · 理想 11.67× · 实际 实时 1.00× / 时 — / 天 —');
-  expect(lines[2]).toBe('估 $0.0021 · Token 0.000015亿 · 上下文 2.4K/8% · 缓存 50.0% · 工具 4次');
-  expect(lines).toHaveLength(3);
-  expect(lines.join(' ')).not.toContain('累计');
-  expect(lines.join(' ')).not.toContain('创建1秒');
+  expect(lines[1]).toBe('执行线程 费用待估 — 0.08亿 90.0% 95次');
+  expect(lines.join(' ')).not.toMatch(/理想|实际|Sol|实时|估 \\$0/);
 });
 
 it.each([

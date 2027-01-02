@@ -10,15 +10,14 @@ import { readSessionCardCustomization } from './session-card-customization.js';
 import { dualCardEnv } from './company-traex.js';
 import { readThreadReferenceCost } from './agent-plan-cost.js';
 import { pricesFor } from './session-agent-plan.js';
-import { readByteCloudPlan } from './bytecloud-agent-plan.js';
-import { modelUsageLines, readModelUsageOverview } from './model-usage-overview.js';
 
 type State = ReturnType<typeof sessionModelStatus>;
 interface Snapshot { lines: string[]; signature: string; nextAt: number; thread: string }
 const snapshots = new Map<string, Snapshot>();
 const keyFor = (dir: string, id: string, locale: string | undefined, card: string) => `${dir}:${id}:${locale ?? 'zh'}:${card}`;
 
-const threadKey = (state: State) => [state.runtime?.selection?.executor, state.runtime?.threadId].join(':');
+const threadKey = (state: State) => [state.runtime?.selection?.executor, state.runtime?.threadId,
+  state.runtime?.selection?.planExec === true, state.runtime?.phase].join(':');
 
 /** 只估算当前 Tx 线程，用量按原始回执分型号计价，不混入订阅和另一执行器的历史。 */
 function estimate(prices: ReturnType<typeof pricesFor>, path: string, now: number) {
@@ -43,18 +42,15 @@ function measure(dir: string, id: string, state: State, locale: string | undefin
   const prices = env ? pricesFor(`${dir}:${session?.larkAppId}`, { ...process.env, ...env }, now) : undefined;
   const cost = stats && resolved && env && (ark || state.runtime?.selection?.executor === 'traex') && state.runtime?.threadId
     ? estimate(prices, resolved.path, now) : undefined;
-  // 只有已回执的 Cx Ark 强弱协同会话展示双模型明细；普通单模型保持原来的简洁统计行。
-  const coordinated = state.runtime?.selection?.planExec === true;
-  const plan = coordinated && env && session?.larkAppId ? readByteCloudPlan(session.larkAppId, { ...process.env, ...env }, now, 'cached') : undefined;
-  const overview = coordinated && env && session?.larkAppId
-    ? readModelUsageOverview(dir, id, session.larkAppId, plan?.models, prices, now) : undefined;
-  if (overview?.models.length) {
-    lines.splice(1, lines.length - 1, ...modelUsageLines(overview));
-  } else if (cost) lines[lines.length - 1] = cost + ' ' + lines[lines.length - 1];
+  // 协同的 Sol 临时线程没有落盘计量。只显示当前执行线程，避免把缺失值标成零或从其它话题拼数。
+  const coordinated = ark && state.runtime?.selection?.planExec === true;
+  if (stats && lines.length > 1) {
+    lines[1] = [coordinated && '执行线程', cost, lines[1]].filter(Boolean).join(' ');
+  }
   return { lines, thread: threadKey(state),
-    signature: stats || overview ? JSON.stringify([resolved?.path, cost, stats?.runningMs, stats?.tools, stats?.inputTokens, stats?.outputTokens,
-      stats?.cachedTokens, stats?.contextTokens, stats?.contextWindowTokens, overview?.models.map(row => [row.model, row.sessions, row.total, row.current, row.totalUsd, row.currentUsd, row.actual, row.tools])]) : '',
-    nextAt: now + (overview || (stats && cost !== '费用待估') ? 60_000 : 15_000) };
+    signature: stats ? JSON.stringify([resolved?.path, cost, stats.runningMs, stats.tools, stats.inputTokens, stats.outputTokens,
+      stats.cachedTokens, stats.contextTokens, stats.contextWindowTokens]) : '',
+    nextAt: now + (stats && cost !== '费用待估' ? 60_000 : 15_000) };
 }
 
 /** 同一卡在窗口内复用统计，保留三行布局；空统计不会永久冻结。 */

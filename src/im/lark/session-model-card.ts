@@ -37,7 +37,10 @@ export function compactCodexModel(value: { executor?: string; model?: string; ef
 
 /** 按目录、额度、时长和统计排布摘要，窄屏保留完整文字。 */
 export function codexSessionCardRows(workingDir: string, model: string, statistics: string[], quota?: string, locale?: Locale, compact = false) {
-  const rows = [`📁 ${workingDir} · ${model}`, ...(quota ? [quota] : []), ...statistics];
+  // 首次计量可能晚于首卡。首卡只显示已有信息，后续由原卡补齐。
+  const measured = locale !== 'en' && !compact && statistics[1] === '— — — —'
+    ? [statistics[0].replace(/ 运行—$/, '')] : statistics;
+  const rows = [`📁 ${workingDir} · ${model}`, ...(quota ? [quota] : []), ...measured];
   if (compact) return [{ tag: 'div', text: { tag: 'plain_text', content: rows.map(line => line === '— — — —'
     ? '上下文 — · 用量 — · 缓存 — · 工具 —' : line).join('\n') } }];
   return rows.map((content, index) => ({ tag: 'div', text: {

@@ -1,18 +1,10 @@
-/** 强弱协同的公开进展：只保留单行、无代码块、无凭据的短摘要。 */
+/** 仅处理执行模型完整的公开进展，保留文件名和行内 Markdown，拒绝代码块、凭据和内部推理。 */
 import { scrubSecrets } from './insight/scrub.js';
 
-const MAX_CHARS = 180;
-
+/** 与单模型一致按完整消息投递，不把长句截断成残缺的 Markdown。 */
 export function planProgressText(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return;
-  const line = raw.replace(/\s+/g, ' ').trim();
-  if (!line || line.includes('`') || /<\/?(?:think|thinking|analysis|reasoning)\b/i.test(line)) return;
-  const text = line.length > MAX_CHARS ? `${line.slice(0, MAX_CHARS - 1).trimEnd()}…` : line;
+  const text = raw.trim();
+  if (!text || text.includes('```') || /<\/?(?:think|thinking|analysis|reasoning)\b/i.test(text)) return;
   return scrubSecrets(text) === text ? text : undefined;
-}
-
-/** 两个模型共用同一格式，方便用户区分当前是哪一路进展。 */
-export function planProgressLine(label: string, raw: unknown): string | undefined {
-  const text = planProgressText(raw);
-  return text ? `Cx ${label} · ${text}` : undefined;
 }

@@ -5,13 +5,13 @@ import { isMissingThreadRolloutError } from './services/app-runner-thread-resume
 import { checkAccountChoice, dualAccount, restoreCompanyMenu } from './services/company-traex.js';
 import { codexStartupBinding, openRunnerThread, type StartupBinding } from './services/app-runner-thread-setup.js';
 import { asError, parseArgs, b64Json, writeLine, prompt, appDeveloperInstructions, connectionNotice } from './services/app-runner-protocol.js';
-import { handleAppServerRequest, handleAppNotification } from './services/app-runner-events.js';
+import { handleAppServerRequest, handleAppNotification, createAssistantProgressEmitter } from './services/app-runner-events.js';
 import { runSingleTurn, type SingleTurnContext } from './services/app-runner-turn.js';
 import { runTurn as continueTurn } from './services/app-runner-continuation.js';
 import { AppRunnerInput } from './services/app-runner-input.js';
 import { SessionModelInput } from './services/session-model-input.js';
-import { planExecCommand, workerLabel } from './services/plan-exec-mode.js';
-import { planProgressLine } from './services/plan-exec-progress.js';
+import { planExecCommand } from './services/plan-exec-mode.js';
+import { handlePlanInput } from './services/plan-exec-input.js';
 import { SessionModelTurnSwitch } from './services/session-model-turn-switch.js';
 import { listCodexAppModels } from './services/codex-app-threads.js';
 import { SharedBotContext } from './services/shared-bot-context.js';
@@ -34,7 +34,6 @@ import { invalidateGlobalConfigCache, readGlobalConfig } from './global-config.j
 import { readSessionModel, readSessionModelRuntime, readSessionExecutor, writeSessionExecutor, writeSessionModelRuntime, rememberSuccessfulRoute, type SessionModelRequest } from './services/session-model-store.js';
 import { switchAppExecutor } from './services/app-runner-executor-switch.js';
 import { codexAppHookTrustIssue } from './services/codex-app-hook-health.js';
-import { isAgentTeamMachineOutput } from './services/agent-team-output-filter.js';
 import { readCodexAuthFileStamp, sameCodexAuthFileStamp } from './services/codex-auth-file.js';
 
 
@@ -123,23 +122,7 @@ let processing = false;
 let currentRequestContent = '';
 let requestReconfigured = false;
 
-/** 每条完整 assistant 消息只投递一次，避免流式分句刷屏和最终答案提前泄露。 */
-function emitCompletedAssistantMessage(turn: ActiveTurn, itemId: string, content: string): void {
-  const text = content.trim();
-  if (!text || turn.emittedProgressItemIds.has(itemId) || isAgentTeamMachineOutput(text)) return;
-  const planExec = !!turn.modelRuntime?.selection?.planExec;
-  const publicText = planExec ? planProgressLine(workerLabel, text) : text;
-  if (!publicText) return;
-  turn.emittedProgressItemIds.add(itemId);
-  if (planExec) turn.planProgressNotify?.();
-  emitMarker('progress', {
-    content: publicText,
-    turnId: turn.turnId,
-    startedAtMs: turn.startedAtMs,
-    updatedAtMs: Date.now(),
-    complete: true,
-  });
-}
+const emitCompletedAssistantMessage = createAssistantProgressEmitter(emitMarker);
 
 function enqueueNextTurn(content: string): void {
   queue.push(content);
@@ -324,10 +307,7 @@ async function replaceCodexAuthClient(initialized?: AppServerClient): Promise<vo
   clientAuthStamp = readCodexAuthFileStamp();
 }
 
-/**
- * Load shared auth at the next turn boundary. Rotating one token must not
- * restart every idle session's app-server at once. Resume the existing thread.
- */
+/** 只在请求边界加载已更新的凭据，保持原线程。 */
 async function reloadCodexAuthIfChanged(turnBoundary = false): Promise<void> {
   if (activeExecutor !== 'codex-app' || activeTurn || !turnBoundary && processing) return;
   if (authReloadInFlight) return authReloadInFlight;
@@ -388,7 +368,7 @@ async function drainQueue(): Promise<void> {
           completedAtMs: Date.now(),
         });
       } finally { requestAbort = undefined; requestReconfigured = false; }
-      prompt();
+      if (!queue.length) prompt();
     }
   } finally {
     processing = false;
@@ -406,7 +386,11 @@ const modelInput = new SessionModelInput({ dataDir: config.session.dataDir, sess
   defaults: () => ({ executor: activeExecutor, model: defaultThreadModel ?? '', effort: defaultThreadEffort ?? 'xhigh', serviceTier: defaultServiceTier }),
   models: executor => mixedPolicy ? Promise.resolve(mixedModels(mixedPolicy)) : executorModels(executor, args.cwd, args.codexBin, process.env, args.traexBin),
   deliver: (content, changed) => {
-    if (processing && dualAccount() && (planExecCommand(content) !== undefined || activeTurn?.modelRuntime?.selection?.planExec)) return enqueueNextTurn(content);
+    if (processing && dualAccount()) {
+      if (planExecCommand(content) !== undefined) return enqueueNextTurn(content);
+      if (!changed && handlePlanInput(requestAbort?.signal, content, activeTurn,
+        interruptActiveTurn, handleUserMessage, modelNotice)) return;
+    }
     // 跨账户只排入新消息，不打断旧任务，也不把旧请求拼给新账户。
     const target = dualAccount() && readSessionModel(config.session.dataDir, args.sessionId)?.executor;
     if (target && target !== activeExecutor) return enqueueNextTurn(content);

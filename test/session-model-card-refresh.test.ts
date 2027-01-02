@@ -6,7 +6,9 @@ const plan = vi.hoisted(() => ({ needs: vi.fn(() => false) }));
 vi.mock('../src/config.js', () => ({ config: { session: { dataDir: '/data' } } }));
 vi.mock('../src/bot-registry.js', () => ({ getBot: () => ({ config: { cliId: 'codex-app', ...f.prefs } }) }));
 vi.mock('../src/i18n/index.js', () => ({ localeForBot: () => 'zh' }));
-vi.mock('../src/im/lark/card-builder.js', () => ({ buildStreamingCard: () => '{}', getCliDisplayName: () => 'Codex App' }));
+const runtime = vi.hoisted(() => vi.fn((): any => ({})));
+vi.mock('../src/services/session-model-store.js', () => ({ sessionModelStatus: runtime }));
+vi.mock('../src/im/lark/card-builder.js', () => ({ buildStreamingCard: (...args: unknown[]) => JSON.stringify({ status: args[5] }), getCliDisplayName: () => 'Codex App' }));
 vi.mock('../src/core/worker-pool.js', () => ({ listActiveSessions: () => f.sessions, scheduleCardPatch: f.patch,
   cardUsageLimit: () => undefined, writableTerminalLinkFor: () => undefined, CARD_POSTING_SENTINEL: '__posting__' }));
 vi.mock('../src/core/terminal-url.js', () => ({ buildTerminalUrl: () => 'http://terminal' }));
@@ -25,6 +27,20 @@ beforeEach(() => {
   f.sessions = []; f.prefs = {}; f.patch.mockClear();
   f.needs.mockReset().mockReturnValue(true); f.statsNeeds.mockReset().mockReturnValue(false);
   plan.needs.mockReset().mockReturnValue(false);
+});
+
+it('运行回执纠正假空闲，不修改已结束、进程退出或限流卡', () => {
+  const running = { phase: 'running', turnId: 'turn' };
+  for (const [alive, phase, screen, expected] of [
+    [true, 'running', 'idle', 'working'], [true, 'completed', 'idle', 'idle'],
+    [false, 'running', 'idle', 'idle'], [true, 'running', 'limited', 'limited'],
+  ]) {
+    f.sessions = [live('s', { lastScreenStatus: screen })];
+    runtime.mockReturnValue({ runnerAlive: alive, runtime: { ...running, phase } });
+    expect(refreshSessionModelCards('selected')).toBe(1);
+    expect(JSON.parse(f.patch.mock.lastCall![1]).status).toBe(expected);
+  }
+  runtime.mockReturnValue({});
 });
 
 it('模型不变时仍可补齐刚出现的真实统计', () => {

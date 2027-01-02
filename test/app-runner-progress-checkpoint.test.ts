@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { makeTurn } from '../src/services/app-runner-protocol.js';
-import { handleAppNotification, type NotificationContext } from '../src/services/app-runner-events.js';
+import { createAssistantProgressEmitter, handleAppNotification, type NotificationContext } from '../src/services/app-runner-events.js';
+import { createCodexAppAdapter } from '../src/adapters/cli/codex-app.js';
 import { normalizeAppReplyReminder } from '../src/services/app-runner-progress-checkpoint.js';
 import { AppRunnerInput } from '../src/services/app-runner-input.js';
 import { deepseekProgressMcp, deepseekProgressText } from '../src/services/deepseek-public-progress.js';
@@ -111,7 +112,7 @@ describe('TraeX 阶段回复检查点', () => {
 });
 
 describe('协同 worker 执行进展', () => {
-  it('只把当前协同轮次的真实工具动作发为公开进展，并去重', () => {
+  it('协同工具和推理事件保留在内部，不逐条变成聊天卡片', () => {
     const turn = makeTurn();
     turn.turnId = 'turn';
     turn.modelRuntime = { sessionId: 's', pid: process.pid, phase: 'running', selection: {
@@ -127,12 +128,15 @@ describe('协同 worker 执行进展', () => {
       commandActions: [{ type: 'search', query: 'foo', path: '/repo/src/a.ts' }] });
     started({ id: 'cmd', type: 'commandExecution', command: 'rg secret .',
       commandActions: [{ type: 'search', query: 'foo', path: '/repo/src/a.ts' }] });
-    expect(emitMarker).toHaveBeenCalledTimes(1);
-    expect(emitMarker.mock.calls[0][0]).toBe('progress');
-    expect(emitMarker.mock.calls[0][1].content).toBe('Cx DS L · 搜索代码：foo · a.ts');
-    expect(emitMarker.mock.calls[0][1].content).not.toContain('secret');
     started({ id: 'thought', type: 'reasoning' });
-    expect(emitMarker).toHaveBeenCalledTimes(1);
+    turn.planCwd = '/repo';
+    for (const [cwd, name, exitCode] of [['/repo', 'math.txt', 0], ['/else', 'other.txt', 0], ['/repo', 'failed.txt', 1]]) {
+      handleAppNotification({ method: 'item/completed', params: { threadId: 'thread', turnId: 'turn',
+        item: { id: name, type: 'commandExecution', status: 'completed', cwd, exitCode,
+          commandActions: [{ type: 'read', path: name }] } } }, context);
+    }
+    expect([...turn.confirmedReads!]).toEqual(['math.txt']);
+    expect(emitMarker).not.toHaveBeenCalled();
   });
 
   it('非 planExec 普通单模型不发送内部工具进展', () => {
@@ -201,4 +205,25 @@ describe('方舟套餐运行回执', () => {
       expect(call(invalid)?.result.isError).toBe(true);
     }
   });
+});
+
+it('工具输出和源码箭头不结束执行，只识别单独一行的提示符', () => {
+  const ready = createCodexAppAdapter().readyPattern!;
+  expect(ready.test('列表 › 详情')).toBe(false);
+  expect(ready.test("process.stdout.write('› ');")).toBe(false);
+  expect(ready.test('完成\r\n› ')).toBe(true);
+});
+
+it.each([false, true])('单模型与协同使用相同正文和去重策略，协同=%s', planExec => {
+  const emitMarker = vi.fn(), onMessage = createAssistantProgressEmitter(emitMarker);
+  const turn = makeTurn();
+  turn.modelRuntime = { selection: { planExec } } as any;
+  const text = '已定位 `app.ts` 的回归，复测通过。';
+  onMessage(turn, 'item', text);
+  onMessage(turn, 'item', text);
+  if (planExec) onMessage(turn, 'hidden', '<think>内部内容</think>');
+  turn.userInterrupted = true;
+  onMessage(turn, 'late', text);
+  expect(emitMarker).toHaveBeenCalledOnce();
+  expect(emitMarker).toHaveBeenCalledWith('progress', expect.objectContaining({ content: text, complete: true }));
 });

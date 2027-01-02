@@ -1,5 +1,15 @@
 /** 定向部署必须绑定准确机器人与 canonical 入口，不能重启其它机器人。 */
 import { expect, it } from 'vitest';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { isolatedDaemonEnv } from '../scripts/lib/deploy-isolated-target.mjs';
+
+it('发布时清理本机方舟子进程目录，保留原生自定义目录和其它机器人的设置', () => {
+  const prior = { CODEX_HOME: join(homedir(), '.botmux', 'providers', 'cli_snow', 'ark-codex'), KEEP: '1' };
+  expect(isolatedDaemonEnv(prior, 'cli_snow')).toEqual({ KEEP: '1' });
+  expect(isolatedDaemonEnv(prior, 'cli_x')).toEqual(prior);
+  expect(isolatedDaemonEnv({ CODEX_HOME: '/custom' }, 'cli_snow').CODEX_HOME).toBe('/custom');
+});
 import { resolveDeployTarget, verifyTargetRestart, resolveDeployTargets, verifyTargetRestarts } from '../scripts/lib/deploy-target.mjs';
 
 /** 最小 PM2 快照，不含凭据与其它环境变量。 */

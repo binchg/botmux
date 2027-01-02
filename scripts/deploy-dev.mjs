@@ -63,6 +63,8 @@ function pm2(args, capture = true) {
   // 发布时访问 GitHub 的临时端口与复用连接不能变成机器人的全局 Git 路由。
   const env = { ...process.env, PM2_HOME: deployPm2Home() };
   delete env.GIT_SSH_COMMAND;
+  // PM2 还会合并调用方环境。方舟任务启动发布时，不能把子进程专用目录注入守护进程。
+  if (/\/\.botmux\/providers\/cli_[a-z0-9]+\/ark-codex\/?$/.test(env.CODEX_HOME ?? '')) delete env.CODEX_HOME;
   return execFileSync(process.execPath, [join(repoRoot, 'node_modules/pm2/bin/pm2'), ...args], {
     cwd: repoRoot, env, encoding: 'utf8', timeout: 30000,
     stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',

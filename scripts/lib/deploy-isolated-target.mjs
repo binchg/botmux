@@ -2,6 +2,14 @@
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { targetReleaseRoot, verifyTargetRestart } from './deploy-target.mjs';
+import { homedir } from 'node:os';
+
+/** 方舟子进程发起部署时不能覆盖原生 Codex 的目录。只清理本机器人派生的目录，保留用户自定义值。 */
+export function isolatedDaemonEnv(prior, appId) {
+  const env = { ...prior };
+  if (env.CODEX_HOME === join(homedir(), '.botmux', 'providers', appId, 'ark-codex')) delete env.CODEX_HOME;
+  return env;
+}
 
 export function stageIsolatedBuild(appId, repoRoot) {
   const root = targetReleaseRoot(appId);
@@ -26,7 +34,7 @@ export function activateIsolatedBuild(release, target, before, pm2) {
   const spec = join(release, '.pm2-switch.config.json');
   // 延续目标 daemon 已有的环境、入口参数及日志配置。凭据只保留在原 PM2 环境和专属文件。
   const run = script => {
-    const env = { ...prior.env };
+    const env = isolatedDaemonEnv(prior.env, target.appId);
     // 清理旧双端部署遗留的临时连接。只按端口复用会误连另一台 Git 服务器，保留用户其它显式设置。
     if (/ControlPath=\/tmp\/botmux-pair-[\w-]+\/cm-%p(?:\s|$)/.test(env.GIT_SSH_COMMAND ?? '')) delete env.GIT_SSH_COMMAND;
     const configuration = { name: target.name, script, args: prior.args, cwd: prior.pm_cwd,

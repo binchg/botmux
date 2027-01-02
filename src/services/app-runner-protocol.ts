@@ -45,7 +45,7 @@ export function displayUserContent(content: string): string {
 }
 
 export function prompt(): void {
-  process.stdout.write('› ');
+  process.stdout.write('\n› ');
 }
 
 /** 终端与模型使用同一执行器身份，恢复原线程时明确说明历史显示范围。 */

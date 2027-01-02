@@ -130,7 +130,7 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
   };
   const outputSchema = agentTeamOutputSchema(content);
   const turn = makeTurn(!!outputSchema);
-  if (pass?.onProgress) turn.planProgressNotify = pass.onProgress;
+  if (pass) turn.planCwd = args.cwd;
   const budgetGuard = planRoot && selectedModel && !outputSchema ? startAppRunnerPlanGuard({ root: planRoot,
     sessionId: args.sessionId, threadId: tid, model: selectedModel, executor: activeExecutor, turn, client, emit: emitMarker }) : undefined;
   turn.modelRuntime = selectedRuntime;
@@ -219,9 +219,12 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
     const packet = preparePlanTurnContext(activeExecutor, args.sessionId, tid, sharedContextPrefix(), handoff);
     const budgetHint = !autoContinue && !outputSchema ? pendingPlanGuard(planRoot, args.sessionId, tid) : undefined;
     const route = outputSchema ? '' : turnRouteHint(activeExecutor, selection.model, selection.effort);
+    // 部分方舟 DS 回包只有一个最终通道，避免模型将首句进展当成整轮答复。
+    const delivery = !pass && !outputSchema && activeExecutor === 'agent-plan-codex' && isDeepSeekModel(selection.model)
+      ? '\n<botmux_reminder>此通道的最后一条消息会直接结束任务。若用户同时要求 commentary 和最终答案，请在同一条消息中给出进展与答案。若最终答案有严格格式，只返回符合该格式的答案。</botmux_reminder>' : '';
     const result = await client.request('turn/start', {
       threadId: tid,
-      input: userTextInput((budgetHint?.text ?? '') + packet.text + route + content),
+      input: userTextInput((budgetHint?.text ?? '') + packet.text + route + content + delivery),
       cwd: args.cwd,
       approvalPolicy: 'never',
       sandboxPolicy: { type: 'dangerFullAccess' },
@@ -229,6 +232,11 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
       ...(outputSchema ? { outputSchema } : {}),
     });
     turn.turnId = result.turn?.id ?? turn.turnId;
+    // 暂停恰好落在 turn/start 往返期间时，拿到真实轮次后补发一次中断，禁止继续终审或修补。
+    if (pass && context.requestAbort?.signal.aborted && turn.turnId && !turn.finished && !turn.userInterrupted) {
+      turn.userInterrupted = true;
+      await client.request('turn/interrupt', { threadId: tid, turnId: turn.turnId });
+    }
     if (activeExecutor === 'traex' && isDeepSeekModel(selection.model)) {
       stallWatchdog = startDeepSeekStallWatchdog({
         turn,
@@ -302,6 +310,8 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
       && !turn.criticalHookFailure && !turn.adaptiveNextModel && !turn.finalText.trim();
     const finalText = (turn.finalText || turn.allAgentText).trim();
     if (pass) {
+      pass.usedTools = !!turn.usedTools;
+      pass.confirmedReads = turn.confirmedReads;
       pass.stopped = failed || !!turn.userInterrupted || !!turn.modelSwitchPending || !!turn.providerError;
       if (!pass.stopped) pass.report = turn.finalText.trim();
       return { turnId: turn.turnId, startedAtMs: turn.startedAtMs };

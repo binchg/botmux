@@ -91,7 +91,8 @@ export function createCodexAppAdapter(pathOverride?: string): CliAdapter {
     },
 
     completionPattern: undefined,
-    readyPattern: /›/,
+    // 只认运行器单独成行的提示符。命令输出、源码和菜单里的箭头不能把运行中任务切到空闲。
+    readyPattern: /(?:^|[\r\n])› ?$/u,
     systemHints: [],
     injectsSessionContext: true,
     altScreen: false,

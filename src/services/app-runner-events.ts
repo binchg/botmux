@@ -1,41 +1,36 @@
 import { observeOutputTokens } from './session-plan-speed.js';
+import { basename, dirname, isAbsolute, resolve } from 'node:path';
 import type { ModelExecutor } from './model-executor.js';
 import { config } from '../config.js';
 import type { AppServerClient } from './app-runner-client.js';
 import type { ActiveTurn, JsonObject } from './app-runner-types.js';
 import { writeLine } from './app-runner-protocol.js';
 import { writeSessionModelRuntime } from './session-model-store.js';
-import { codexAppItemActivity, normalizeCodexAppTimestampMs } from './codex-app-activity.js';
+import { normalizeCodexAppTimestampMs } from './codex-app-activity.js';
 import { codexAppHookFailure } from './codex-app-hook-health.js';
 import { isTraexDailyQuotaExhausted } from './traex-adaptive-model.js';
 import { isCodexAppOutputLimit, isCodexAppRetryLimit429 } from './codex-app-auto-continue.js';
 import { isCodexRefreshTokenRotation } from './codex-app-auth-recovery.js';
 import { observeProgressCheckpoint } from './app-runner-progress-checkpoint.js';
-import { planProgressLine } from './plan-exec-progress.js';
-import { workerLabel } from './plan-exec-mode.js';
+import { isAgentTeamMachineOutput } from './agent-team-output-filter.js';
+import { planProgressText } from './plan-exec-progress.js';
 
-const INTERNAL_PLAN_WORKER_ITEMS = new Set(['reasoning', 'plan']);
-
-/** 协同执行只公开 worker 的实际工具动作，不转发隐藏推理和普通轮次内部事件。 */
-function emitPlanWorkerActivity(activeTurn: ActiveTurn, item: JsonObject, emitMarker: (kind: string, payload: unknown) => void): void {
-  if (!activeTurn.modelRuntime?.selection?.planExec || INTERNAL_PLAN_WORKER_ITEMS.has(String(item?.type))) return;
-  const itemId = String(item?.id ?? '');
-  if (!itemId) return;
-  const key = `activity:${itemId}`;
-  if (activeTurn.emittedProgressItemIds.has(key)) return;
-  const activity = codexAppItemActivity(item, 'started', Date.now());
-  if (!activity) return;
-  const content = planProgressLine(workerLabel, [activity.label, activity.detail].filter(Boolean).join('：'));
-  if (!content) return;
-  activeTurn.emittedProgressItemIds.add(key);
-  activeTurn.planProgressNotify?.();
-  emitMarker('progress', {
-    content,
-    turnId: activeTurn.turnId,
-    startedAtMs: activeTurn.startedAtMs,
-    updatedAtMs: Date.now(),
-    complete: true,
-  });
+/** 只接收助手完整的公开消息。协同沿用单模型的投递与去重，内部动作不转发为聊天消息。 */
+export function createAssistantProgressEmitter(emitMarker: NotificationContext['emitMarker']) {
+  return function emitCompletedAssistantMessage(turn: ActiveTurn, itemId: string, content: string): void {
+    const text = content.trim();
+    if (!text || turn.finished || turn.userInterrupted || turn.emittedProgressItemIds.has(itemId) || isAgentTeamMachineOutput(text)) return;
+    const message = turn.modelRuntime?.selection?.planExec ? planProgressText(text) : text;
+    if (!message) return;
+    turn.emittedProgressItemIds.add(itemId);
+    emitMarker('progress', {
+      content: message,
+      turnId: turn.turnId,
+      startedAtMs: turn.startedAtMs,
+      updatedAtMs: Date.now(),
+      complete: true,
+    });
+  };
 }
 
 /** 每次事件使用当下会话快照，过滤旧线程和已被追问取代的输出。 */
@@ -113,7 +108,23 @@ export function handleAppNotification(msg: JsonObject, context: NotificationCont
   if (msg.method === 'item/started' && /commandExecution|fileChange|ToolCall/.test(params.item?.type ?? '')) {
     (activeTurn.toolItems ??= new Set()).add(String(params.item.id));
   }
-  if (msg.method === 'item/started') emitPlanWorkerActivity(activeTurn, params.item, emitMarker);
+  if (activeTurn.modelRuntime?.selection?.planExec && ['item/started', 'item/completed'].includes(msg.method)
+      && /commandExecution|fileChange|tool|webSearch|image|agentTask/i.test(params.item?.type ?? '')) {
+    activeTurn.usedTools = true;
+    const item = params.item;
+    // 只归纳已成功的读操作，终审不会看到完整路径、命令参数和工具输出。
+    if (msg.method === 'item/completed' && item.type === 'commandExecution' && item.exitCode === 0
+        && item.status === 'completed' && Array.isArray(item.commandActions)) {
+      const reads = activeTurn.confirmedReads ??= new Set();
+      for (const action of item.commandActions) {
+        if (action?.type !== 'read' || typeof action.path !== 'string' || reads.size >= 32) continue;
+        if (!activeTurn.planCwd || (!isAbsolute(action.path) && !isAbsolute(item.cwd ?? ''))) continue;
+        const path = resolve(item.cwd ?? activeTurn.planCwd, action.path);
+        const name = basename(path);
+        if (dirname(path) === resolve(activeTurn.planCwd) && /^[\p{L}\d_][\p{L}\d_.-]{0,99}$/u.test(name)) reads.add(name);
+      }
+    }
+  }
   if (msg.method === 'item/completed') {
     activeTurn.toolItems?.delete(String(params.item?.id));
     activeTurn.modelSwitchCheck?.();
@@ -201,7 +212,7 @@ export function handleAppNotification(msg: JsonObject, context: NotificationCont
       activeTurn.visibleActivityAt = Date.now();
       const completedText = String(item.text ?? activeTurn.itemText.get(itemId) ?? '');
       if (item.phase === 'final_answer') {
-        activeTurn.finalText = String(item.text ?? '');
+        activeTurn.finalText = completedText;
         activeTurn.finalItemId = itemId;
       } else {
         if (!activeTurn.itemText.has(item.id) && item.text) {

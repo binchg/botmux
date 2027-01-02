@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { config } from '../src/config.js';
 import { writeSessionModel, writeSessionModelRuntime, readSessionModel } from '../src/services/session-model-store.js';
-import { sessionModelCardElements, buildSessionModelCard, sessionModelButton } from '../src/im/lark/session-model-card.js';
+import { codexSessionCardRows, sessionModelCardElements, buildSessionModelCard, sessionModelButton } from '../src/im/lark/session-model-card.js';
 import { handleSessionModelAction } from '../src/im/lark/session-model-card-action.js';
 import * as transcriptResolver from '../src/services/transcript-resolver.js';
 import * as statistics from '../src/services/codex-session-statistics.js';
@@ -26,6 +26,12 @@ const context = (option: string, field = 'effort', id = 'session-a'): any => ({ 
   ds: { session: { sessionId: id, cliId: 'codex-app', status: 'active', workingDir: tmpdir() }, larkAppId: 'app', worker: { send: vi.fn() } } });
 
 describe('per-session model control card', () => {
+  it('首卡不堆空横杠，补齐后沿用单模型四行布局', () => {
+    const lines = (stats: string[]) => codexSessionCardRows('项目', 'Cx', stats, '额度', 'zh').map(row => row.text.content);
+    expect(lines(['创建2分 运行—', '— — — —'])).toEqual(['📁 项目 · Cx', '额度', '创建2分']);
+    const full = ['创建2分 运行1分', '估 $1.37 173K/67% 1.55亿 98.3% 1536次'];
+    expect(lines(full)).toEqual(['📁 项目 · Cx', '额度', ...full]);
+  });
   it('shows actual settings separately from pending changes and does not invent missing runtime values', () => {
     const d = temp();
     expect(JSON.stringify(sessionModelCardElements('a', 'codex-app'))).toContain('待回执');

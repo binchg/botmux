@@ -15,6 +15,7 @@ import { prewarmSessionCardCodexQuota, sessionCardCodexQuotaNeedsRefresh } from 
 import { sessionAgentPlanNeedsRefresh } from './session-agent-plan.js';
 import { stableAgentPlanRoot } from './agent-plan-provider.js';
 import { notifyWorkdayBudgetCrossing } from './agent-plan-budget-notify.js';
+import { sessionModelStatus } from './session-model-store.js';
 
 const started = new Set<string>();
 const positions = new Map<string, number>();
@@ -49,9 +50,15 @@ export function refreshSessionModelCards(appId: string, sessionId?: string): num
       && !sessionCardTaskContextNeedsRefresh(config.session.dataDir, ds.session.sessionId, key)
       && !sessionCardCodexQuotaNeedsRefresh(config.session.dataDir, ds.session.sessionId, locale, key)
       && !planChanged) continue;
+    // 旧终端可把工具输出中的箭头误判为空闲。仅在运行器存活且已确认实际轮次时纠正，不覆盖限流等状态。
+    let status = ds.lastScreenStatus ?? 'idle';
+    if (cli === 'codex-app' && status === 'idle') {
+      const state = sessionModelStatus(config.session.dataDir, ds.session.sessionId);
+      if (state.runnerAlive && state.runtime?.phase === 'running' && state.runtime.turnId) status = 'working';
+    }
     const card = buildStreamingCard(ds.session.sessionId, sessionAnchorId(ds), buildTerminalUrl(ds),
       ds.currentTurnTitle || ds.session.title || getCliDisplayName(cli), ds.lastScreenContent ?? '',
-      ds.lastScreenStatus ?? 'idle', cli, ds.displayMode ?? 'hidden', ds.streamCardNonce,
+      status, cli, ds.displayMode ?? 'hidden', ds.streamCardNonce,
       ds.currentImageKey, false, false, locale, cardUsageLimit(ds), writableTerminalLinkFor(ds));
     scheduleCardPatch(ds, card);
     count++;
