@@ -42,7 +42,7 @@ function measure(dir: string, id: string, state: State, locale: string | undefin
   const prices = env ? pricesFor(`${dir}:${session?.larkAppId}`, { ...process.env, ...env }, now) : undefined;
   const cost = stats && resolved && env && (ark || state.runtime?.selection?.executor === 'traex') && state.runtime?.threadId
     ? estimate(prices, resolved.path, now) : undefined;
-  // 协同的 Sol 临时线程没有落盘计量。只显示当前执行线程，避免把缺失值标成零或从其它话题拼数。
+  // 协同只显示当前执行线程，避免把规划线程的缺失值标成零或从其它话题拼数。
   const coordinated = ark && state.runtime?.selection?.planExec === true;
   if (stats && lines.length > 1) {
     lines[1] = [coordinated && '执行线程', cost, lines[1]].filter(Boolean).join(' ');

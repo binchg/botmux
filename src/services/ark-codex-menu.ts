@@ -89,20 +89,31 @@ export async function arkMenu(env: NodeJS.ProcessEnv) {
 }
 
 export function checkArkChoice(choice: ModelSelection, env: NodeJS.ProcessEnv) {
-  if (!binding(env)?.models.includes(choice.model) || !names.has(choice.model) || choice.routingMode !== 'fixed'
+  validateChoice(choice, binding(env));
+}
+
+function validateChoice(choice: ModelSelection, b?: Binding) {
+  if (!b?.models.includes(choice.model) || !names.has(choice.model) || choice.routingMode !== 'fixed'
     || choice.serviceTier === 'priority' || !levels.includes(choice.effort)) throw new Error('Ark 模型或档位不可用');
 }
 
+/** 两个档位必须来自同一次核验的目录。仅向协同层返回机器人与席位的组合摘要。 */
 export async function verifyArkChoice(choice: ModelSelection, env = process.env) {
-  checkArkChoice(choice, env);
-  if (choice.planExec) {
-    if (choice.executor !== worker.executor || choice.model !== worker.model || choice.effort !== worker.effort) throw new Error('协同模型配置无效');
-    await verifyArkChoice(planner, env);
+  const b = binding(env);
+  if (!b) throw new Error('Ark 模型或档位不可用');
+  if (choice.planExec && (choice.executor !== worker.executor || choice.model !== worker.model || choice.effort !== worker.effort)) {
+    throw new Error('协同模型配置无效');
   }
-  const row = (await arkMenu(env)).find(m => m.model === choice.model);
-  if (!row?.supportedReasoningEfforts.some(e => e.reasoningEffort === choice.effort)) {
-    throw new Error(arkMenuNotice(env.BOTMUX_LARK_APP_ID!) ?? 'Ark 席位、代理或档位不可用');
+  const choices = choice.planExec ? [planner, choice] : [choice];
+  for (const selected of choices) validateChoice(selected, b);
+  const menu = await cachedArkMenu(b.appId, JSON.stringify(b), () => probe(b));
+  for (const selected of choices) {
+    const row = menu.find(m => m.model === selected.model);
+    if (!row?.supportedReasoningEfforts.some(e => e.reasoningEffort === selected.effort)) {
+      throw new Error(arkMenuNotice(b.appId) ?? 'Ark 席位、代理或档位不可用');
+    }
   }
+  return createHash('sha256').update(JSON.stringify([b.appId, b.seatHash])).digest('hex');
 }
 
 export function arkMenuLaunch(env: NodeJS.ProcessEnv) {

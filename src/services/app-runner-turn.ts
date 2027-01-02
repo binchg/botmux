@@ -5,6 +5,7 @@ import { watchLiveCodexModel } from './app-runner-live-model.js';
 import type { ActiveTurn, Args, TurnOutcome } from './app-runner-types.js';
 import { coordinatePlan, type PlanPass } from './plan-exec-run.js';
 import { planExecCommand } from './plan-exec-mode.js';
+import { releasePlan } from './plan-exec-pair.js';
 import { asError, displayUserContent, makeTurn, userTextInput, writeLine } from './app-runner-protocol.js';
 import { readSessionModel, readSessionModelRuntime, writeSessionModelRuntime, type ModelSelection, type SessionModelRequest, type SessionModelRuntime } from './session-model-store.js';
 import { readSessionModelDisplay } from './session-model-display.js';
@@ -70,6 +71,7 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
       return coordinatePlan(context, command ?? content, requested,
         (input, phase) => runSingleTurn(context, input, true, attempted, undefined, phase));
     }
+    releasePlan(context);
   }
   try { await ensureExecutor(requested); } catch (error) {
     writeSessionModelRuntime(config.session.dataDir, { sessionId: args.sessionId, pid: process.pid,

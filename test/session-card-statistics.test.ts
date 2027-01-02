@@ -72,7 +72,7 @@ it('真实统计最多每分钟更新，无新测量时不因创建时长变化�
   expect(sessionCardStatistics(dir, 's', state, 'zh', 'card', 120000)[1]).toBe('189.9K/25% 0.08亿 90.0% 95次');
 });
 
-it('协同只展示当前执行线程的实测统计，不跨话题扫描、不把临时 Sol 标成零', () => {
+it('协同只展示当前执行线程的实测统计，不跨话题扫描、不把 Sol 标成零', () => {
   const dir = setup();
   writeSessionModelRuntime(dir, { sessionId: 's', pid: process.pid, phase: 'completed', threadId: 'native-traex',
     selection: { executor: 'agent-plan-codex', model: 'deepseek-v4.1-flash-1214', effort: 'low', planExec: true } });

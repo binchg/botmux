@@ -57,6 +57,17 @@ function write(dir: string, id: string, kind: string, value: unknown): void {
 export const readSessionModel = (dir: string, id: string) => read<SessionModelRequest>(dir, id, 'desired');
 export const desiredModelPath = (dir: string, id: string) => filename(dir, id, 'desired');
 export const readSessionModelRuntime = (dir: string, id: string) => read<SessionModelRuntime>(dir, id, 'runtime');
+/** 协同只保存原生线程引用和校验摘要，不落用户正文、仓库路径、规划和报告。 */
+export interface PlanThreadPair {
+  sessionId: string;
+  execThreadId: string;
+  planThreadId: string;
+  scope: string;
+  turnId: string;
+  continuity: 'live' | 'handoff' | 'new';
+}
+export const readPlanThreadPair = (dir: string, id: string) => read<PlanThreadPair>(dir, id, 'plan-pair');
+export const writePlanThreadPair = (dir: string, pair: PlanThreadPair) => write(dir, pair.sessionId, 'plan-pair', pair);
 /** 仅记录旧运行器的接续命令已派发，不能替代 Codex 的模型回执。每个会话只留最后一次。 */
 type ModelDispatch = Pick<SessionModelRuntime, 'sessionId' | 'pid' | 'threadId' | 'turnId'> & { revision: string };
 export const readModelDispatch = (dir: string, id: string) => read<ModelDispatch>(dir, id, 'dispatch');

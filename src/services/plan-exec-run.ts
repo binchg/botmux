@@ -10,6 +10,7 @@ import { verifyArkChoice } from './ark-codex-menu.js';
 import { arkMenuNotice } from './ark-menu-health.js';
 import { planEvidence } from './plan-exec-evidence.js';
 import { openSol } from './plan-exec-sol.js';
+import { planPair, releasePlan } from './plan-exec-pair.js';
 import { plannerLabel, worker, workerLabel } from './plan-exec-mode.js';
 import { PlanConversation } from './plan-exec-input.js';
 import { requestedPaths } from './plan-exec-reads.js';
@@ -25,7 +26,7 @@ export type PlanPass = {
 };
 const done = '<PLAN_EXECUTE_DONE/>';
 const answer = '<PLAN_EXECUTE_ANSWER/>';
-const outline = '本阶段仅做内部只读规划，规划不属于用户要求的交付物。普通问答只给一句作答约束，切勿扩大任务。工程修改才列文件、符号、边界和验证命令，最多 1200 字，不编造。';
+const outline = '本阶段仅做内部只读规划，规划不属于用户要求的交付物。以本轮需求为准，追问可参考之前的决定，不延续无关任务或上轮的验收输出格式。普通问答只给一句作答约束，切勿扩大任务。工程修改才列文件、符号、边界和验证命令，最多 1200 字，不编造。';
 const execute = '按用户的实际需求和权限执行。规划仅供参考，后续用户补充优先。回答问题时直接给答案，无需改码、编造测试或重复上次任务。需要修改时保留已有改动，完成相应验证。只在有新发现、实际进展或阻塞时用 commentary 发简短进展，不报告内部模型分工和工具流水。最终回复直接给用户所需的结论、必要证据和未完成项。';
 const repairProgress = '仅在确有实质错误时更正一次。先核对已完成操作，不重复外部操作。最终答复仍严格遵守用户原定的行数、格式、范围，不要用审查说明或原文摘抄替代答案。';
 const review = '本阶段只验收本条消息明确列出的用户需求和补充。此前给你的规划指令、清单、内部进展和报告格式都不属于用户需求。'
@@ -71,8 +72,10 @@ export async function coordinatePlan(ctx: SingleTurnContext, task: string, origi
   const question = displayUserContent(task);
   const reads = new Set<string>();
   let sol: Awaited<ReturnType<typeof openSol>> | undefined;
+  let boundExec: string | undefined;
   const pass = async (prompt: string) => {
     check();
+    if (boundExec && boundExec !== ctx.threadId) throw new Error('执行线程已变化');
     const work: PlanPass = { request: frozen, paths: requestedPaths(question + '\n' + conversation.reviewContext()) };
     const result = await run(prompt, work);
     usedTools ||= work.usedTools !== false;
@@ -82,21 +85,31 @@ export async function coordinatePlan(ctx: SingleTurnContext, task: string, origi
     if (work.stopped || !work.report || !turnId) throw new Error('执行未完成');
     report = work.report;
     check();
+    if (!ctx.threadId || (boundExec && boundExec !== ctx.threadId)) throw new Error('执行线程已变化');
+    boundExec = ctx.threadId;
   };
   let conclusion: string;
   try {
     check();
-    await verifyArkChoice(frozen);
+    const account = await verifyArkChoice(frozen);
     check();
     ctx.emitMarker('user', { kind: 'user', content: question, at: start });
     conversation.stage = `${plannerLabel} 只读规划`;
     const evidence = planEvidence(cwd, task);
-    sol = await openSol(ctx.args, signal);
-    const plan = (await sol.ask(outline + '\n用户需求\n' + redactOutboundText(question) + '\n只读线索\n' + evidence.context)).slice(0, 1200);
+    if (!original?.planExec) releasePlan(ctx);
+    const pair = original?.planExec ? await planPair(ctx, dir, original, account, evidence.context) : undefined;
+    sol = pair?.sol ?? await openSol(ctx.args, signal);
+    check();
+    boundExec = pair?.boundExec;
+    const clues = pair?.unchanged && evidence.context
+      ? '只读片段与上次一致，若历史已压缩，不推断缺失的细节。' : evidence.context;
+    const history = pair?.handoff ? '\n上轮可见摘录，仅供参考\n' + redactOutboundText(pair.handoff) : '';
+    const plan = (await sol.ask(outline + history + '\n用户需求\n' + redactOutboundText(question) + '\n只读线索\n' + clues, signal)).slice(0, 1200);
     check();
     conversation.stage = `${workerLabel} 执行`;
     await pass([task, execute, '<plan>\n' + plan + '\n</plan>', conversation.take()].filter(Boolean).join('\n\n'));
     const tid = ctx.threadId;
+    if (!tid) throw new Error('执行线程已变化');
     let repaired = false;
     // 只有新的用户消息才开启下一次问答。模型之间最多一次修补，严禁自动循环复审。
     while (true) {
@@ -111,9 +124,9 @@ export async function coordinatePlan(ctx: SingleTurnContext, task: string, origi
         requestedReads.length ? redactOutboundText('用户点名的下列文件读取成功：' + requestedReads.join('、')) : '', '<report>',
         redactOutboundText(report).slice(0, 12000), '</report>',
         needsDiff ? 'Git 状态与差异' + (diff.incomplete ? '（部分内容省略）' : '') : '本轮无写入工具，无需审核工作区。',
-        needsDiff ? diff.text || '未检测到可读改动' : ''].join('\n'))).trim();
+        needsDiff ? diff.text || '未检测到可读改动' : ''].join('\n'), signal)).trim();
       check();
-      if (!tid || tid !== ctx.threadId) throw new Error('执行线程已变化');
+      if (tid !== ctx.threadId) throw new Error('执行线程已变化');
       // 终审期间收到追问时，旧审查结果已过期，不单发旧报告占用新消息的结论。
       const next = conversation.take();
       if (next) {
@@ -139,6 +152,9 @@ export async function coordinatePlan(ctx: SingleTurnContext, task: string, origi
       }
       break;
     }
+    check();
+    if (tid !== ctx.threadId) throw new Error('执行线程已变化');
+    if (pair?.keep(sol, turnId)) sol = undefined;
   } catch (error) {
     failure = true;
     const reason = signal?.aborted ? '已取消' : readSessionModel(dir, sessionId)?.revision !== original?.revision
