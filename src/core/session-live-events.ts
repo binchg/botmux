@@ -35,6 +35,13 @@ export function appendSessionLiveEvent(
   if (existing >= 0) events[existing] = event;
   else events.push(event);
   ds.liveEvents = events.slice(-MAX_LIVE_EVENTS);
+  // 运行器已给出结论，按最新回执刷新原即时卡，不等待轮询。与结论投递、重试相互独立。
+  if (event.kind === 'assistant_final' && existing < 0 && ds.session.cliId === 'codex-app'
+      && ds.streamCardId && !ds.adoptedFrom) {
+    void import('../services/session-model-card-refresh.js')
+      .then(m => m.requestSessionModelCardRefresh(ds.larkAppId, ds.session.sessionId))
+      .catch(error => logger.debug(`Final card refresh deferred: ${error}`));
+  }
   return ds.liveEvents;
 }
 

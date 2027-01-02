@@ -1,5 +1,7 @@
 /** 卡片补齐必须隔离机器人、绕过正在发出的卡片，并限制单批请求数。 */
 import { beforeEach, expect, it, vi } from 'vitest';
+import { appendSessionLiveEvent } from '../src/core/session-live-events.js';
+vi.mock('../src/services/conversation-history-store.js', () => ({ recordConversationHistory: vi.fn() }));
 const f = vi.hoisted(() => ({ sessions: [] as any[], prefs: {} as any, patch: vi.fn(), needs: vi.fn(() => true), statsNeeds: vi.fn(() => false) }));
 const quota = vi.hoisted(() => ({ needs: vi.fn(() => false), pending: vi.fn() }));
 const plan = vi.hoisted(() => ({ needs: vi.fn(() => false) }));
@@ -43,6 +45,20 @@ it('运行回执纠正假空闲和重连后的假工作状态，不修改进程�
     expect(refreshSessionModelCards('selected')).toBe(1);
     expect(JSON.parse(f.patch.mock.lastCall![1]).status).toBe(expected);
   }
+  runtime.mockReturnValue({});
+});
+
+it.each([false, true])('结论事件只刷新该话题一次，排队时收到下一轮输入 %s', async followUp => {
+  const ds = live('one', { lastScreenStatus: 'working', lastMessageAt: 500, cardPatchInFlight: true });
+  f.sessions = [ds, live('two')];
+  runtime.mockReturnValue({ runnerAlive: true, runtime: { phase: 'completed', updatedAt: new Date(1000).toISOString() } });
+  const event = { id: 'done', kind: 'assistant_final' as const, at: 1000, content: '结论' };
+  appendSessionLiveEvent(ds, event);
+  appendSessionLiveEvent(ds, event);
+  if (followUp) ds.lastMessageAt = 2000;
+  await vi.dynamicImportSettled();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  expect(f.patch).toHaveBeenCalledExactlyOnceWith(ds, JSON.stringify({ status: followUp ? 'working' : 'idle' }));
   runtime.mockReturnValue({});
 });
 

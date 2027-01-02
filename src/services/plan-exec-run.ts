@@ -32,6 +32,7 @@ const done = '<PLAN_EXECUTE_DONE/>';
 const answer = '<PLAN_EXECUTE_ANSWER/>';
 const outline = '本阶段仅做内部只读规划，规划不属于用户要求的交付物。以本轮需求为准，追问可参考之前的决定，不延续无关任务或上轮的验收输出格式。普通问答只给一句作答约束，切勿扩大任务。工程修改才列文件、符号、边界和验证命令，最多 1200 字，不编造。';
 const execute = '按用户的实际需求和权限执行。规划仅供参考，后续用户补充优先。回答问题时直接给答案，无需改码、编造测试或重复上次任务。需要修改时保留已有改动，完成相应验证。'
+  + '在用户允许且输出能完整读取时，将相互独立的只读查询合并到一次工具调用，分别核对结果。写入、前后依赖或要求逐项确认的步骤仍按顺序执行。'
   + '简单问答直接给结论。需要分步核查或分批跑测时，第一项有可核验结果后，先用独立 commentary 给用户一句已确认的发现，再继续下一步。后续只在取得新结果或遇到具体阻塞时更新。'
   + '遵守用户对静默和格式的要求。不要展示内部规划、推理、命令或逐项工具流水。进展不能代替最终答复。最终直接给出结论、必要证据和未完成项。';
 const repairProgress = '仅在确有实质错误时更正一次。先核对已完成操作，不重复外部操作。已单独输出的进展不写入结论。最终答复仍严格遵守用户原定的行数、格式、范围，不要用审查说明或原文摘抄替代答案。';
@@ -121,10 +122,11 @@ export async function coordinatePlan(ctx: SingleTurnContext, task: string, origi
     conversation.stage = `${plannerLabel} 只读规划`;
     const evidence = planEvidence(cwd, task);
     if (!original?.planExec) releasePlan(ctx);
-    const pair = original?.planExec ? await planPair(ctx, dir, original, account, evidence.context) : undefined;
+    const pair = original?.planExec ? await planPair(ctx, dir, original, account, evidence.context, signal) : undefined;
     sol = pair?.sol ?? await openSol(ctx.args, signal);
     check();
     boundExec = pair?.boundExec;
+    if (boundExec && boundExec !== ctx.threadId) throw new Error('执行线程已变化');
     const clues = pair?.unchanged && evidence.context
       ? '只读片段与上次一致，若历史已压缩，不推断缺失的细节。' : evidence.context;
     const history = pair?.handoff ? '\n上轮可见摘录，仅供参考\n' + redactOutboundText(pair.handoff) : '';

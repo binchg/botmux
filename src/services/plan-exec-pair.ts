@@ -4,7 +4,7 @@ import { realpathSync } from 'node:fs';
 import { compactPlanHandoff } from './agent-plan-context.js';
 import type { SingleTurnContext } from './app-runner-turn.js';
 import { planner, worker } from './plan-exec-mode.js';
-import type { openSol } from './plan-exec-sol.js';
+import { openSol } from './plan-exec-sol.js';
 import { executorHandoff } from './session-executor-handoff.js';
 import { readPlanThreadPair, writePlanThreadPair, type SessionModelRequest } from './session-model-store.js';
 
@@ -36,7 +36,8 @@ async function previousExchange(ctx: SingleTurnContext, threadId: string, turnId
   } catch { return ''; }
 }
 
-export async function planPair(ctx: SingleTurnContext, dir: string, selection: SessionModelRequest, account: string, context: string) {
+export async function planPair(ctx: SingleTurnContext, dir: string, selection: SessionModelRequest, account: string,
+  context: string, signal?: AbortSignal) {
   const { sessionId, revision } = selection;
   const root = realpathSync(ctx.args.cwd);
   const exec = ctx.activeExecutor === worker.executor ? ctx.threadId : undefined;
@@ -48,17 +49,20 @@ export async function planPair(ctx: SingleTurnContext, dir: string, selection: S
   else releasePlan(ctx);
 
   // 只使用本话题、同一选模版本和席位的原执行线程。没有绑定时绝不猜测最近的历史。
-  let handoff = '';
+  let previous: Promise<string> | undefined;
   if (!current && nativeId(exec)) {
     try {
       const saved = readPlanThreadPair(dir, sessionId);
       if (saved && saved.execThreadId === exec && saved.scope === scope(exec) && nativeId(saved.turnId)) {
-        handoff = await previousExchange(ctx, exec, saved.turnId);
+        previous = previousExchange(ctx, exec, saved.turnId);
       }
     } catch { /* 历史不可用时由 DS 自行接续，不转交任何未经核实的旧消息。 */ }
   }
+  // 冷启动时并行读取 DS 摘录和建立空白只读线程。两者就绪且调用方复核绑定后才能发出规划请求。
+  const sol = current?.sol ?? await openSol(ctx.args, signal);
+  const handoff = previous ? await previous : '';
   return {
-    sol: current?.sol, handoff, unchanged: current?.contextHash === contextHash,
+    sol, handoff, unchanged: current?.contextHash === contextHash,
     boundExec: current || handoff ? exec : undefined,
     keep(sol: Sol, turnId?: string): boolean {
       const tid = ctx.threadId;

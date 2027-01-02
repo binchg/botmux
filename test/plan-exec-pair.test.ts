@@ -166,6 +166,39 @@ it.each([true, false])('重启只交接最后一个已确认轮次的公开问�
   });
 });
 
+it.each([false, true])('重连时并行启动 Sol 和读取 DS，交接前不发起规划，期间切换执行线程 %s', async changed => {
+  await turn();
+  const prior = readPlanThreadPair(dir, sid)!;
+  releasePlan(ctx);
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  history.mockImplementationOnce(async () => {
+    await pending;
+    return { data: [{ id: prior.turnId, status: 'completed', items: [
+      { type: 'agentMessage', phase: 'final_answer', text: '前轮答复' },
+    ] }] };
+  });
+  const next = turn();
+  try {
+    await vi.waitFor(() => expect(clients[1]?.request).toHaveBeenCalledWith('thread/start', expect.anything(), 12000));
+    expect(history).toHaveBeenCalledOnce();
+    expect(clients[1].prompts).toHaveLength(0);
+    expect(run).toHaveBeenCalledOnce();
+    if (changed) ctx.threadId = randomUUID();
+  } finally {
+    finish();
+    await next;
+  }
+  if (changed) {
+    expect(clients[1].prompts).toHaveLength(0);
+    expect(clients[1].close).toHaveBeenCalledOnce();
+    expect(run).toHaveBeenCalledOnce();
+  } else {
+    expect(clients[1].prompts[0]).toContain('前轮答复');
+    expect(run).toHaveBeenCalledTimes(2);
+  }
+});
+
 it('单次命令结束即关闭 Sol，不建立话题绑定', async () => {
   await turn(false);
   await turn(false);
