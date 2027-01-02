@@ -15,10 +15,11 @@ export function requestedPaths(text: string): Set<string> {
 /** 多文件 cat 有时只提供一条 unknown 动作。只接受纯文件列表，不推断管道、变量或复合命令。 */
 function plainCat(command: unknown): string[] {
   if (typeof command !== 'string' || command.length > 8192) return [];
-  const shell = /^(?:\/bin\/)?(?:ba|z)?sh -l?c (['"])(.*)\1$/u.exec(command);
+  const shell = /^(?:(?:\/usr)?\/bin\/)?(?:ba|z)?sh -l?c (['"])(.*)\1$/u.exec(command);
   const line = (shell?.[2] ?? command).trim();
-  if (!/^(?:\/bin\/)?cat(?:[ \t]+--)?(?:[ \t]+[\p{L}\d_.\/][\p{L}\d_.\/-]*)+$/u.test(line)) return [];
-  return line.split(/[ \t]+/u).slice(1).filter(file => file !== '--');
+  const parts = line.split(/\s*&&\s*/u);
+  if (!parts.every(part => /^(?:\/bin\/)?cat(?:[ \t]+--)?(?:[ \t]+[\p{L}\d_.\/][\p{L}\d_.\/-]*)+$/u.test(part))) return [];
+  return parts.flatMap(part => part.split(/[ \t]+/u).slice(1).filter(file => file !== '--'));
 }
 
 export function recordConfirmedReads(turn: ActiveTurn, item: JsonObject) {
@@ -36,5 +37,7 @@ export function recordConfirmedReads(turn: ActiveTurn, item: JsonObject) {
   for (const action of Array.isArray(item.commandActions) ? item.commandActions : []) {
     if (action?.type === 'read') add(action.path);
   }
-  for (const file of plainCat(item.command)) add(file);
+  const files = plainCat(item.command);
+  for (const file of files) add(file);
+  return files.length > 0;
 }

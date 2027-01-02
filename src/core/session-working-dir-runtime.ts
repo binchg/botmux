@@ -1,5 +1,6 @@
 import { forkWorker, killWorker } from './worker-pool.js';
 import { sendInputWithSessionWorkingDir } from './session-working-dir.js';
+import { requestSessionModelCardRefresh } from '../services/session-model-card-refresh.js';
 import type { DaemonToWorker } from '../types.js';
 import type { DaemonSession } from './types.js';
 
@@ -69,4 +70,8 @@ export async function sendSessionInput(live: DaemonSession, message: SessionInpu
     start: (session, input) => forkWorker(session, input.content, session.hasHistory, input.turnId),
     send: sendWorkingDirInput,
   });
+  // 已有话题的内部触发也要在交付输入后更新原卡，不必等执行模型第一次输出。
+  if (live.streamCardId && live.larkAppId && live.session.cliId === 'codex-app' && live.lastScreenStatus === 'working') {
+    requestSessionModelCardRefresh(live.larkAppId, live.session.sessionId);
+  }
 }

@@ -46,6 +46,14 @@ it('运行回执纠正假空闲和重连后的假工作状态，不修改进程�
   runtime.mockReturnValue({});
 });
 
+it('刚接收的输入更新工作状态，不能使用上一轮的结束回执覆盖', () => {
+  f.sessions = [live('s', { lastScreenStatus: 'working', lastMessageAt: 2000 })];
+  runtime.mockReturnValue({ runnerAlive: true, runtime: { phase: 'completed', updatedAt: new Date(1000).toISOString() } });
+  refreshSessionModelCards('selected', 's');
+  expect(JSON.parse(f.patch.mock.lastCall![1]).status).toBe('working');
+  runtime.mockReturnValue({});
+});
+
 it('模型不变时仍可补齐刚出现的真实统计', () => {
   f.sessions = [live('statistics')]; f.needs.mockReturnValue(false); f.statsNeeds.mockReturnValue(true);
   expect(refreshSessionModelCards('selected')).toBe(1);

@@ -124,10 +124,12 @@ describe('协同 worker 执行进展', () => {
     turn.planPaths = requestedPaths('核对 /release/version.json 和 /repo/docs/notes.md 。');
     const cmd = { type: 'commandExecution', status: 'completed', cwd: '/repo', exitCode: 0 };
     recordConfirmedReads(turn, { ...cmd, command: 'cat /repo/version.json /else/notes.md' });
-    recordConfirmedReads(turn, { ...cmd, command: 'cat /release/version.json | head' });
+    expect(recordConfirmedReads(turn, { ...cmd, command: 'cat /release/version.json | head' })).toBe(false);
+    expect(recordConfirmedReads(turn, { ...cmd, command: 'cat /release/version.json && touch x' })).toBe(false);
     recordConfirmedReads(turn, { ...cmd, command: 'cat /repo/docs/notes.md', exitCode: 1 });
     expect([...turn.confirmedReads!]).toEqual([]);
-    recordConfirmedReads(turn, { ...cmd, command: "/bin/zsh -lc 'cat /release/version.json /repo/docs/notes.md'" });
+    expect(recordConfirmedReads(turn, { ...cmd, command: "/bin/zsh -lc 'cat /release/version.json /repo/docs/notes.md'" })).toBe(true);
+    expect(recordConfirmedReads(turn, { ...cmd, command: "/usr/bin/zsh -lc 'cat /release/version.json'" })).toBe(true);
     expect([...turn.confirmedReads!]).toEqual(['version.json', 'notes.md']);
   });
   it('协同工具和推理事件保留在内部，不逐条变成聊天卡片', () => {

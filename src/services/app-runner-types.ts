@@ -63,6 +63,7 @@ export interface ActiveTurn {
   toolItems?: Set<string>;
   /** 即使工具已经结束也保留本轮曾执行的事实，避免终审代写工具执行报告。 */
   usedTools?: boolean;
+  mayWrite?: boolean;
   /** 对照执行目录，只记录已成功的结构化读取动作，不保存原始命令和输出。 */
   planCwd?: string;
   planPaths?: Set<string>;

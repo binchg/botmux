@@ -55,7 +55,9 @@ export function refreshSessionModelCards(appId: string, sessionId?: string): num
     if (cli === 'codex-app' && (status === 'idle' || status === 'working' || status === 'starting')) {
       const state = sessionModelStatus(config.session.dataDir, ds.session.sessionId);
       if (state.runnerAlive && state.runtime?.phase === 'running' && state.runtime.turnId) status = 'working';
-      if (state.runnerAlive && (state.runtime?.phase === 'completed' || state.runtime?.phase === 'ready')) status = 'idle';
+      // 本轮输入已交给执行器，旧回执不能把规划中的任务切回等待输入。
+      const submitted = status === 'working' && ds.lastMessageAt > Date.parse(state.runtime?.updatedAt ?? '');
+      if (!submitted && state.runnerAlive && (state.runtime?.phase === 'completed' || state.runtime?.phase === 'ready')) status = 'idle';
     }
     const card = buildStreamingCard(ds.session.sessionId, sessionAnchorId(ds), buildTerminalUrl(ds),
       ds.currentTurnTitle || ds.session.title || getCliDisplayName(cli), ds.lastScreenContent ?? '',

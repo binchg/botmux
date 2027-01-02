@@ -19,6 +19,7 @@ export type PlanPass = {
   report?: string;
   stopped?: boolean;
   usedTools?: boolean;
+  onlyReads?: boolean;
   confirmedReads?: Set<string>;
   paths?: Set<string>;
 };
@@ -66,7 +67,7 @@ export async function coordinatePlan(ctx: SingleTurnContext, task: string, origi
     if (readSessionModel(dir, sessionId)?.revision !== original?.revision) throw new Error('选择已切换');
   };
   const conversation = new PlanConversation(signal, () => readSessionModel(dir, sessionId)?.revision === original?.revision);
-  let turnId: string | undefined, report = '', failure = false, usedTools = false;
+  let turnId: string | undefined, report = '', failure = false, usedTools = false, needsDiff = false;
   const question = displayUserContent(task);
   const reads = new Set<string>();
   let sol: Awaited<ReturnType<typeof openSol>> | undefined;
@@ -75,6 +76,7 @@ export async function coordinatePlan(ctx: SingleTurnContext, task: string, origi
     const work: PlanPass = { request: frozen, paths: requestedPaths(question + '\n' + conversation.reviewContext()) };
     const result = await run(prompt, work);
     usedTools ||= work.usedTools !== false;
+    needsDiff ||= work.usedTools !== false && work.onlyReads !== true;
     for (const name of work.confirmedReads ?? []) reads.add(name);
     turnId = result.turnId;
     if (work.stopped || !work.report || !turnId) throw new Error('执行未完成');
@@ -99,7 +101,8 @@ export async function coordinatePlan(ctx: SingleTurnContext, task: string, origi
     // 只有新的用户消息才开启下一次问答。模型之间最多一次修补，严禁自动循环复审。
     while (true) {
       check();
-      const diff = evidence.review();
+      // 问答和全程只有已确认读取的任务不审仓库里其它会话的改动。未知工具或任一可写操作仍走完整检查。
+      const diff = needsDiff ? evidence.review() : { text: '', incomplete: false, files: 0 };
       conversation.stage = `${plannerLabel} 终审`;
       const canAnswer = !usedTools && !diff.incomplete && !diff.files;
       const requestedReads = [...reads].filter(name => question.includes(name) || conversation.reviewContext().includes(name));
@@ -107,7 +110,8 @@ export async function coordinatePlan(ctx: SingleTurnContext, task: string, origi
         redactOutboundText(conversation.reviewContext()),
         requestedReads.length ? redactOutboundText('用户点名的下列文件读取成功：' + requestedReads.join('、')) : '', '<report>',
         redactOutboundText(report).slice(0, 12000), '</report>',
-        'Git 状态与差异' + (diff.incomplete ? '（部分内容省略）' : ''), diff.text || '未检测到可读改动'].join('\n'))).trim();
+        needsDiff ? 'Git 状态与差异' + (diff.incomplete ? '（部分内容省略）' : '') : '本轮无写入工具，无需审核工作区。',
+        needsDiff ? diff.text || '未检测到可读改动' : ''].join('\n'))).trim();
       check();
       if (!tid || tid !== ctx.threadId) throw new Error('执行线程已变化');
       // 终审期间收到追问时，旧审查结果已过期，不单发旧报告占用新消息的结论。

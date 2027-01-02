@@ -111,7 +111,8 @@ export function handleAppNotification(msg: JsonObject, context: NotificationCont
   if (activeTurn.modelRuntime?.selection?.planExec && ['item/started', 'item/completed'].includes(msg.method)
       && /commandExecution|fileChange|tool|webSearch|image|agentTask/i.test(params.item?.type ?? '')) {
     activeTurn.usedTools = true;
-    if (msg.method === 'item/completed') recordConfirmedReads(activeTurn, params.item);
+    if (params.item.type !== 'commandExecution') activeTurn.mayWrite = true;
+    if (msg.method === 'item/completed' && !recordConfirmedReads(activeTurn, params.item)) activeTurn.mayWrite = true;
   }
   if (msg.method === 'item/completed') {
     activeTurn.toolItems?.delete(String(params.item?.id));

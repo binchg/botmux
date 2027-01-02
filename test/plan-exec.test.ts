@@ -178,6 +178,18 @@ it('工具任务只向终审提供点名文件的读取回执，不允许改写�
   expect(f.finals()).toEqual(['math.txt 27 + 15 = 42']);
 });
 
+it.each([true, false])('已有不可审文件不干扰纯读取，可能写入时仍提示不完整，纯读=%s', async onlyReads => {
+  write('private.log', 'unrelated');
+  const f = fixture('<PLAN_EXECUTE_DONE/>');
+  f.run.mockImplementationOnce(async (_prompt, pass) => {
+    Object.assign(pass, { usedTools: true, onlyReads, report: '原话题自测\n版本\n结果', confirmedReads: new Set(['math.ts']) });
+    return { startedAtMs: 1, turnId: 'exec' };
+  });
+  await coordinatePlan(f.ctx, '核对 math.ts', writeSessionModel(dir, id, combo), f.run);
+  if (onlyReads) expect(f.finals()).toEqual(['原话题自测\n版本\n结果']);
+  else expect(f.finals()[0]).toContain('部分文件未审');
+});
+
 it('规划静默两分钟也不发送心跳、阶段或重复结论', async () => {
   vi.useFakeTimers();
   const f = fixture('');
