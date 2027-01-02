@@ -206,8 +206,8 @@ it('模型长时间静默时每 30 秒发送已确认状态，不编造步骤', 
   const pending = coordinatePlan(f.ctx, '修复', writeSessionModel(dir, id, combo), f.run);
   await vi.advanceTimersByTimeAsync(30_000);
   const beats = () => f.ctx.emitMarker.mock.calls.filter(([kind, data]) => kind === 'progress'
-    && String(data.content).includes('只读规划中'));
-  expect(beats().map(([, data]) => data.content)).toContain('Cx Ark · Sol High · 只读规划中，已运行约 1 分钟。');
+    && String(data.content).includes('只读规划尚无新进展'));
+  expect(beats().map(([, data]) => data.content)).toContain('Cx Ark · Sol High · 只读规划尚无新进展，等待模型返回（约 1 分钟）。');
   await vi.advanceTimersByTimeAsync(30_000);
   expect(beats()).toHaveLength(2);
   releasePlan('计划');

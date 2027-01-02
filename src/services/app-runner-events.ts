@@ -5,12 +5,38 @@ import type { AppServerClient } from './app-runner-client.js';
 import type { ActiveTurn, JsonObject } from './app-runner-types.js';
 import { writeLine } from './app-runner-protocol.js';
 import { writeSessionModelRuntime } from './session-model-store.js';
-import { normalizeCodexAppTimestampMs } from './codex-app-activity.js';
+import { codexAppItemActivity, normalizeCodexAppTimestampMs } from './codex-app-activity.js';
 import { codexAppHookFailure } from './codex-app-hook-health.js';
 import { isTraexDailyQuotaExhausted } from './traex-adaptive-model.js';
 import { isCodexAppOutputLimit, isCodexAppRetryLimit429 } from './codex-app-auto-continue.js';
 import { isCodexRefreshTokenRotation } from './codex-app-auth-recovery.js';
 import { observeProgressCheckpoint } from './app-runner-progress-checkpoint.js';
+import { planProgressLine } from './plan-exec-progress.js';
+import { workerLabel } from './plan-exec-mode.js';
+
+const INTERNAL_PLAN_WORKER_ITEMS = new Set(['reasoning', 'plan']);
+
+/** 协同执行只公开 worker 的实际工具动作，不转发隐藏推理和普通轮次内部事件。 */
+function emitPlanWorkerActivity(activeTurn: ActiveTurn, item: JsonObject, emitMarker: (kind: string, payload: unknown) => void): void {
+  if (!activeTurn.modelRuntime?.selection?.planExec || INTERNAL_PLAN_WORKER_ITEMS.has(String(item?.type))) return;
+  const itemId = String(item?.id ?? '');
+  if (!itemId) return;
+  const key = `activity:${itemId}`;
+  if (activeTurn.emittedProgressItemIds.has(key)) return;
+  const activity = codexAppItemActivity(item, 'started', Date.now());
+  if (!activity) return;
+  const content = planProgressLine(workerLabel, [activity.label, activity.detail].filter(Boolean).join('：'));
+  if (!content) return;
+  activeTurn.emittedProgressItemIds.add(key);
+  activeTurn.planProgressNotify?.();
+  emitMarker('progress', {
+    content,
+    turnId: activeTurn.turnId,
+    startedAtMs: activeTurn.startedAtMs,
+    updatedAtMs: Date.now(),
+    complete: true,
+  });
+}
 
 /** 每次事件使用当下会话快照，过滤旧线程和已被追问取代的输出。 */
 export interface NotificationContext {
@@ -87,6 +113,7 @@ export function handleAppNotification(msg: JsonObject, context: NotificationCont
   if (msg.method === 'item/started' && /commandExecution|fileChange|ToolCall/.test(params.item?.type ?? '')) {
     (activeTurn.toolItems ??= new Set()).add(String(params.item.id));
   }
+  if (msg.method === 'item/started') emitPlanWorkerActivity(activeTurn, params.item, emitMarker);
   if (msg.method === 'item/completed') {
     activeTurn.toolItems?.delete(String(params.item?.id));
     activeTurn.modelSwitchCheck?.();

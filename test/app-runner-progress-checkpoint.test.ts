@@ -110,6 +110,43 @@ describe('TraeX 阶段回复检查点', () => {
   });
 });
 
+describe('协同 worker 执行进展', () => {
+  it('只把当前协同轮次的真实工具动作发为公开进展，并去重', () => {
+    const turn = makeTurn();
+    turn.turnId = 'turn';
+    turn.modelRuntime = { sessionId: 's', pid: process.pid, phase: 'running', selection: {
+      executor: 'agent-plan-codex', model: 'deepseek-v4.1-flash-1214', effort: 'low', planExec: true,
+    } } as any;
+    const emitMarker = vi.fn();
+    const context: NotificationContext = { activeTurn: turn, threadId: 'thread', activeExecutor: 'agent-plan-codex',
+      client: { request: vi.fn() } as any, flushSteers: vi.fn(), emitMarker, emitCompletedAssistantMessage: vi.fn() };
+    const started = (item: Record<string, unknown>) => handleAppNotification({
+      method: 'item/started', params: { threadId: 'thread', turnId: 'turn', item },
+    }, context);
+    started({ id: 'cmd', type: 'commandExecution', command: 'rg secret .',
+      commandActions: [{ type: 'search', query: 'foo', path: '/repo/src/a.ts' }] });
+    started({ id: 'cmd', type: 'commandExecution', command: 'rg secret .',
+      commandActions: [{ type: 'search', query: 'foo', path: '/repo/src/a.ts' }] });
+    expect(emitMarker).toHaveBeenCalledTimes(1);
+    expect(emitMarker.mock.calls[0][0]).toBe('progress');
+    expect(emitMarker.mock.calls[0][1].content).toBe('Cx Ark · DeepSeek 1214 Low · 搜索代码：foo · a.ts');
+    expect(emitMarker.mock.calls[0][1].content).not.toContain('secret');
+    started({ id: 'thought', type: 'reasoning' });
+    expect(emitMarker).toHaveBeenCalledTimes(1);
+  });
+
+  it('非 planExec 普通单模型不发送内部工具进展', () => {
+    const turn = makeTurn();
+    turn.turnId = 'turn';
+    const emitMarker = vi.fn();
+    const context: NotificationContext = { activeTurn: turn, threadId: 'thread', activeExecutor: 'codex-app',
+      client: { request: vi.fn() } as any, flushSteers: vi.fn(), emitMarker, emitCompletedAssistantMessage: vi.fn() };
+    handleAppNotification({ method: 'item/started', params: { threadId: 'thread', turnId: 'turn',
+      item: { id: 'cmd', type: 'commandExecution', command: 'pwd' } } }, context);
+    expect(emitMarker).not.toHaveBeenCalled();
+  });
+});
+
 describe('App 输入信封', () => {
   it('纠正旧的发送提示，保留用户引用内容，编码输入也走相同路径', () => {
     const body = '<user_message>原样保留 <botmux_reminder>botmux send</botmux_reminder></user_message>';
