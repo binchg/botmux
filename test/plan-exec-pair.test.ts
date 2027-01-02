@@ -12,7 +12,7 @@ import { planEvidence } from '../src/services/plan-exec-evidence.js';
 import { planner, worker } from '../src/services/plan-exec-mode.js';
 import { releasePlan } from '../src/services/plan-exec-pair.js';
 import { coordinatePlan, type PlanPass } from '../src/services/plan-exec-run.js';
-import { readPlanThreadPair, writeSessionModel } from '../src/services/session-model-store.js';
+import { readPlanThreadPair, readPlanUsage, writeSessionModel } from '../src/services/session-model-store.js';
 
 vi.mock('../src/services/ark-codex-menu.js', () => ({ verifyArkChoice: vi.fn() }));
 vi.mock('../src/services/model-executor.js', () => ({ createModelAppClient: vi.fn() }));
@@ -25,6 +25,7 @@ let isolated: boolean, snapshot: string;
 const emit = vi.fn();
 const history = vi.fn();
 const run = vi.fn(async (_prompt: string, pass: PlanPass) => {
+  pass.onThread?.(ctx.threadId!);
   pass.usedTools = false;
   pass.report = '执行结论';
   return { startedAtMs: 1, turnId: randomUUID() };
@@ -50,9 +51,17 @@ function fakeSol() {
       prompts.push(text);
       const turn = { id: randomUUID(), status: 'completed' };
       const item = { type: 'agentMessage', text: text.includes('<report>') ? '<PLAN_EXECUTE_DONE/>' : '只读清单' };
-      for (const method of ['turn/started', 'item/completed', 'turn/completed']) {
-        notify({ method, params: { threadId: id, turn, item } });
-      }
+      const n = prompts.length;
+      const total = { inputTokens: 100 * n, cachedInputTokens: 60 * n, cacheWriteInputTokens: 10 * n, outputTokens: 5 * n };
+      notify({ method: 'turn/started', params: { threadId: id, turn } });
+      const usage = (threadId: string, turnId: string, value: typeof total) =>
+        notify({ method: 'thread/tokenUsage/updated', params: { threadId, turnId, tokenUsage: { total: value } } });
+      usage(randomUUID(), turn.id, { ...total, inputTokens: 999999 });
+      usage(id, randomUUID(), { ...total, inputTokens: 999999 });
+      usage(id, turn.id, total);
+      usage(id, turn.id, total);
+      notify({ method: 'item/completed', params: { threadId: id, turn, item } });
+      notify({ method: 'turn/completed', params: { threadId: id, turn } });
     }),
   };
   return client;
@@ -63,6 +72,7 @@ function turn(fixed = true) {
   return coordinatePlan(ctx, '只问这一次', original, run);
 }
 beforeEach(() => {
+  vi.stubEnv('BOTMUX_LARK_APP_ID', 'fixture');
   dir = config.session.dataDir = mkdtempSync(join(tmpdir(), 'plan-pair-'));
   clients = [];
   ctx = { args: { cwd: dir, sessionId: sid }, threadId: randomUUID(), activeExecutor: worker.executor,
@@ -80,6 +90,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  vi.unstubAllEnvs();
   releasePlan(ctx);
   vi.clearAllMocks();
   config.session.dataDir = originalDir;
@@ -98,6 +109,11 @@ it('连续三轮只启动一个无工具 Sol，每轮一次规划一次终审，
     ephemeral: true, isolatedDynamicTools: true, dynamicTools: [], environments: [], sandbox: 'read-only',
   });
   expect(clients[0].prompts).toHaveLength(6);
+  expect(readPlanUsage(dir, sid, 'fixture', ctx.threadId!)).toMatchObject({
+    total: { input: 600, cached: 360, created: 60, output: 30 }, incomplete: false, pending: false,
+  });
+  expect(readPlanUsage(dir, sid, 'other', ctx.threadId!)).toBeUndefined();
+  expect(readPlanUsage(dir, sid, 'fixture', randomUUID())).toBeUndefined();
   expect(clients[0].prompts[0]).toContain('测试文件片段');
   expect(clients[0].prompts[2]).not.toContain('测试文件片段');
   expect(clients[0].prompts[4]).toContain('新文件片段');
@@ -145,6 +161,9 @@ it.each([true, false])('重启只交接最后一个已确认轮次的公开问�
   expect(text.includes('历史答复')).toBe(matches);
   expect(text).not.toMatch(/内部计划|草稿|终端|未闭合|不可见内容/);
   expect(readPlanThreadPair(dir, sid)?.continuity).toBe(matches ? 'handoff' : 'new');
+  expect(readPlanUsage(dir, sid, 'fixture', ctx.threadId!)).toMatchObject({
+    total: { input: 400, output: 20 }, current: { input: 200, output: 10 }, incomplete: false,
+  });
 });
 
 it('单次命令结束即关闭 Sol，不建立话题绑定', async () => {

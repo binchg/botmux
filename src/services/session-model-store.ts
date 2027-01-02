@@ -1,4 +1,5 @@
 import type { ModelExecutor } from './model-executor.js';
+import type { PricedTokens } from './agent-plan-prices.js';
 /** 会话独立的期望配置和运行回执；不改 Codex 全局配置，不保存对话正文。 */
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -68,6 +69,26 @@ export interface PlanThreadPair {
 }
 export const readPlanThreadPair = (dir: string, id: string) => read<PlanThreadPair>(dir, id, 'plan-pair');
 export const writePlanThreadPair = (dir: string, pair: PlanThreadPair) => write(dir, pair.sessionId, 'plan-pair', pair);
+
+/** 按机器人、话题和执行线程分开保存。仅记录累计数和去重所需的原生线程标识。 */
+export interface PlanUsage {
+  sessionId: string;
+  execThreadId: string;
+  planThreadId: string;
+  model: string;
+  total: PricedTokens;
+  current?: PricedTokens;
+  incomplete: boolean;
+  pending: boolean;
+}
+const usageKind = (app: string, exec: string) => 'plan-usage-' + createHash('sha256').update(JSON.stringify([app, exec])).digest('hex');
+export function readPlanUsage(dir: string, id: string, app: string, exec: string) {
+  const value = read<PlanUsage>(dir, id, usageKind(app, exec));
+  if (value?.execThreadId === exec) return value;
+}
+export const writePlanUsage = (dir: string, app: string, usage: PlanUsage) =>
+  write(dir, usage.sessionId, usageKind(app, usage.execThreadId), usage);
+
 /** 仅记录旧运行器的接续命令已派发，不能替代 Codex 的模型回执。每个会话只留最后一次。 */
 type ModelDispatch = Pick<SessionModelRuntime, 'sessionId' | 'pid' | 'threadId' | 'turnId'> & { revision: string };
 export const readModelDispatch = (dir: string, id: string) => read<ModelDispatch>(dir, id, 'dispatch');

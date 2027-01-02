@@ -10,12 +10,14 @@ import { verifyArkChoice } from './ark-codex-menu.js';
 import { arkMenuNotice } from './ark-menu-health.js';
 import { planEvidence } from './plan-exec-evidence.js';
 import { openSol } from './plan-exec-sol.js';
+import { recordPlanUsage } from './plan-exec-usage.js';
 import { planPair, releasePlan } from './plan-exec-pair.js';
 import { plannerLabel, worker, workerLabel } from './plan-exec-mode.js';
 import { PlanConversation } from './plan-exec-input.js';
 import { requestedPaths } from './plan-exec-reads.js';
 
 export type PlanPass = {
+  onThread?: (id: string) => void;
   request: SessionModelRequest;
   progress: string[];
   report?: string;
@@ -78,10 +80,14 @@ export async function coordinatePlan(ctx: SingleTurnContext, task: string, origi
   const progress: string[] = [];
   let sol: Awaited<ReturnType<typeof openSol>> | undefined;
   let boundExec: string | undefined;
+  const saveUsage = (exec = boundExec) => {
+    if (sol && exec && (!boundExec || boundExec === exec)) recordPlanUsage(dir, sessionId, exec, sol.thread, sol.meter);
+  };
   const pass = async (prompt: string) => {
     check();
     if (boundExec && boundExec !== ctx.threadId) throw new Error('执行线程已变化');
-    const work: PlanPass = { request: frozen, progress, paths: requestedPaths(question + '\n' + conversation.reviewContext()) };
+    const work: PlanPass = { request: frozen, progress, onThread: saveUsage,
+      paths: requestedPaths(question + '\n' + conversation.reviewContext()) };
     const result = await run(prompt, work);
     usedTools ||= work.usedTools !== false;
     needsDiff ||= work.usedTools !== false && work.onlyReads !== true;
@@ -132,6 +138,7 @@ export async function coordinatePlan(ctx: SingleTurnContext, task: string, origi
         redactOutboundText(report).slice(0, 12000), '</report>',
         needsDiff ? 'Git 状态与差异' + (diff.incomplete ? '（部分内容省略）' : '') : '本轮无写入工具，无需审核工作区。',
         needsDiff ? diff.text || '未检测到可读改动' : ''].join('\n'), signal)).trim();
+      saveUsage();
       check();
       if (tid !== ctx.threadId) throw new Error('执行线程已变化');
       // 终审期间收到追问时，旧审查结果已过期，不单发旧报告占用新消息的结论。
@@ -163,6 +170,7 @@ export async function coordinatePlan(ctx: SingleTurnContext, task: string, origi
     if (tid !== ctx.threadId) throw new Error('执行线程已变化');
     if (pair?.keep(sol, turnId)) sol = undefined;
   } catch (error) {
+    saveUsage();
     failure = true;
     const reason = signal?.aborted ? '已取消' : readSessionModel(dir, sessionId)?.revision !== original?.revision
       ? '已切换模型，本次协同已停止' : failureNotice(conversation.stage, error);

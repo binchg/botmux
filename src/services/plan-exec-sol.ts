@@ -3,6 +3,7 @@ import { createModelAppClient } from './model-executor.js';
 import type { Args } from './app-runner-types.js';
 import { userTextInput } from './app-runner-protocol.js';
 import { planner } from './plan-exec-mode.js';
+import { PlanMeter } from './plan-exec-usage.js';
 
 function bounded<T>(work: Promise<T>, signal: AbortSignal | undefined, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
@@ -45,11 +46,13 @@ export async function openSol(args: Args, signal?: AbortSignal) {
       process.off('exit', stop);
       active?.reject(new Error('规划线程连接中断'));
     });
+    const meter = new PlanMeter();
     client.onNotification(({ method, params }) => {
       const state = active;
       if (!state || params?.threadId !== thread) return;
       if (method === 'turn/started') state.turn = params.turn?.id;
       if (state.turn && (params.turnId ?? params.turn?.id ?? state.turn) !== state.turn) return;
+      if (method === 'thread/tokenUsage/updated' && state.turn) meter.observe(params.tokenUsage?.total);
       if (method === 'model/rerouted') forbidden();
       const item = params.item;
       if (method === 'item/started' && /(?:tool|command|fileChange|webSearch|image|agentTask)/i.test(item?.type ?? '')) forbidden();
@@ -63,13 +66,14 @@ export async function openSol(args: Args, signal?: AbortSignal) {
       }
     });
     return {
-      thread,
+      thread, meter,
       get connected() { return client.connected; },
       // 每个请求使用自己的取消信号，不能让上轮的暂停影响下一轮。
       async ask(input: string, turnSignal?: AbortSignal) {
         turnSignal?.throwIfAborted();
         if (!client.connected) throw new Error('规划线程连接中断');
         if (active) throw new Error('规划线程仍在使用中');
+        meter.pending = true;
         try {
           const pending = new Promise<string>((resolve, reject) => {
             active = { resolve, reject, text: '' };

@@ -3,12 +3,14 @@ import { join } from 'node:path';
 import { arkHome } from './ark-codex-menu.js';
 import { findCodexRolloutBySessionId } from './codex-transcript.js';
 import { getSession } from './session-store.js';
-import { sessionModelStatus } from './session-model-store.js';
+import { readPlanUsage, sessionModelStatus } from './session-model-store.js';
 import { resolveSessionTranscriptPath } from './transcript-resolver.js';
 import { readCodexSessionStatistics, codexStatisticsText } from './codex-session-statistics.js';
 import { readSessionCardCustomization } from './session-card-customization.js';
 import { dualCardEnv } from './company-traex.js';
-import { readThreadReferenceCost } from './agent-plan-cost.js';
+import { readThreadReferenceCost, type ThreadCost } from './agent-plan-cost.js';
+import { matchReferencePrice, referenceCost, type PriceSnapshot } from './agent-plan-prices.js';
+import { planner } from './plan-exec-mode.js';
 import { pricesFor } from './session-agent-plan.js';
 
 type State = ReturnType<typeof sessionModelStatus>;
@@ -17,16 +19,29 @@ const snapshots = new Map<string, Snapshot>();
 const keyFor = (dir: string, id: string, locale: string | undefined, card: string) => `${dir}:${id}:${locale ?? 'zh'}:${card}`;
 
 const threadKey = (state: State) => [state.runtime?.selection?.executor, state.runtime?.threadId,
-  state.runtime?.selection?.planExec === true, state.runtime?.phase].join(':');
+  state.runtime?.selection?.planExec === true, state.runtime?.phase, state.runtime?.turnId].join(':');
 
-/** 只估算当前 Tx 线程，用量按原始回执分型号计价，不混入订阅和另一执行器的历史。 */
-function estimate(prices: ReturnType<typeof pricesFor>, path: string, now: number) {
-  if (!prices) return '费用待估';
-  const cost = readThreadReferenceCost(path, prices, now);
-  if (!cost?.pricedTokens) return '费用待估';
-  const partial = cost.incomplete || cost.pricedTokens < cost.tokens;
-  const digits = cost.totalUsd > 0 && cost.totalUsd < 0.01 ? 4 : 2;
-  return `估 $${cost.totalUsd.toFixed(digits)}${partial ? '（部分）' : ''}`;
+const tokens = (n?: number) => n === undefined ? '—' : n >= 1e6 ? (n / 1e8).toFixed(2) + '亿'
+  : n >= 1000 ? Number((n / 1000).toFixed(1)) + 'K' : String(n);
+const money = (n?: number) => n === undefined ? '费用待估' : n > 0 && n < 0.0001 ? '<$0.0001'
+  : '$' + n.toFixed(n > 0 && n < 0.01 ? 4 : 2);
+const partial = (cost?: ThreadCost) => !!cost && (cost.incomplete || cost.pricedTokens < cost.tokens);
+
+/** 主为只读 Sol 累计值。总为主加当前执行线程，先按原始分量分别计价，再相加和取整。 */
+function pairUsage(dir: string, id: string, app: string, exec: string, workerTokens: number | undefined,
+  worker: ThreadCost | undefined, prices: PriceSnapshot | undefined) {
+  let saved;
+  try { saved = readPlanUsage(dir, id, app, exec); } catch { /* 旧记录损坏也要保留执行用量。 */ }
+  const usage = saved?.model === planner.model && saved.total;
+  const count = usage && usage.input + usage.output;
+  const match = prices && matchReferencePrice(planner.model, prices.prices);
+  const main = count && match && usage ? referenceCost(usage, match.price) : undefined;
+  const sum = worker?.pricedTokens && main !== undefined ? worker.totalUsd + main : undefined;
+  const total = count && workerTokens !== undefined ? count + workerTokens : workerTokens;
+  const incomplete = !count || saved?.incomplete || saved?.pending || partial(worker) || workerTokens === undefined;
+  const displayed = !count && worker?.pricedTokens ? worker.totalUsd : sum;
+  return '主' + (count ? money(main) + ' ' + tokens(count) : '—')
+    + '/总' + money(displayed) + ' ' + tokens(total) + (incomplete ? '（部分）' : '');
 }
 
 /** 使用实际执行器与原生线程查找日志；允许首次未落盘的路径在下一窗口重新解析。 */
@@ -38,19 +53,24 @@ function measure(dir: string, id: string, state: State, locale: string | undefin
   const resolved = ark ? (path ? { path } : undefined) : resolveSessionTranscriptPath({ cliId: state.runtime?.selection?.executor === 'traex' ? 'traex' : 'codex',
     sessionId: id, cliSessionId: state.runtime?.threadId ?? session?.cliSessionId, cwd: session?.workingDir, fresh: true });
   const stats = resolved ? readCodexSessionStatistics(resolved.path, now, state.runnerAlive && state.runtime?.phase === 'running') : undefined;
-  const lines = codexStatisticsText(stats, session?.createdAt, now, locale === 'en').split('\n');
   const prices = env ? pricesFor(`${dir}:${session?.larkAppId}`, { ...process.env, ...env }, now) : undefined;
-  const cost = stats && resolved && env && (ark || state.runtime?.selection?.executor === 'traex') && state.runtime?.threadId
-    ? estimate(prices, resolved.path, now) : undefined;
-  // 协同只显示当前执行线程，避免把规划线程的缺失值标成零或从其它话题拼数。
-  const coordinated = ark && state.runtime?.selection?.planExec === true;
-  if (stats && lines.length > 1) {
-    lines[1] = [coordinated && '执行线程', cost, lines[1]].filter(Boolean).join(' ');
-  }
+  const tx = state.runtime?.selection?.executor === 'traex';
+  const tid = state.runtime?.threadId;
+  const paid = stats && resolved && env && (ark || tx) && tid;
+  const cost = paid && prices ? readThreadReferenceCost(resolved.path, prices, now) : undefined;
+  const usd = cost?.pricedTokens ? cost.totalUsd : undefined;
+  const price = paid ? money(usd) + (partial(cost) ? '（部分）' : '') : undefined;
+  const count = stats?.inputTokens !== undefined && stats.outputTokens !== undefined ? stats.inputTokens + stats.outputTokens : undefined;
+  const compact = locale !== 'en' && !tx && !['0', '1'].includes(process.env.BOTMUX_BOT_INDEX ?? '0');
+  const pair = stats && ark && state.runtime?.selection?.planExec && tid
+    ? pairUsage(dir, id, ark.BOTMUX_LARK_APP_ID, tid, count, cost, prices) : undefined;
+  const usage = pair ?? [price, tokens(count)].filter(Boolean).join(' ');
+  const lines = codexStatisticsText(stats, session?.createdAt, now, locale === 'en', compact ? usage : undefined).split('\n');
+  if (!compact && price) lines[1] = (pair ?? (usd === undefined ? price : '估 ' + price)) + ' ' + lines[1];
   return { lines, thread: threadKey(state),
-    signature: stats ? JSON.stringify([resolved?.path, cost, stats.runningMs, stats.tools, stats.inputTokens, stats.outputTokens,
+    signature: stats ? JSON.stringify([resolved?.path, usage, stats.runningMs, stats.tools, stats.inputTokens, stats.outputTokens,
       stats.cachedTokens, stats.contextTokens, stats.contextWindowTokens]) : '',
-    nextAt: now + (stats && cost !== '费用待估' ? 60_000 : 15_000) };
+    nextAt: now + (stats && !usage.includes('费用待估') ? 60_000 : 15_000) };
 }
 
 /** 同一卡在窗口内复用统计，保留三行布局；空统计不会永久冻结。 */

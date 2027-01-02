@@ -106,6 +106,7 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
     } finally { context.admissionAbort = undefined; }
   }
   const tid = await ensureThread(selectedModel);
+  pass?.onThread?.(tid);
   context.requestAbort?.signal.throwIfAborted();
   persistExecutor();
   const selection = { model: selectedModel, effort: requested?.effort ?? (adaptive ? 'xhigh' : defaultThreadEffort),

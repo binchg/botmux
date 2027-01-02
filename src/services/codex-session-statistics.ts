@@ -110,7 +110,8 @@ export function formatStatisticsDuration(ms: number): string {
   return [days ? `${days}天` : '', hours ? `${hours}时` : '', minutes ? `${minutes}分` : ''].filter(Boolean).join('') || '不足1分钟';
 }
 
-export function codexStatisticsText(stats: CodexSessionStatistics | undefined, createdAt?: string, now = Date.now(), en = false): string {
+export function codexStatisticsText(stats: CodexSessionStatistics | undefined, createdAt?: string, now = Date.now(), en = false,
+  compactUsage?: string): string {
   const created = createdAt ? Date.parse(createdAt) : stats?.createdAtMs;
   const age = created !== undefined && Number.isFinite(created) ? formatStatisticsDuration(now - created) : '—';
   const number = (n?: number) => n === undefined ? '—' : n.toLocaleString('en-US');
@@ -129,8 +130,9 @@ export function codexStatisticsText(stats: CodexSessionStatistics | undefined, c
     const compactRate = rate === '—' ? rate : `${Math.round(Number.parseFloat(rate))}%`;
     return `至今 ${age} · 累计 ${stats ? formatStatisticsDuration(stats.runningMs) : '—'}\n上下文 ${context} · 耗 ${total === undefined ? '—' : `${total}亿`} · 缓存 ${compactRate}`;
   }
-  // 摘要按占用、消耗、缓存和工具数排列，省出移动端的单行空间。
+  // 即时卡优先展示费用和用量，外部会话沿用原有顺序。
   const compactContext = share === undefined ? size : `${size}/${share}%`;
   const tools = stats ? `${stats.tools}次` : '—';
-  return `创建${age} 运行${stats ? formatStatisticsDuration(stats.runningMs) : '—'}\n${compactContext} ${total === undefined ? '—' : `${total}亿`} ${rate} ${tools}`;
+  const prefix = compactUsage ? `${compactUsage} ${compactContext}` : `${compactContext} ${total === undefined ? '—' : `${total}亿`}`;
+  return `创建${age} 运行${stats ? formatStatisticsDuration(stats.runningMs) : '—'}\n${prefix} ${rate} ${tools}`;
 }

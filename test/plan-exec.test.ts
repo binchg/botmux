@@ -17,6 +17,7 @@ import { handlePlanInput } from '../src/services/plan-exec-input.js';
 import { planEvidence, safePlanPath } from '../src/services/plan-exec-evidence.js';
 import { coordinatePlan, type PlanPass } from '../src/services/plan-exec-run.js';
 import { openSol } from '../src/services/plan-exec-sol.js';
+import { PlanMeter } from '../src/services/plan-exec-usage.js';
 import type { SingleTurnContext } from '../src/services/app-runner-turn.js';
 
 vi.mock('../src/services/plan-exec-sol.js', () => ({ openSol: vi.fn() }));
@@ -111,7 +112,7 @@ it('只审本次差异，已提交、工作区及新增源码可见，过滤凭�
 function fixture(verdict: string) {
   const ask = vi.fn().mockResolvedValueOnce('计划'.repeat(700)).mockResolvedValueOnce(verdict);
   const close = vi.fn().mockResolvedValue(true);
-  vi.mocked(openSol).mockResolvedValue({ thread: 'strong', connected: true, ask, close });
+  vi.mocked(openSol).mockResolvedValue({ thread: 'strong', connected: true, meter: new PlanMeter(), ask, close });
   const emitMarker = vi.fn(), requestAbort = new AbortController();
   const ctx = { args: { sessionId: id, cwd }, threadId: 'weak', emitMarker, requestAbort } as unknown as SingleTurnContext;
   const run = vi.fn(async (_prompt: string, pass: PlanPass) => {
