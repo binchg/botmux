@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { config } from '../src/config.js';
 import { codexTopicCard } from '../src/im/lark/codex-topic-start.js';
 import { selectedKey } from '../src/im/lark/topic-pair-menu.js';
+import { compactAccountModel, selectionSummary } from '../src/services/company-traex.js';
 import { pairedCommand } from '../src/im/lark/topic-pair-switch.js';
 import { validateModelSelection } from '../src/services/session-model-selection.js';
 import { readSessionModel, writeSessionModel } from '../src/services/session-model-store.js';
@@ -67,6 +68,10 @@ it('同型号同档位进出组合都独立生效，首卡和配对菜单保留�
   const card = JSON.stringify(codexTopicCard({ session, larkAppId: 'cli_test' } as any, models));
   expect(card).toContain('"initial_option":"ark:plan-exec"');
   expect(card).toContain(planExecLabel + ' 7× / 0.6×');
+  expect(planExecLabel).toBe('Cx Ark · 6.2s H × DS1214 L');
+  expect(selectionSummary(combo)).toBe(planExecLabel);
+  expect(compactAccountModel(combo)).toBe(planExecLabel);
+  expect(compactAccountModel(combo, true, models)).toBe(planExecLabel);
   expect(card).not.toMatch(/推理强度|Fast/);
   expect(writeSessionModel(dir, id, plain).revision).not.toBe(second.revision);
   expect(selectedKey(readSessionModel(dir, id)!)).toBe(arkKey(worker.model));

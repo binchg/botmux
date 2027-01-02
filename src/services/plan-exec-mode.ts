@@ -3,8 +3,7 @@ import type { AvailableSessionModel } from './session-model-selection.js';
 import type { ModelSelection } from './session-model-store.js';
 
 export const planExecKey = 'ark:plan-exec';
-export const planExecLabel = 'Cx Ark · 强弱协同 · 6.2s High × DeepSeek 1214 Low';
-export const planExecShort = 'Cx Ark 6.2s H × DS1214 Low';
+export const planExecLabel = 'Cx Ark · 6.2s H × DS1214 L';
 const pinned = { executor: 'agent-plan-codex', routingMode: 'fixed', serviceTier: 'default' } as const;
 export const planner: ModelSelection = { ...pinned, model: 'gpt-6.2-sol', effort: 'high' };
 export const worker: ModelSelection = { ...pinned, model: 'deepseek-v4.1-flash-1214', effort: 'low', planExec: true };

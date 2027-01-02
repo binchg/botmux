@@ -9,7 +9,7 @@ import { readByteCloudPlan, seatModelFor, type SeatModel } from './bytecloud-age
 import { fetchTraexCatalog, type TraexCatalogModel } from './traex-model-catalog.js';
 import type { AvailableSessionModel } from './session-model-selection.js';
 import type { ModelSelection } from './session-model-store.js';
-import { planExecKey, planExecLabel, planExecOption, planExecShort } from './plan-exec-mode.js';
+import { planExecKey, planExecLabel, planExecOption } from './plan-exec-mode.js';
 
 export const nativeModels = ['gpt-6.2-sol', 'gpt-6.3-astra'];
 const sol = 'gpt-6.2-sol';
@@ -183,7 +183,7 @@ export function selectionSummary(selection: ModelSelection) {
 
 /** 状态行和回复页脚共用短名，保留同名型号的执行器区别。菜单值与真实请求使用原始 ID。 */
 export function compactAccountModel(selection: ModelSelection, footer = false, models?: AvailableSessionModel[]): string {
-  if (selection.planExec) return planExecShort;
+  if (selection.planExec) return planExecLabel;
   const ark = selection.executor === 'agent-plan-codex';
   const tx = selection.executor === 'traex';
   const levels: Record<string, string> = { xhigh: 'XH', high: 'H', medium: 'M', low: 'L', max: 'Max', ultra: 'U' };
