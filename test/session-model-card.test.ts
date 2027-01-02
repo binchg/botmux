@@ -29,7 +29,7 @@ describe('per-session model control card', () => {
   it('首卡不堆空横杠，补齐后沿用单模型四行布局', () => {
     const lines = (stats: string[]) => codexSessionCardRows('项目', 'Cx', stats, '额度', 'zh').map(row => row.text.content);
     expect(lines(['创建2分 运行—', '— — — —'])).toEqual(['📁 项目 · Cx', '额度', '创建2分']);
-    const full = ['创建2分 运行1分', '主$0.08 16K/总$1.37 1.55亿 173K/67% 98.3% 1536次'];
+    const full = ['创建2分 运行1分', '主$0.08 0.00亿/总$1.37 1.55亿 173K/67% 98.3% 1536次'];
     expect(lines(full)).toEqual(['📁 项目 · Cx', '额度', ...full]);
   });
   it('shows actual settings separately from pending changes and does not invent missing runtime values', () => {

@@ -11,6 +11,7 @@ import { arkMenuNotice } from './ark-menu-health.js';
 import { planEvidence } from './plan-exec-evidence.js';
 import { openSol } from './plan-exec-sol.js';
 import { recordPlanUsage } from './plan-exec-usage.js';
+import { deepseekStallRecoveryPrompt, readDeepSeekStallPolicy } from './deepseek-stall-watchdog.js';
 import { planPair, releasePlan } from './plan-exec-pair.js';
 import { plannerLabel, worker, workerLabel } from './plan-exec-mode.js';
 import { PlanConversation } from './plan-exec-input.js';
@@ -56,6 +57,7 @@ function failureNotice(stage: string, error: unknown): string {
     ['只读阶段尝试调用工具，已停止', '已拦截只读阶段的工具调用'],
     ['规划线程未确认模型或只读隔离', '无法确认模型或只读权限'],
     ['执行线程已变化', '执行线程已变化，无法核对原结果'],
+    ['恢复达到上限', '自动续接已达上限，未收到完整结果'],
   ]);
   const reason = causes.get(message) ?? '未收到完成确认';
   const hint = stage.endsWith('只读规划') ? '尚未开始执行，可重试' : '请先核对已完成的操作，再继续未完成部分';
@@ -83,7 +85,8 @@ export async function coordinatePlan(ctx: SingleTurnContext, task: string, origi
   const saveUsage = (exec = boundExec) => {
     if (sol && exec && (!boundExec || boundExec === exec)) recordPlanUsage(dir, sessionId, exec, sol.thread, sol.meter);
   };
-  const pass = async (prompt: string) => {
+  let recoveries = 0;
+  const pass = async (prompt: string): Promise<void> => {
     check();
     if (boundExec && boundExec !== ctx.threadId) throw new Error('执行线程已变化');
     const work: PlanPass = { request: frozen, progress, onThread: saveUsage,
@@ -93,6 +96,16 @@ export async function coordinatePlan(ctx: SingleTurnContext, task: string, origi
     needsDiff ||= work.usedTools !== false && work.onlyReads !== true;
     for (const name of work.confirmedReads ?? []) reads.add(name);
     turnId = result.turnId;
+    if (result.stallRecovery && turnId && ctx.threadId && (!boundExec || boundExec === ctx.threadId)) {
+      check();
+      const limit = readDeepSeekStallPolicy().maxRecoveries;
+      if (recoveries >= limit) throw new Error('恢复达到上限');
+      boundExec = ctx.threadId;
+      recoveries += 1;
+      ctx.emitMarker('progress', { content: `执行模型未返回结果，沿原线程继续（${recoveries}/${limit}）。`,
+        turnId, startedAtMs: start, updatedAtMs: Date.now(), complete: true });
+      return pass(deepseekStallRecoveryPrompt(ctx.args.locale, result.emptyRecovery));
+    }
     if (work.stopped || !work.report || !turnId) throw new Error('执行未完成');
     report = work.report;
     check();

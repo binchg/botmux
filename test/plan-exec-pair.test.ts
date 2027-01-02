@@ -75,7 +75,7 @@ beforeEach(() => {
   vi.stubEnv('BOTMUX_LARK_APP_ID', 'fixture');
   dir = config.session.dataDir = mkdtempSync(join(tmpdir(), 'plan-pair-'));
   clients = [];
-  ctx = { args: { cwd: dir, sessionId: sid }, threadId: randomUUID(), activeExecutor: worker.executor,
+  ctx = { args: { cwd: dir, sessionId: sid, locale: 'zh' }, threadId: randomUUID(), activeExecutor: worker.executor,
     client: { request: history }, emitMarker: emit } as unknown as SingleTurnContext;
   isolated = true;
   snapshot = '测试文件片段';
@@ -172,6 +172,15 @@ it('单次命令结束即关闭 Sol，不建立话题绑定', async () => {
   expect(clients).toHaveLength(2);
   for (const client of clients) expect(client.close).toHaveBeenCalledOnce();
   expect(readPlanThreadPair(dir, sid)).toBeUndefined();
+});
+it('协同执行遇到空回包只在 DS 线程续接，不重新规划或重放任务', async () => {
+  run.mockImplementationOnce(async () => ({ startedAtMs: 1, turnId: randomUUID(), stallRecovery: true, emptyRecovery: true }));
+  await turn();
+  expect(run).toHaveBeenCalledTimes(2);
+  expect(run.mock.calls[1][0]).toContain('未返回答复');
+  expect(run.mock.calls[1][0]).not.toContain('只问这一次');
+  expect(clients[0].prompts).toHaveLength(2);
+  expect(emit.mock.calls.filter(([kind]) => kind === 'final')).toHaveLength(1);
 });
 it('原生服务未确认无工具隔离时拒绝启动执行模型', async () => {
   isolated = false;

@@ -21,8 +21,8 @@ const keyFor = (dir: string, id: string, locale: string | undefined, card: strin
 const threadKey = (state: State) => [state.runtime?.selection?.executor, state.runtime?.threadId,
   state.runtime?.selection?.planExec === true, state.runtime?.phase, state.runtime?.turnId].join(':');
 
-const tokens = (n?: number) => n === undefined ? '—' : n >= 1e6 ? (n / 1e8).toFixed(2) + '亿'
-  : n >= 1000 ? Number((n / 1000).toFixed(1)) + 'K' : String(n);
+// 累计量统一以亿为单位保留两位小数，只有当前上下文使用 K。
+const tokens = (n?: number) => n === undefined ? '—' : (n / 1e8).toFixed(2) + '亿';
 const money = (n?: number) => n === undefined ? '费用待估' : n > 0 && n < 0.0001 ? '<$0.0001'
   : '$' + n.toFixed(n > 0 && n < 0.01 ? 4 : 2);
 const partial = (cost?: ThreadCost) => !!cost && (cost.incomplete || cost.pricedTokens < cost.tokens);

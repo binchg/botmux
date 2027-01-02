@@ -25,10 +25,13 @@ export function normalizeAppReplyReminder(content: string): string {
     + content.slice(boundary);
 }
 
-/** 仅 TraeX 的无公开回复工具批次触发；请求串行、每段静默最多两次，失败不重放。 */
+/** 方舟 DS 追问与计时检查共用提醒限额。TraeX 仍走独立的工具批次检查。 */
 export function observeProgressCheckpoint(msg: JsonObject, context: NotificationContext): void {
   const turn = context.activeTurn;
-  if (!turn || context.activeExecutor !== 'traex' || turn.structuredOutput) return;
+  if (!turn || turn.structuredOutput) return;
+  const ark = context.activeExecutor === 'agent-plan-codex' && turn.onSilentToolBatch && turn.guidanceEpoch > 0
+    && turn.acceptedGuidanceEpoch === turn.guidanceEpoch;
+  if (!ark && context.activeExecutor !== 'traex') return;
   if (msg.method !== 'item/completed') return;
   const item = msg.params?.item;
   let state = states.get(turn);
@@ -50,6 +53,11 @@ export function observeProgressCheckpoint(msg: JsonObject, context: Notification
   state.completedTools.add(String(item.id));
   state.silentTools += 1;
   if (state.silentTools < 8 || state.pending || state.disabled || state.nudges >= 2) return;
+  if (ark) {
+    state.silentTools = 0;
+    turn.onSilentToolBatch?.();
+    return;
+  }
   const threadId = context.threadId, turnId = turn.turnId, epoch = turn.guidanceEpoch;
   if (!threadId || !turnId) return;
   const checkpoint = state, revision = state.messageRevision;

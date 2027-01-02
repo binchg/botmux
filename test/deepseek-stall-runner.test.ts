@@ -77,6 +77,9 @@ input.on('line',line=>{
     '--session-id', 'stall', '--codex-bin', bin, '--traex-bin', bin, '--cwd', dir, '--locale', 'zh'], {
     env: {
       ...process.env,
+      // 保留夹具自己的 TRAE_HOME，防止继承发起测试机器人的双账户入口。
+      BOTMUX_LARK_APP_ID: '',
+      TRAEX_COMPANY_MENU_APP_ID: '',
       HOME: dir,
       SESSION_DATA_DIR: dir,
       TRAE_HOME: dir,

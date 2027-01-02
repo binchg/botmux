@@ -119,9 +119,11 @@ it.each([true, false])('同执行线程按未取整金额合计，旧话题明�
   for (let i = 0; i < 2; i++) recordPlanUsage(dir, 's', threadId, 'sol', meter);
   expect(sessionCardStatisticsNeedsRefresh(dir, 's', 'zh', 'card', 60001)).toBe(true);
   const suffix = legacy ? '（部分）' : '';
-  expect(line(60001)).toBe('主$0.01 10.3K/总$0.60 0.01亿' + suffix + ' 212.7K/82% 50.0% 0次');
+  expect(line(60001)).toBe('主$0.01 0.00亿/总$0.60 0.01亿' + suffix + ' 212.7K/82% 50.0% 0次');
+  meter.observe({ inputTokens: 44000, cachedInputTokens: 25000, cacheWriteInputTokens: 1000, outputTokens: 700 });
+  recordPlanUsage(dir, 's', threadId, 'sol', meter);
   prices.mockReturnValue(undefined);
-  expect(line(120001)).toContain('主费用待估 10.3K/总费用待估 0.01亿');
+  expect(line(120001)).toContain('主费用待估 0.00亿/总费用待估 0.01亿');
   writeSessionModelRuntime(dir, { ...runtime, selection: { ...worker, planExec: undefined } });
   expect(line(120002)).toBe('费用待估 0.01亿 212.7K/82% 50.0% 0次');
 });

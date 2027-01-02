@@ -240,14 +240,14 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
       turn.userInterrupted = true;
       await client.request('turn/interrupt', { threadId: tid, turnId: turn.turnId });
     }
-    if (activeExecutor === 'traex' && isDeepSeekModel(selection.model)) {
+    if ((activeExecutor === 'traex' || (activeExecutor === 'agent-plan-codex' && !mixed)) && isDeepSeekModel(selection.model)) {
       stallWatchdog = startDeepSeekStallWatchdog({
         turn,
         threadId: tid,
         client,
         model: selection.model,
         locale: args.locale,
-        policy: readDeepSeekStallPolicy(),
+        policy: readDeepSeekStallPolicy(process.env, activeExecutor === 'agent-plan-codex'),
         emitMarker,
       });
     }
@@ -309,9 +309,13 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
     modelReceipt(failed ? 'failed' : pass ? 'running' : 'completed', turn.turnId);
     if (!failed && !turn.userInterrupted && !turn.modelSwitchPending) packet.confirm();
 
-    const stallRecovery = !!turn.stallRecovery && !turn.userInterrupted && !turn.modelSwitchPending
-      && !turn.criticalHookFailure && !turn.adaptiveNextModel && !turn.finalText.trim();
     const finalText = (turn.finalText || turn.allAgentText).trim();
+    // 原生服务已确认追加却空白结束时只续接上下文。排队未送达、主动停止和失败均不重放。
+    const emptyRecovery = !!stallWatchdog && activeExecutor === 'agent-plan-codex' && !failed
+      && !!turn.finished && !finalText && !turn.providerError && !turn.toolItems?.size
+      && (!turn.guidanceEpoch || turn.acceptedGuidanceEpoch === turn.guidanceEpoch);
+    const stallRecovery = (!!turn.stallRecovery || emptyRecovery) && !turn.recoverySuperseded && !turn.userInterrupted && !turn.modelSwitchPending
+      && !context.requestAbort?.signal.aborted && !turn.criticalHookFailure && !turn.adaptiveNextModel && !turn.finalText.trim();
     if (pass) {
       pass.usedTools = !!turn.usedTools;
       // 成功的只读搜索未必有点名文件。是否写入和能否转交文件名分别核验。
@@ -319,7 +323,7 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
       pass.confirmedReads = turn.confirmedReads;
       pass.stopped = failed || !!turn.userInterrupted || !!turn.modelSwitchPending || !!turn.providerError;
       if (!pass.stopped) pass.report = turn.finalText.trim();
-      return { turnId: turn.turnId, startedAtMs: turn.startedAtMs };
+      return { turnId: turn.turnId, startedAtMs: turn.startedAtMs, stallRecovery, emptyRecovery };
     }
     // 已执行的工具、助手输出或追问都不能随原请求重放。
     const unavailableModelReply = activeExecutor === 'codex-app' && !mixed && !handoff && !turn.adaptiveActivityAt
@@ -344,6 +348,7 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
       authRotationError: turn.modelSwitchPending ? undefined : turn.authRotationError,
       unavailableModelReply,
       adaptiveNextModel: turn.userInterrupted || turn.modelSwitchPending ? undefined : turn.adaptiveNextModel,
+      emptyRecovery,
       stallRecovery: turn.userInterrupted || turn.modelSwitchPending ? false : stallRecovery,
     };
   } catch (error) {

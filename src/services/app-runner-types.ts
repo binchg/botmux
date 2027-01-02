@@ -31,6 +31,11 @@ export interface ActiveTurn {
   itemEpoch: Map<string, number>;
   emittedProgressItemIds: Set<string>;
   guidanceEpoch: number;
+  /** 当前轮真正被服务端接受的追加，排队中的消息不能触发续跑。 */
+  acceptedGuidanceEpoch?: number;
+  /** 中断在途又收到用户追加，优先运行新输入，不再另外续跑旧指令。 */
+  recoverySuperseded?: boolean;
+  onSilentToolBatch?: () => void;
   pendingSteers: string[];
   steerChain: Promise<void>;
   done: Promise<void>;
@@ -79,6 +84,7 @@ export interface ActiveTurn {
 }
 
 export interface TurnOutcome {
+  emptyRecovery?: boolean;
   adaptiveNextModel?: string;
   turnId?: string;
   startedAtMs: number;

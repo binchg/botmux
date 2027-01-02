@@ -105,6 +105,7 @@ export async function runTurn(content: string, context: RunContext): Promise<voi
       continue;
     }
     if (outcome.stallRecovery) {
+      if (context.signal?.aborted) return;
       if (stallRecoveryCount >= stallPolicy.maxRecoveries) {
         const message = args.locale === 'zh'
           ? `DeepSeek 模型长时间无新进展，自动恢复已达上限（${stallPolicy.maxRecoveries} 次），已停止自动继续。`
@@ -120,7 +121,10 @@ export async function runTurn(content: string, context: RunContext): Promise<voi
         return;
       }
       stallRecoveryCount += 1;
-      const notice = args.locale === 'zh'
+      const notice = outcome.emptyRecovery
+        ? args.locale === 'zh' ? `上一轮未返回答复，正在原线程续接（${stallRecoveryCount}/${stallPolicy.maxRecoveries}）。`
+          : `No reply arrived. Resuming the same thread (${stallRecoveryCount}/${stallPolicy.maxRecoveries}).`
+        : args.locale === 'zh'
         ? `检测到 DeepSeek 模型长时间无新进展，已中断当前轮并自动继续（${stallRecoveryCount}/${stallPolicy.maxRecoveries}）。`
         : `DeepSeek model made no progress for too long; interrupted the stalled turn and auto-continuing (${stallRecoveryCount}/${stallPolicy.maxRecoveries}).`;
       writeLine(`[deepseek-stall] ${notice}`);
@@ -132,7 +136,7 @@ export async function runTurn(content: string, context: RunContext): Promise<voi
       });
       // 允许自适应模式重新尝试同一 DeepSeek 模型，避免因已尝试集合直接判定候选耗尽。
       attempted.clear();
-      nextContent = deepseekStallRecoveryPrompt(args.locale);
+      nextContent = deepseekStallRecoveryPrompt(args.locale, outcome.emptyRecovery);
       continue;
     }
     if (outcome.outputLimitError) {

@@ -31,7 +31,7 @@ export function createAppRunnerSteering(context: SteeringContext) {
       if (!context.threadId || !turn.turnId) return;
 
       while (turn.pendingSteers.length > 0) {
-        if (context.activeTurn !== turn) {
+        if (context.activeTurn !== turn || turn.finished || turn.userInterrupted || turn.stallRecovery) {
           queuePendingSteersAsNextTurns(turn);
           return;
         }
@@ -39,6 +39,7 @@ export function createAppRunnerSteering(context: SteeringContext) {
         if (!context.threadId || !expectedTurnId) return;
 
         const content = turn.pendingSteers.shift()!;
+        const epoch = turn.guidanceEpoch - turn.pendingSteers.length;
         try {
           const result = await context.client.request('turn/steer', {
             threadId: context.threadId,
@@ -46,6 +47,7 @@ export function createAppRunnerSteering(context: SteeringContext) {
             expectedTurnId,
           });
           if (result?.turnId) turn.turnId = String(result.turnId);
+          turn.acceptedGuidanceEpoch = epoch;
           writeLine();
           writeLine('[user guidance]');
           writeLine(content);
@@ -71,7 +73,8 @@ export function createAppRunnerSteering(context: SteeringContext) {
 
   function handleUserMessage(content: string): void {
     const turn = context.activeTurn;
-    if (!turn || turn.modelSwitchPending) {
+    if (!turn || turn.finished || turn.modelSwitchPending || turn.userInterrupted || turn.stallRecovery) {
+      if (turn?.stallRecovery) turn.recoverySuperseded = true;
       enqueueNextTurn(content);
       return;
     }

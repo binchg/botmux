@@ -1,4 +1,4 @@
-/** 仅 DeepSeek 的 TraeX 轮次在长时间无新进展时软提示并有限恢复，避免卡死与无限续跑。 */
+/** 对 DeepSeek 的 TraeX 和方舟轮次做有限恢复，工具仍在运行时保护方舟原任务。 */
 import type { AppServerClient } from './app-runner-client.js';
 import { userTextInput, writeLine as defaultWriteLine } from './app-runner-protocol.js';
 import type { ActiveTurn } from './app-runner-types.js';
@@ -32,13 +32,14 @@ function nonNegativeInteger(value: string | undefined, fallback: number): number
 }
 
 /** 环境变量只做阈值调优；默认开启，关闭时完全不启动看门狗。 */
-export function readDeepSeekStallPolicy(env: NodeJS.ProcessEnv = process.env): DeepSeekStallPolicy {
+export function readDeepSeekStallPolicy(env: NodeJS.ProcessEnv = process.env, ark = false): DeepSeekStallPolicy {
   const flag = String(env.BOTMUX_DEEPSEEK_STALL_ENABLED ?? '').trim().toLowerCase();
-  const thresholdMs = positiveNumber(env.BOTMUX_DEEPSEEK_STALL_THRESHOLD_MS, DEEPSEEK_STALL_DEFAULT_THRESHOLD_MS);
+  const thresholdMs = positiveNumber(env.BOTMUX_DEEPSEEK_STALL_THRESHOLD_MS, ark ? 60_000 : DEEPSEEK_STALL_DEFAULT_THRESHOLD_MS);
   return {
     enabled: !['0', 'false', 'off'].includes(flag),
     thresholdMs,
-    visibleThresholdMs: positiveNumber(env.BOTMUX_DEEPSEEK_STALL_VISIBLE_THRESHOLD_MS, Math.max(DEEPSEEK_STALL_DEFAULT_VISIBLE_THRESHOLD_MS, thresholdMs)),
+    visibleThresholdMs: positiveNumber(env.BOTMUX_DEEPSEEK_STALL_VISIBLE_THRESHOLD_MS,
+      ark ? thresholdMs : Math.max(DEEPSEEK_STALL_DEFAULT_VISIBLE_THRESHOLD_MS, thresholdMs)),
     maxSteers: nonNegativeInteger(env.BOTMUX_DEEPSEEK_STALL_MAX_STEERS, DEEPSEEK_STALL_DEFAULT_MAX_STEERS),
     maxRecoveries: nonNegativeInteger(env.BOTMUX_DEEPSEEK_STALL_MAX_RECOVERIES, DEEPSEEK_STALL_DEFAULT_MAX_RECOVERIES),
     recoveryMs: positiveNumber(env.BOTMUX_DEEPSEEK_STALL_RECOVERY_MS, thresholdMs * 3),
@@ -70,7 +71,10 @@ export function deepseekStallVisibleSteerPrompt(locale?: string, thresholdMs = D
   return `[DeepSeek visible progress check] The original task and authorization remain unchanged. Tools or streaming events are still active, but this turn has had no new assistant-visible reply or progress update for about ${minutes} minute(s) while the task is still unfinished. Emit one short commentary progress message now (confirmed result, exact blocker, or next step), then continue the unfinished task: first check the status of any running tool or command, and do not repeat completed or potentially side-effecting actions. If you are truly blocked, state the exact blocker and next step. Do not call botmux send and do not treat this reminder as a new task or final completion.`;
 }
 
-export function deepseekStallRecoveryPrompt(locale?: string): string {
+export function deepseekStallRecoveryPrompt(locale?: string, empty = false): string {
+  if (empty) return locale === 'zh'
+    ? '上一轮未返回答复。沿本线程核对用户最后的追加和已有结果，继续尚未完成的部分，已完成则直接回答。禁止重放已执行或可能有副作用的操作。'
+    : 'No answer arrived. Check the latest follow-up and existing results in this thread. Finish only remaining work. Never replay completed or potentially side-effecting actions.';
   if (locale === 'zh') {
     return '上一轮因 DeepSeek 模型长时间无新进展已被中断并自动恢复。请沿当前线程继续完成用户未完成的任务与必要验证：复用已有上下文、已完成操作和工具结果，先检查工作区及仍在运行的工具状态，不要重复已完成或可能产生副作用的操作；如确实无法继续，请说明具体阻塞和下一步。请先用 commentary 输出一句简短进展，然后继续执行。';
   }
@@ -106,7 +110,8 @@ export interface DeepSeekStallWatchdog {
 /** 活动来自真实模型/工具事件；软 steer 最多两次，仍无进展才中断并交给续跑循环有限恢复。 */
 export function startDeepSeekStallWatchdog(options: DeepSeekStallWatchdogOptions): DeepSeekStallWatchdog | undefined {
   const { turn, threadId, client, model } = options;
-  const policy = options.policy ?? readDeepSeekStallPolicy();
+  const ark = turn.modelRuntime?.selection?.executor === 'agent-plan-codex';
+  const policy = options.policy ?? readDeepSeekStallPolicy(process.env, ark);
   const log = options.log ?? defaultWriteLine;
   if (!policy.enabled || !isDeepSeekModel(model) || turn.structuredOutput) return;
   const visibleThresholdMs = policy.visibleThresholdMs ?? Math.max(DEEPSEEK_STALL_DEFAULT_VISIBLE_THRESHOLD_MS, policy.thresholdMs);
@@ -120,7 +125,7 @@ export function startDeepSeekStallWatchdog(options: DeepSeekStallWatchdogOptions
   let recoveryRequested = false;
   let closed = false;
   const emit = (content: string) => options.emitMarker?.('progress', {
-    content, turnId: turn.turnId, startedAtMs: turn.startedAtMs, updatedAtMs: Date.now(), routingNotice: true,
+    content, turnId: turn.turnId, startedAtMs: turn.startedAtMs, updatedAtMs: Date.now(), routingNotice: true, complete: true,
   });
   const active = () => !closed && !!turn.turnId && !turn.finished && !turn.userInterrupted
     && !turn.criticalHookFailure && !turn.modelSwitchPending && !turn.adaptiveNextModel
@@ -137,10 +142,14 @@ export function startDeepSeekStallWatchdog(options: DeepSeekStallWatchdogOptions
     const activity = turn.adaptiveActivityAt ?? 0;
     if (activity > lastProgressAt) lastProgressAt = activity;
     const visible = turn.visibleActivityAt ?? 0;
-    if (visible > lastVisibleAt) lastVisibleAt = visible;
+    if (visible > lastVisibleAt) {
+      lastVisibleAt = visible;
+      if (ark) steers = 0;
+    }
   };
-  const scheduleSteer = (kind: 'silent' | 'visible') => {
+  const scheduleSteer = (kind: 'silent' | 'visible' | 'batch') => {
     const scheduledEpoch = epoch;
+    const priorVisible = turn.visibleActivityAt;
     busy = true;
     turn.steerChain = turn.steerChain.then(async () => {
       if (!active() || turn.guidanceEpoch !== scheduledEpoch || steers >= policy.maxSteers
@@ -149,17 +158,28 @@ export function startDeepSeekStallWatchdog(options: DeepSeekStallWatchdogOptions
       syncActivity(now);
       if (kind === 'silent') {
         if (now - Math.max(lastProgressAt, lastInterventionAt) < policy.thresholdMs) return;
+      } else if (kind === 'batch') {
+        if (priorVisible !== turn.visibleActivityAt || (lastInterventionAt && now - lastInterventionAt < policy.intervalMs)) return;
       } else if (now - Math.max(lastVisibleAt, lastInterventionAt) < visibleThresholdMs) return;
       steers += 1;
       lastInterventionAt = now;
       try {
         await requestWithTimeout(client, 'turn/steer', {
           threadId, expectedTurnId: turn.turnId,
-          input: userTextInput(kind === 'visible'
+          input: userTextInput(kind === 'batch'
+            ? '用户追加已接收。保持最新任务和授权，遵守用户的静默和格式要求。如有新证据，下一次工具前先用普通 commentary 简短报告结果或阻塞，然后继续。不要重做已执行操作。'
+            : kind === 'visible'
             ? deepseekStallVisibleSteerPrompt(options.locale, visibleThresholdMs)
             : deepseekStallSteerPrompt(options.locale, policy.thresholdMs)),
         }, policy.requestTimeoutMs);
         log(`[deepseek-stall] ${kind} steer ${steers}/${policy.maxSteers} accepted for turn ${turn.turnId}`);
+        if (!active() || scheduledEpoch !== turn.guidanceEpoch || priorVisible !== turn.visibleActivityAt) return;
+        if (ark) {
+          if (steers === 1) emit(kind === 'silent'
+            ? options.locale === 'zh' ? '原线程暂时没有新事件，已提醒模型接着执行。' : 'No new activity. Asked the model to continue on this thread.'
+            : options.locale === 'zh' ? '原线程仍有执行记录，已提醒模型汇报阶段结果。' : 'The thread is active. Asked the model for a progress update.');
+          return;
+        }
         emit(kind === 'visible'
           ? `检测到 DeepSeek 模型持续执行但长时间无可见进展，已自动发送进展提醒（${steers}/${policy.maxSteers}）。`
           : `检测到 DeepSeek 模型长时间无新进展，已自动发送继续指令（${steers}/${policy.maxSteers}）。`);
@@ -176,7 +196,8 @@ export function startDeepSeekStallWatchdog(options: DeepSeekStallWatchdogOptions
     const scheduledEpoch = epoch;
     busy = true;
     turn.steerChain = turn.steerChain.then(async () => {
-      if (!active() || turn.guidanceEpoch !== scheduledEpoch) return;
+      if (!active() || turn.guidanceEpoch !== scheduledEpoch || turn.pendingSteers.length
+        || (ark && (turn.toolItems?.size || kind === 'visible'))) return;
       const now = Date.now();
       syncActivity(now);
       const recoveryAfter = turn.toolItems?.size ? policy.toolRecoveryMs : policy.recoveryMs;
@@ -207,12 +228,12 @@ export function startDeepSeekStallWatchdog(options: DeepSeekStallWatchdogOptions
     const sinceVisibleIntervention = now - Math.max(lastVisibleAt, lastInterventionAt);
     const recoveryAfter = turn.toolItems?.size ? policy.toolRecoveryMs : policy.recoveryMs;
     const eventsActive = silentFor < policy.thresholdMs;
-    if (silentFor >= recoveryAfter && sinceIntervention >= policy.thresholdMs
+    if ((!ark || !turn.toolItems?.size) && silentFor >= recoveryAfter && sinceIntervention >= policy.thresholdMs
       && (steers >= policy.maxSteers || steerUnavailable)) {
       scheduleRecovery('silent');
       return;
     }
-    if (eventsActive && visibleSilentFor >= recoveryAfter && sinceVisibleIntervention >= policy.thresholdMs
+    if (!ark && eventsActive && visibleSilentFor >= recoveryAfter && sinceVisibleIntervention >= policy.thresholdMs
       && (steers >= policy.maxSteers || steerUnavailable)) {
       scheduleRecovery('visible');
       return;
@@ -227,11 +248,17 @@ export function startDeepSeekStallWatchdog(options: DeepSeekStallWatchdogOptions
       scheduleSteer('visible');
     }
   };
+  if (ark) turn.onSilentToolBatch = () => {
+    if (!active() || busy || recoveryRequested) return;
+    syncActivity(Date.now());
+    scheduleSteer('batch');
+  };
   const timer = setInterval(tick, policy.intervalMs);
   (timer as any).unref?.();
   return {
     close() {
       closed = true;
+      if (ark) turn.onSilentToolBatch = undefined;
       clearInterval(timer);
     },
   };
