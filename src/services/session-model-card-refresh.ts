@@ -50,11 +50,12 @@ export function refreshSessionModelCards(appId: string, sessionId?: string): num
       && !sessionCardTaskContextNeedsRefresh(config.session.dataDir, ds.session.sessionId, key)
       && !sessionCardCodexQuotaNeedsRefresh(config.session.dataDir, ds.session.sessionId, locale, key)
       && !planChanged) continue;
-    // 旧终端可把工具输出中的箭头误判为空闲。仅在运行器存活且已确认实际轮次时纠正，不覆盖限流等状态。
+    // 重连静默终端可能遗留上一轮状态。只用存活运行器的回执校正工作和空闲，不覆盖限流等状态。
     let status = ds.lastScreenStatus ?? 'idle';
-    if (cli === 'codex-app' && status === 'idle') {
+    if (cli === 'codex-app' && (status === 'idle' || status === 'working' || status === 'starting')) {
       const state = sessionModelStatus(config.session.dataDir, ds.session.sessionId);
       if (state.runnerAlive && state.runtime?.phase === 'running' && state.runtime.turnId) status = 'working';
+      if (state.runnerAlive && (state.runtime?.phase === 'completed' || state.runtime?.phase === 'ready')) status = 'idle';
     }
     const card = buildStreamingCard(ds.session.sessionId, sessionAnchorId(ds), buildTerminalUrl(ds),
       ds.currentTurnTitle || ds.session.title || getCliDisplayName(cli), ds.lastScreenContent ?? '',

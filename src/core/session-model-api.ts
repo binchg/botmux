@@ -15,6 +15,7 @@ import { normalizeSessionExecutor, validateModelSelection } from '../services/se
 import { readSessionModel, readSessionModelRuntime, readSuccessfulRoute, sessionModelStatus, writeSessionModel } from '../services/session-model-store.js';
 import type { Session } from '../types.js';
 import { deferLegacyRunnerReload, requestLiveModelSwitch } from '../services/session-live-model-switch.js';
+import { requestSessionModelCardRefresh } from '../services/session-model-card-refresh.js';
 
 export function assertSessionModelScope(session: Session | undefined, appId: string, adopted = false): asserts session is Session {
   if (!session || session.larkAppId !== appId) throw new Error('session_not_found');
@@ -65,6 +66,14 @@ export function registerSessionModelApi(appId: string): void {
           live.worker.send({ type: 'reload_app_runner_when_idle' });
         }
         queued.push(s.sessionId);
+        // 定向重载后给运行器留出恢复时间，再走原卡串行队列。全局重载仍按批次刷新。
+        if (sessionId && s.cliId === 'codex-app') {
+          const app = modelApiAppId, worker = live.worker;
+          setTimeout(() => {
+            if (worker.killed || live.worker !== worker || !listActiveSessions().includes(live)) return;
+            requestSessionModelCardRefresh(app, sessionId);
+          }, 3000).unref();
+        }
       } catch { failed.push(s.sessionId); }
     }
     jsonRes(res, 200, { ok: true, hookTrust, queued, failed });

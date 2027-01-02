@@ -2,6 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { makeTurn } from '../src/services/app-runner-protocol.js';
 import { createAssistantProgressEmitter, handleAppNotification, type NotificationContext } from '../src/services/app-runner-events.js';
 import { createCodexAppAdapter } from '../src/adapters/cli/codex-app.js';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { writeSessionModelRuntime } from '../src/services/session-model-store.js';
 import { normalizeAppReplyReminder } from '../src/services/app-runner-progress-checkpoint.js';
 import { AppRunnerInput } from '../src/services/app-runner-input.js';
 import { deepseekProgressMcp, deepseekProgressText } from '../src/services/deepseek-public-progress.js';
@@ -212,6 +216,26 @@ it('工具输出和源码箭头不结束执行，只识别单独一行的提示�
   expect(ready.test('列表 › 详情')).toBe(false);
   expect(ready.test("process.stdout.write('› ');")).toBe(false);
   expect(ready.test('完成\r\n› ')).toBe(true);
+});
+
+it('重连旧终端只在已结束且末尾仍有提示符时确认空闲', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'app-reattach-')), sessionId = 'app-reattach';
+  try {
+    vi.stubEnv('SESSION_DATA_DIR', dir);
+    vi.stubEnv('BOTMUX_SESSION_ID', sessionId);
+    const adapter = createCodexAppAdapter();
+    expect(adapter.busyPattern).toBeUndefined();
+    const receipt = { sessionId, pid: process.pid };
+    writeSessionModelRuntime(dir, { ...receipt, phase: 'completed' });
+    expect(adapter.busyPattern?.test('执行完成。› \r\n')).toBe(false);
+    expect(adapter.busyPattern?.test('执行完成。\r\n› ')).toBe(false);
+    expect(adapter.busyPattern?.test('› \n新请求')).toBe(true);
+    writeSessionModelRuntime(dir, { ...receipt, phase: 'running' });
+    expect(adapter.busyPattern).toBeUndefined();
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 it.each([false, true])('单模型与协同使用相同正文和去重策略，协同=%s', planExec => {

@@ -8,6 +8,7 @@ import { config } from '../src/config.js';
 import * as sessions from '../src/services/session-store.js';
 import * as workers from '../src/core/worker-pool.js';
 import * as probe from '../src/services/codex-app-threads.js';
+import * as cards from '../src/services/session-model-card-refresh.js';
 import { registerSessionModelApi } from '../src/core/session-model-api.js';
 import { startIpcServer, type IpcServerHandle } from '../src/core/dashboard-ipc-server.js';
 import { readSessionModel, writeSessionModel, writeSessionModelRuntime } from '../src/services/session-model-store.js';
@@ -118,6 +119,7 @@ it('定向恢复旧运行器升级时，已生效且运行中的会话不会收�
 });
 
 it('定向重载只排队指定会话，拒绝跨机器人目标', async () => {
+  const refresh = vi.spyOn(cards, 'requestSessionModelCardRefresh').mockImplementation(() => {});
   vi.spyOn(globals,'readGlobalConfig').mockReturnValue({hookTrust:'always'});
   const first = {session:session(),worker:{send:vi.fn(),killed:false}};
   const second = {session:session(),worker:{send:vi.fn(),killed:false}};
@@ -127,6 +129,8 @@ it('定向重载只排队指定会话，拒绝跨机器人目标', async () => {
   expect((await result.json()).queued).toEqual([first.session.sessionId]);
   expect(first.worker.send).toHaveBeenCalledExactlyOnceWith({type:'reload_app_runner_when_idle'});
   expect(second.worker.send).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalledExactlyOnceWith('model-test', first.session.sessionId),
+    { timeout: 5000, interval: 100 });
   const foreign = session();
   foreign.larkAppId = 'foreign';
   sessions.updateSession(foreign);

@@ -29,11 +29,14 @@ beforeEach(() => {
   plan.needs.mockReset().mockReturnValue(false);
 });
 
-it('运行回执纠正假空闲，不修改已结束、进程退出或限流卡', () => {
+it('运行回执纠正假空闲和重连后的假工作状态，不修改进程退出或限流卡', () => {
   const running = { phase: 'running', turnId: 'turn' };
   for (const [alive, phase, screen, expected] of [
     [true, 'running', 'idle', 'working'], [true, 'completed', 'idle', 'idle'],
     [false, 'running', 'idle', 'idle'], [true, 'running', 'limited', 'limited'],
+    [true, 'completed', 'working', 'idle'], [true, 'ready', 'working', 'idle'],
+    [true, 'completed', 'starting', 'idle'], [true, 'running', 'starting', 'working'],
+    [false, 'completed', 'working', 'working'], [true, 'completed', 'limited', 'limited'],
   ]) {
     f.sessions = [live('s', { lastScreenStatus: screen })];
     runtime.mockReturnValue({ runnerAlive: alive, runtime: { ...running, phase } });

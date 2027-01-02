@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { resolveCommand } from './registry.js';
 import type { CliAdapter, PtyHandle } from './types.js';
 import { writeRunnerControl, writeRunnerInput } from './runner-input.js';
+import { sessionModelStatus } from '../../services/session-model-store.js';
 
 function runnerPath(): string {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -93,6 +94,17 @@ export function createCodexAppAdapter(pathOverride?: string): CliAdapter {
     completionPattern: undefined,
     // 只认运行器单独成行的提示符。命令输出、源码和菜单里的箭头不能把运行中任务切到空闲。
     readyPattern: /(?:^|[\r\n])› ?$/u,
+    // 重连时没有新的终端输出，旧版提示符还可能紧贴上一行。仅在同会话存活且已空闲时
+    // 允许 worker 用屏幕末尾的提示符确认空闲，真正重载前仍会检查待处理输入。
+    get busyPattern() {
+      const { SESSION_DATA_DIR: dir, BOTMUX_SESSION_ID: id } = process.env;
+      if (!dir || !id) return;
+      try {
+        const { runtime, runnerAlive } = sessionModelStatus(dir, id);
+        if (!runnerAlive || runtime?.sessionId !== id || !['ready', 'completed', 'failed'].includes(runtime.phase)) return;
+        return /^(?![\s\S]*›\s*$)/u;
+      } catch { return; }
+    },
     systemHints: [],
     injectsSessionContext: true,
     altScreen: false,
