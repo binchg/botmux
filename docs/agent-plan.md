@@ -73,7 +73,7 @@ AFP 使用官方 Ark CLI 的 `usage plan`。将方舟授权配置在独立目录
 
 ## Codex 菜单前置 Ark
 
-菜单按 `Cx Ark`（Codex 使用方舟套餐）、`Cx`（原生 Codex）、`Tx Ark`（TraeX 使用方舟套餐）排列。只有 `Cx` 显示 Fast。切换同名型号可用 `切换到 Cx Ark 6.2s`、`切换到 Cx 6.2s` 或 `切换到 Tx Ark 6.2s`。双入口选单隐藏豆包、Coze 和 Ark Code Latest，保留原始目录用于已有会话的校验。
+菜单按 `Cx Ark`（Codex 使用方舟套餐）、`Cx`（原生 Codex）、`Tx`（TraeX）排列。只有 `Cx` 显示 Fast。切换同名型号可用 `切换到 Cx Ark 6.2s`、`切换到 Cx 6.2s` 或 `切换到 Tx 6.2s`。双入口选单隐藏豆包、Coze 和 Ark Code Latest，保留原始目录用于已有会话的校验。
 
 原生 Codex 与 TraeX 共用菜单的机器人可按 AppID 单独启用 Ark。双端配对时只配置实际执行任务的主端。保留原来的新话题默认值和会话选择。Ark 在两端菜单排在前面，按当前目录最高档启动，不展示 Fast。可用 `切换到 Ark 6.2a`、`切换到 Ark 6.2s XH` 或 `切换到 Ark Kimi`。切换执行器时，当前任务保留原线程，新请求进入目标线程，再切回时恢复原线程。
 

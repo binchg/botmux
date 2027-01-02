@@ -60,7 +60,7 @@ it('用量小字按活动轮展示席位倍率，兼容 -ap，缺失时不猜，
     expect(quota()).toMatch(/^Cx Ark用\$4\.00剩\$6\.00总\$10\.00 .*26\.8×$/);
     writeSessionModelRuntime(dir, { sessionId: 's', pid: process.pid, phase: 'running',
       selection: { executor: 'traex', model: 'glm-5.4-ap', effort: 'max' } });
-    expect(quota()).toMatch(/^Tx Ark用\$4\.00剩\$6\.00总\$10\.00 .*11\.5×$/);
+    expect(quota()).toMatch(/^Tx用\$4\.00剩\$6\.00总\$10\.00 .*11\.5×$/);
     writeSessionModelRuntime(dir, { sessionId: 's', pid: process.pid, phase: 'running',
       selection: { executor: 'agent-plan-codex', model: 'ark-code-latest', effort: 'max' } });
     expect(quota()).not.toContain('×');
@@ -73,10 +73,10 @@ it('公司席位未同步时不读取个人订阅，活动轮不提前显示待�
     f.bot.config.env = { TRAEX_COMPANY_MENU_APP_ID: f.session.larkAppId };
     const selection = { executor: 'traex' as const, model: 'glm-5.4-ap', effort: 'max' };
     writeSessionModel(dir, 's', selection);
-    expect(sessionCardCodexQuota(dir, 's', 'zh', 'card')).toBe('Tx Ark额度待同步');
+    expect(sessionCardCodexQuota(dir, 's', 'zh', 'card')).toBe('Tx额度待同步');
     writeSessionModelRuntime(dir, { sessionId: 's', pid: process.pid, phase: 'running', selection });
     writeSessionModel(dir, 's', { executor: 'codex-app', model: 'gpt-6.3-astra', effort: 'xhigh' });
-    expect(sessionCardCodexQuota(dir, 's', 'zh', 'card')).toBe('Tx Ark额度待同步');
+    expect(sessionCardCodexQuota(dir, 's', 'zh', 'card')).toBe('Tx额度待同步');
     await settleRead();
     expect(f.read).not.toHaveBeenCalled();
     expect(f.readOriginal).not.toHaveBeenCalled();

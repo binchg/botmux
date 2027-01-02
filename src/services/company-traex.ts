@@ -134,7 +134,7 @@ export function turnRouteHint(executor: ModelSelection['executor'], model?: stri
 
 /** 只有在双入口中才用执行器和套餐组合区分同名型号。 */
 export function accountPrefix(executor?: string) {
-  return executor === 'agent-plan-codex' ? 'Cx Ark' : executor === 'traex' ? 'Tx Ark' : 'Cx';
+  return executor === 'agent-plan-codex' ? 'Cx Ark' : executor === 'traex' ? 'Tx' : 'Cx';
 }
 
 export function nativeModelName(id: string) {

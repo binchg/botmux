@@ -19,7 +19,7 @@ export function normalizeModelAlias(value: string): string {
 
 /** 只规范明确的入口短名。先匹配完整套餐名，避免把 Cx Ark 解析成原生 Cx。 */
 export function normalizeAccountCommand(target: string) {
-  return target.replace(/^cx\s+ark\b/iu, 'ark').replace(/^tx\s+ark\b/iu, 'traex')
+  return target.replace(/^cx\s+ark\b/iu, 'ark').replace(/^tx(?:\s+ark)?\b/iu, 'traex')
     .replace(/^cx\b/iu, 'codex').replace(/^(codex|traex)\s+6\.2s\b/iu, '$1 6.2 Sol');
 }
 

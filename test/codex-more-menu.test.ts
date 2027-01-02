@@ -103,7 +103,7 @@ it('双账户即时卡和最终卡均能显式换回个人模型，公司模型�
   const model = await instantField('model');
   expect(model.placeholder.content).toBe('模型');
   expect(model.options.map((o: any) => o.text.content)).toEqual([
-    'Cx 6.3a', 'Cx 6.2s', 'Tx Ark DeepSeek V4.1 Flash', 'Tx Ark 6.2s', 'Tx Ark Kimi K3.1 Pro', 'Tx Ark GLM 5.4',
+    'Cx 6.3a', 'Cx 6.2s', 'Tx DeepSeek V4.1 Flash', 'Tx 6.2s', 'Tx Kimi K3.1 Pro', 'Tx GLM 5.4',
   ]);
   expect((await handleSessionModelAction(callback(model, 'traex:gpt-6.2-sol'))).toast.type).toBe('success');
   expect(readSessionModel(config.session.dataDir, 'session-a')).toMatchObject({ executor: 'traex', model: 'gpt-6.2-sol', effort: 'max' });
@@ -112,9 +112,9 @@ it('双账户即时卡和最终卡均能显式换回个人模型，公司模型�
   writeSessionModelRuntime(config.session.dataDir, { sessionId: 'session-a', pid: process.pid, phase: 'completed', turnId: 'old',
     selection: { executor: 'codex-app', model: 'gpt-6.2-sol', effort: 'xhigh', serviceTier: 'priority' } });
   expect(identityParts('上轮').footerModel).toMatchObject({ label: 'Cx 6.2s XH F√' });
-  expect(identityParts('> **TraeX · GPT-6.2-Sol · max**\n\n本轮').footerModel).toMatchObject({ label: 'Tx Ark 6.2s Max' });
+  expect(identityParts('> **TraeX · GPT-6.2-Sol · max**\n\n本轮').footerModel).toMatchObject({ label: 'Tx 6.2s Max' });
   expect(formatSessionModelReplyParts(config.session.dataDir, 'session-a',
-    '> **TraeX · GPT-6.2-Sol · xhigh · 排队中**\n\n进度').text).toBe('> **Tx Ark · 6.2s XH · 排队中**\n\n进度');
+    '> **TraeX · GPT-6.2-Sol · xhigh · 排队中**\n\n进度').text).toBe('> **Tx · 6.2s XH · 排队中**\n\n进度');
   const levels = await instantField('effort');
   expect(levels.options.map((o: any) => o.value)).toEqual(['xhigh', 'max']);
   expect((await handleSessionModelAction(callback(levels, 'xhigh'))).toast.type).toBe('success');
@@ -127,11 +127,11 @@ it('双账户即时卡和最终卡均能显式换回个人模型，公司模型�
   expect(JSON.stringify(instantCard().elements.at(-1))).not.toContain('serviceTier');
   const parts = formatSessionModelReplyParts(config.session.dataDir, 'session-a', '> **TraeX · glm-5.4-ap · max**\n\n答复', true);
   expect(parts.text).toBe('答复');
-  expect(parts.footerModel).toEqual({ sessionId: 'session-a', label: 'Tx Ark GLM 5.4 Max', compact: true });
+  expect(parts.footerModel).toEqual({ sessionId: 'session-a', label: 'Tx GLM 5.4 Max', compact: true });
   const glm = readSessionModel(config.session.dataDir, 'session-a')!;
   writeSessionModelRuntime(config.session.dataDir, { sessionId: 'session-a', pid: process.pid, phase: 'running',
     selection: glm, revision: glm.revision, turnId: 'tx' });
-  expect(JSON.stringify(instantCard())).toContain('Tx Ark · GLM 5.4 Max');
+  expect(JSON.stringify(instantCard())).toContain('Tx · GLM 5.4 Max');
   expect(JSON.stringify(instantCard())).not.toMatch(/ F[×√?]|Fast/);
   const back = callback(await instantField('model'), 'gpt-6.3-astra');
   back.value.surface = 'codex_final';

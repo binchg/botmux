@@ -31,12 +31,12 @@ it('菜单和回复倍率按执行器及实际型号展示，同名 Codex 无倍
   const menu = [...live, ...tx];
   expect(accountOption(menu, sol)).toBe('Cx 6.2s');
   expect(accountOption(menu, arkKey(sol))).toBe('Cx Ark 6.2s 7×');
-  expect(accountOption(menu, 'traex:' + sol)).toBe('Tx Ark 6.2s 8×');
+  expect(accountOption(menu, 'traex:' + sol)).toBe('Tx 6.2s 8×');
   expect(accountOption(menu, ds)).toContain('0.6×');
   expect(accountOption(menu, arkKey(lite))).not.toContain('×');
   expect(compactAccountModel(selected, true, menu)).toBe('Cx Ark 6.2s Max 7×');
-  expect(compactAccountModel({ ...selected, executor: 'traex' }, true, menu)).toBe('Tx Ark 6.2s Max 8×');
-  expect(compactAccountModel({ ...selected, executor: 'traex', model: 'GPT-6.2-Sol' }, true, menu)).toBe('Tx Ark 6.2s Max 8×');
+  expect(compactAccountModel({ ...selected, executor: 'traex' }, true, menu)).toBe('Tx 6.2s Max 8×');
+  expect(compactAccountModel({ ...selected, executor: 'traex', model: 'GPT-6.2-Sol' }, true, menu)).toBe('Tx 6.2s Max 8×');
   expect(compactAccountModel({ ...selected, executor: 'codex-app' }, true, menu)).not.toContain('7×');
   expect(validateModelSelection({ model: arkKey(sol) }, menu)).toEqual(selected);
   expect(traexPlanChoices(tx.slice(0, 1), undefined, live)[0].planFactor).toBeUndefined();
@@ -76,14 +76,14 @@ it('精简选项不影响原始目录和历史会话校验', () => {
 
 it('新前缀可按同名型号精确切换，不把套餐模型误选成原生 Codex', () => {
   for (const [prefix, executor, key] of [['Cx Ark', 'agent-plan-codex', arkKey(sol)], ['Cx', 'codex-app', sol],
-    ['Tx Ark', 'traex', 'traex:' + sol]]) {
+    ['Tx', 'traex', 'traex:' + sol]]) {
     const text = '切换到 ' + prefix + ' 6.2s XH';
     expect(parseSessionModelIntent(text, false, true)).toMatchObject({ executor, model: sol, effort: 'xhigh' });
     expect(pairedCommand({ type: 'text', body: JSON.stringify({ text }) })?.value).toBe(key);
   }
-  expect(parseSessionModelIntent('切换到 tx ark GLM', false, true)?.model).toBe('glm-5.4-ap');
+  expect(parseSessionModelIntent('切换到 tx GLM', false, true)?.model).toBe('glm-5.4-ap');
   expect(parseSessionModelIntent('切换到 cx ark GLM', false, true)?.model).toBe('glm-5.4');
-  for (const text of ['切换到 Cx Ark 6.2s Fast', '切换到 Tx Ark 6.2s Fast', '切换到 Cx GLM', 'Cx Ark 和 Tx Ark 区别']) {
+  for (const text of ['切换到 Cx Ark 6.2s Fast', '切换到 Tx 6.2s Fast', '切换到 Cx GLM', 'Cx Ark 和 Tx 区别']) {
     expect(parseSessionModelIntent(text, false, true)).toBeUndefined();
   }
 });
