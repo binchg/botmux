@@ -129,9 +129,8 @@ function quotaLabel(dir: string, id: string, locale: Locale, now: number): strin
     const selected = runtime?.phase === 'running' ? runtime.selection : desired ?? runtime?.selection;
     if (selected?.executor === 'traex' || selected?.executor === 'agent-plan-codex') {
       const plan = readByteCloudPlan(appId, env, now);
-      const line = byteCloudPlanLines(plan, now, 'tx').headline;
-      const label = line.replace(/^Tx/, accountPrefix(selected.executor));
-      return label;
+      if (selected.executor === 'agent-plan-codex') return byteCloudPlanLines(plan, now, 'ark').headline;
+      return byteCloudPlanLines(plan, now, 'tx').headline.replace(/^Tx/, accountPrefix(selected.executor));
     }
   }
   const snapshot = botQuota(appId, now);

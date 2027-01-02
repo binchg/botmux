@@ -186,11 +186,14 @@ export function compactAccountModel(selection: ModelSelection, footer = false, m
   if (selection.planExec) return planExecLabel;
   const ark = selection.executor === 'agent-plan-codex';
   const tx = selection.executor === 'traex';
+  const arkDeepSeek = ark && selection.model.toLowerCase().replace(/^ark:/, '') === 'deepseek-v4.1-flash-1214';
   const levels: Record<string, string> = { xhigh: 'XH', high: 'H', medium: 'M', low: 'L', max: 'Max', ultra: 'U' };
   const level = levels[selection.effort] ?? selection.effort.replace(/[^a-z]/gi, '');
   const fast = selection.serviceTier === 'priority' ? '√' : selection.serviceTier === 'default' ? '×' : '?';
-  const name = shortModelName(selection.model, selection.executor ?? 'codex-app', footer ? ' ' : ' · ');
-  const factor = footer && accountFactor(selection, models);
+  const name = arkDeepSeek && footer
+    ? accountPrefix(selection.executor) + ' DS4.1'
+    : shortModelName(selection.model, selection.executor ?? 'codex-app', footer ? ' ' : ' · ');
+  const factor = footer && !arkDeepSeek && accountFactor(selection, models);
   return name + (level ? ' ' + level : '') + (tx || ark ? '' : ' F' + fast)
     + (factor ? ' ' + factor : '');
 }

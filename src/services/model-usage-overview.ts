@@ -11,7 +11,7 @@ import { listSessions, getSession } from './session-store.js';
 import { matchReferencePrice, referenceCost, type PriceSnapshot, type PricedTokens } from './agent-plan-prices.js';
 import { seatModelFor, type SeatModel } from './bytecloud-agent-plan.js';
 import { formatAgentPlanTokens } from './agent-plan-token-units.js';
-import { planner } from './plan-exec-mode.js';
+import { planner, worker } from './plan-exec-mode.js';
 
 export const BASELINE_MODEL = 'deepseek-v4.1-flash-1214';
 const TRACKED = new Set(['agent-plan-codex', 'deepseek-harness', 'traex']);
@@ -187,7 +187,10 @@ export function readModelUsageOverview(dir: string, sessionId: string, appId: st
     }
   }
   const baselineFactor = factorNumber(seatModelFor(factors, BASELINE_MODEL)?.factor) ?? 0.6;
-  const preferred = [currentModel, canonicalModel(planner.model), BASELINE_MODEL, ...aggregates.keys()]
+  const planExec = currentRoute.state.runtime?.selection?.planExec === true;
+  const preferred = (planExec
+    ? [currentModel ?? canonicalModel(worker.model), canonicalModel(planner.model)]
+    : [currentModel, canonicalModel(planner.model), BASELINE_MODEL, ...aggregates.keys()])
     .filter((value): value is string => !!value);
   const ordered = [...new Set(preferred)].map(model => aggregates.get(model))
     .filter((value): value is ModelAggregate => !!value)
@@ -239,15 +242,15 @@ const formatOther = (row: ModelUsageRow) => {
   return [context, cache, row.tools > 0 ? `工具 ${row.tools}次` : undefined].filter(Boolean).join(' · ');
 };
 
-/** 卡片文本：只展示当前会话，费用和 Token 置前，其余指标对应放在后面。 */
+/** 卡片文本：只展示当前会话和当前模式涉及的模型，费用与 Token 精简前置。 */
 export function modelUsageLines(overview: ModelUsageOverview): string[] {
   const lines: string[] = [];
   for (const row of overview.models) {
     const actual = `实时 ${multiplierText(row.actual.realtime)} / 时 ${multiplierText(row.actual.hour)} / 天 ${multiplierText(row.actual.day)}`;
     lines.push(`${row.label} ${factorText(row.factor)} · 理想 ${multiplierText(row.ideal)} · 实际 ${actual}`);
     const current = tokensOf(row.current);
-    const cost = `费用 本会话 ${formatCost(row.currentUsd, row.currentPriced, current)}`;
-    const token = `Token 本会话 ${formatAgentPlanTokens(current)}`;
+    const cost = formatCost(row.currentUsd, row.currentPriced, current);
+    const token = current ? `Token ${formatAgentPlanTokens(current)}` : undefined;
     const other = formatOther(row);
     lines.push([cost, token, other].filter(Boolean).join(' · '));
   }

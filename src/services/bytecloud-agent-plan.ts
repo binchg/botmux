@@ -23,6 +23,13 @@ const amount = (value: unknown): number | undefined => typeof value === 'number'
 const asTime = (value: unknown) => typeof value === 'number' && value > 0 ? (value < 1e11 ? value * 1000 : value) : NaN;
 const optionalLimit = (value: unknown) => { const v = amount(value); return v && v > 0 ? v : undefined; };
 const dollar = (value: number) => '$' + value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const compactDollar = (value: number) => '$' + (Math.floor((value + Number.EPSILON) * 10) / 10)
+  .toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const quotaResetDuration = (ms: number) => {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  const days = Math.floor(seconds / 86400), hours = Math.floor(seconds / 3600) % 24;
+  return [days ? `${days}天` : '', hours ? `${hours}时` : ''].filter(Boolean).join('') || '不足1时';
+};
 const num = (value: number) => value.toLocaleString('en-US', { maximumFractionDigits: 2 });
 const time = (value: number) => new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(value);
 
@@ -143,14 +150,16 @@ export function readByteCloudPlan(appId: string, env: NodeJS.ProcessEnv, now: nu
 }
 
 /** 账期用量是官方累计。线性外推只使用当前窗口里的真实已使用金额和有效持续天数。 */
-export function byteCloudPlanLines(snapshot: ByteCloudPlan | undefined, now: number, compact: boolean | 'tx' = false): { headline: string; details: string[] } {
-  if (compact === 'tx') {
+export function byteCloudPlanLines(snapshot: ByteCloudPlan | undefined, now: number, compact: boolean | 'tx' | 'ark' = false): { headline: string; details: string[] } {
+  if (compact === 'tx' || compact === 'ark') {
+    const prefix = compact === 'ark' ? 'Ark' : 'Tx';
     const quota = snapshot?.windows.find(item => item.label === month && item.reset > now);
-    if (!snapshot || !quota) return { headline: 'Tx额度待同步', details: [] };
+    if (!snapshot || !quota) return { headline: `${prefix}额度待同步`, details: [] };
     const remaining = Math.max(0, quota.limit - quota.spent);
-    const reset = formatStatisticsDuration(quota.reset - now);
+    const reset = compact === 'ark' ? quotaResetDuration(quota.reset - now) : formatStatisticsDuration(quota.reset - now);
     const stale = now - snapshot.observedAt >= 120_000 ? ' · 旧值' : '';
-    return { headline: `Tx用${dollar(quota.spent)}剩${dollar(remaining)}总${dollar(quota.limit)} · ${reset}刷新${stale}`, details: [] };
+    const money = compact === 'ark' ? compactDollar : dollar;
+    return { headline: `${prefix}用${money(quota.spent)}剩${money(remaining)}总${money(quota.limit)} · ${reset}刷新${stale}`, details: [] };
   }
   if (!snapshot) return { headline: compact ? '月额度待同步' : '公司 Agent Plan · 等待本人席位数据', details: [] };
   const quota = snapshot.windows.find(item => item.label === month && item.reset > now);

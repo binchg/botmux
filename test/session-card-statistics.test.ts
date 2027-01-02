@@ -98,7 +98,7 @@ it('已确认双模型协同（planExec，简单或复杂任务）展示详细�
   expect(usage).toHaveBeenCalled();
   expect(lines[0]).toContain('运行1分');
   expect(lines[1]).toBe('6.2 Sol 7× · 理想 11.67× · 实际 实时 1.00× / 时 — / 天 —');
-  expect(lines[2]).toContain('费用 本会话 估 $0.0021 · Token 本会话');
+  expect(lines[2]).toBe('估 $0.0021 · Token 0.000015亿 · 上下文 2.4K/8% · 缓存 50.0% · 工具 4次');
   expect(lines).toHaveLength(3);
   expect(lines.join(' ')).not.toContain('累计');
   expect(lines.join(' ')).not.toContain('创建1秒');

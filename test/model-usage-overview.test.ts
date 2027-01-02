@@ -55,10 +55,26 @@ it('卡片先展示费用与 Token 拆分，倍率紧邻模型，其余指标放
   const lines = modelUsageLines(overview);
   expect(lines).toEqual([
     '6.2 Sol 7× · 理想 11.67× · 实际 实时 1.00× / 时 — / 天 —',
-    '费用 本会话 估 $0.0004 · Token 本会话 0.00001亿 · 上下文 2.4K/8% · 缓存 12.5% · 工具 4次',
+    '估 $0.0004 · Token 0.00001亿 · 上下文 2.4K/8% · 缓存 12.5% · 工具 4次',
   ]);
   expect(lines.join(' ')).not.toContain('累计');
   expect(lines.join(' ')).not.toContain('总 ');
+});
+
+it('已确认双模型协同只展示当前 worker 与 planner，不混入历史 Astra', () => {
+  f.sessions = [{ sessionId: 's1', larkAppId: 'app', workingDir: '/w' }];
+  f.runtime.set('s1', { threadId: 't1', phase: 'running',
+    selection: { executor: 'agent-plan-codex', model: 'deepseek-v4.1-flash-1214', effort: 'low', planExec: true } });
+  f.cost.set('/ark/t1', { hourly: new Map([
+    [`${hour(now)}|deepseek-v4.1-flash-1214`, tokens(100, 100)],
+    [`${hour(now)}|gpt-6.2-sol`, tokens(200, 100)],
+    [`${hour(now)}|gpt-6.2-astra`, tokens(9000, 9000)],
+  ]) });
+  const overview = readModelUsageOverview('/data', 's1', 'app', {
+    'deepseek-v4.1-flash-1214': { factor: '0.6×' }, 'gpt-6.2-sol': { factor: '7×' },
+  }, snapshot, now)!;
+  expect(overview.models.map(row => row.label)).toEqual(['4.1 Flash', '6.2 Sol']);
+  expect(modelUsageLines(overview).join('\n')).not.toContain('Astra');
 });
 
 it('实际倍率按区间分别汇总分子分母后相除，左闭右开，空窗口为 undefined', () => {

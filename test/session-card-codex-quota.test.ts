@@ -58,7 +58,7 @@ it('倍率独立返回并兼容 -ap，额度行不再重复展示倍率', () => 
     const quota = () => sessionCardCodexQuota(dir, 's', 'zh', 'card', now);
     const factor = () => sessionCardCodexFactor(dir, 's', now);
     writeSessionModel(dir, 's', { executor: 'agent-plan-codex', model: 'gpt-6.2-astra', effort: 'max' });
-    expect(quota()).toMatch(/^Cx Ark用\$4\.00剩\$6\.00总\$10\.00/);
+    expect(quota()).toMatch(/^Ark用\$4\.0剩\$6\.0总\$10\.0 · 1时刷新$/);
     expect(quota()).not.toContain('×');
     expect(factor()).toBe('26.8×');
     writeSessionModelRuntime(dir, { sessionId: 's', pid: process.pid, phase: 'running',

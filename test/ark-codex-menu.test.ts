@@ -35,6 +35,8 @@ it('菜单和回复倍率按执行器及实际型号展示，同名 Codex 无倍
   expect(accountOption(menu, ds)).toContain('0.6×');
   expect(accountOption(menu, arkKey(lite))).not.toContain('×');
   expect(compactAccountModel(selected, true, menu)).toBe('Cx Ark 6.2s Max 7×');
+  const arkDeepSeek = validateModelSelection({ model: arkKey(ds), effort: 'max' }, models);
+  expect(compactAccountModel(arkDeepSeek, true, menu)).toBe('Cx Ark DS4.1 Max');
   expect(compactAccountModel({ ...selected, executor: 'traex' }, true, menu)).toBe('Tx 6.2s Max 8×');
   expect(compactAccountModel({ ...selected, executor: 'traex', model: 'GPT-6.2-Sol' }, true, menu)).toBe('Tx 6.2s Max 8×');
   expect(compactAccountModel({ ...selected, executor: 'codex-app' }, true, menu)).not.toContain('7×');
