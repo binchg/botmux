@@ -12,6 +12,7 @@ import { validateModelSelection, type AvailableSessionModel } from '../../servic
 import { menuModels } from '../../services/codex-card-models.js';
 import { arkMenuNotice } from '../../services/ark-menu-health.js';
 import { accountOption, optionKey, selectionSummary } from '../../services/company-traex.js';
+import { planExecKey } from '../../services/plan-exec-mode.js';
 import { commitRepoSelection } from './card-action-repo-selection.js';
 import { updateMessage } from './client.js';
 import { logger } from '../../utils/logger.js';
@@ -75,7 +76,7 @@ export function prepareCodexTopic(ds: DaemonSession, available: AvailableSession
     if (!candidate?.model) continue;
     let selection: ModelSelection;
     try {
-      selection = validateModelSelection({ executor: explicit?.executor ?? 'codex-app', model: candidate.model, effort: candidate.effort,
+      selection = validateModelSelection({ executor: explicit?.executor ?? 'codex-app', model: explicit?.planExec ? planExecKey : candidate.model, effort: candidate.effort,
         serviceTier: candidate.serviceTier ?? 'default', hookTrust: explicit?.hookTrust }, models);
     } catch { continue; }
     writeSessionModel(dir(), ds.session.sessionId, selection);
@@ -90,7 +91,8 @@ export function codexTopicCard(ds: DaemonSession, models: AvailableSessionModel[
   const setup = ds.session.pendingRepoSelection!.codexStart!;
   const choice = readSessionModel(dir(), ds.session.sessionId)!;
   const choices = menuModels(models);
-  const model = choices.find(m => (m.configName ?? m.model) === choice.model && (!m.executor || m.executor === (choice.executor ?? 'codex-app')));
+  const model = choices.find(m => !!m.planExec === !!choice.planExec && (m.configName ?? m.model) === choice.model
+    && (!m.executor || m.executor === (choice.executor ?? 'codex-app')));
   if (!model) throw new Error('当前模型已不可用');
   const dual = choices.some(row => row.companyRoute);
   const label = (value: string) => dual ? accountOption(choices, value) : value.replace(/^gpt-/, 'Codex ');
@@ -111,7 +113,7 @@ export function codexTopicCard(ds: DaemonSession, models: AvailableSessionModel[
   return { config: { wide_screen_mode: true }, header: { template: 'blue', title: plain(title) }, elements: [
     { tag: 'div', text: plain(issue ? hint + '\n' + issue : hint) },
     { tag: 'action', actions: [select('model', [...new Set(choices.map(optionKey))], optionKey(model))] },
-    { tag: 'action', actions: [select('effort', model.supportedReasoningEfforts.map(e => e.reasoningEffort), choice.effort)] },
+    ...(model.planExec ? [] : [{ tag: 'action', actions: [select('effort', model.supportedReasoningEfforts.map(e => e.reasoningEffort), choice.effort)] }]),
     ...(model.companyRoute ? [] : [{ tag: 'action', actions: [select('serviceTier', tiers, choice.serviceTier ?? 'default')] }]),
     { tag: 'action', actions: [{ tag: 'button', type: 'primary', text: plain('立即开始'),
       value: { ...base, action: 'new_session_quick_start' } },

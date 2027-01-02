@@ -141,7 +141,7 @@ function main() {
   run('corepack', ['pnpm', 'exec', 'vitest', 'run', '--project', 'unit', '--maxWorkers', '4',
     'test/session-card-customization.test.ts', 'test/session-model-card-status.test.ts', 'test/session-model-card-refresh.test.ts',
     'test/codex-more-menu.test.ts', 'test/topic-pair.test.ts', 'test/topic-pair-ui.test.ts', 'test/topic-pair-switch.test.ts',
-    'test/ark-codex-menu.test.ts', 'test/company-traex.test.ts', 'test/app-runner-thread-resume.test.ts', 'test/session-model-display.test.ts',
+    'test/ark-codex-menu.test.ts', 'test/plan-exec.test.ts', 'test/company-traex.test.ts', 'test/app-runner-thread-resume.test.ts', 'test/session-model-display.test.ts',
     'test/deploy-target.test.ts',
     'test/external-dm-access.test.ts',
     'test/session-card-statistics.test.ts', 'test/session-card-codex-quota.test.ts', 'test/md-card.test.ts',

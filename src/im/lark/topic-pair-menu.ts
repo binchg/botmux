@@ -1,6 +1,7 @@
 /** 副端只缓存已经脱敏并投递成功的卡片。模型选择在当前卡片展开，回调只使用副端消息 ID。 */
 import type { ModelSelection } from '../../services/session-model-store.js';
 import { arkName, arkKey } from '../../services/ark-codex-menu.js';
+import { planExecKey } from '../../services/plan-exec-mode.js';
 import { shortModelName } from '../../services/company-traex.js';
 import { codexMenuOptions } from './codex-more-menu.js';
 import { codexFooterRow } from './codex-reply-menu.js';
@@ -9,7 +10,7 @@ const text = (content: string) => ({ tag: 'plain_text', content });
 const sol = 'gpt-6.2-sol';
 const names = ['gpt-6.3-astra', sol, 'deepseek-v4.1-flash-1214', 'traex:' + sol, 'kimi-k3.1-pro-ap', 'glm-5.4-ap'];
 const hasFast = (s: ModelSelection) => s.executor !== 'traex' && s.executor !== 'agent-plan-codex';
-export const selectedKey = (s: ModelSelection) => s.executor === 'agent-plan-codex' ? arkKey(s.model)
+export const selectedKey = (s: ModelSelection) => s.planExec ? planExecKey : s.executor === 'agent-plan-codex' ? arkKey(s.model)
   : s.executor === 'traex' && s.model === sol ? 'traex:' + sol : s.model;
 type Efforts = Record<string, string[]>;
 type Snapshot = { base: string; efforts?: Efforts; field?: string; until?: number };
@@ -34,7 +35,7 @@ function picker(s: ModelSelection, field: string, efforts?: Efforts, pending?: s
   const model = field === 'model', fast = field === 'serviceTier';
   if (fast && !hasFast(s)) return;
   const levels = efforts?.[current] ?? (s.executor === 'traex' ? (s.model === sol ? ['xhigh', 'max'] : ['max']) : [s.effort]);
-  const keys = Object.keys(efforts ?? {}).filter(key => names.includes(key) || key.startsWith('ark:') && arkName(key));
+  const keys = Object.keys(efforts ?? {}).filter(key => key === planExecKey || names.includes(key) || key.startsWith('ark:') && arkName(key));
   // 旧卡可能只携带当前型号的档位，必须保留原有六个入口。新版 Ark 卡使用主端完整顺序。
   const items = model ? (keys.some(key => key.startsWith('ark:')) ? keys : names) : fast ? ['default', 'priority'] : levels;
   const initial = model ? current : fast ? s.serviceTier ?? 'default' : s.effort;
@@ -48,13 +49,13 @@ function picker(s: ModelSelection, field: string, efforts?: Efforts, pending?: s
 /** 首卡直接显示选项。每个下拉框独占一行，避免手机端型号和档位同时被截断。 */
 export function pairedControls(s: ModelSelection, pending?: string, efforts?: Efforts) {
   const elements = [picker(s, 'model', efforts, pending)];
-  if (s.executor !== 'traex' || s.model === sol) elements.push(picker(s, 'effort', efforts, pending));
+  if (!s.planExec && (s.executor !== 'traex' || s.model === sol)) elements.push(picker(s, 'effort', efforts, pending));
   if (hasFast(s)) elements.push(picker(s, 'serviceTier', efforts, pending));
   return { tag: 'column_set', columns: [{ tag: 'column', width: 'weighted', weight: 1, elements }] };
 }
 
 export function pairedFooter(s: ModelSelection, label: string) {
-  const menu = { tag: 'overflow', options: codexMenuOptions(false, hasFast(s)),
+  const menu = { tag: 'overflow', options: codexMenuOptions(false, hasFast(s), s.planExec),
     behaviors: [{ type: 'callback', value: { action: 'paired_model', field: 'menu', current: selectedKey(s) } }] };
   return codexFooterRow({ tag: 'markdown', text_size: 'notation_small_v2', content: "<font color='grey'>" + label + '</font>' }, menu);
 }

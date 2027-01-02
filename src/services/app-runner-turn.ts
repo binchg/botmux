@@ -3,6 +3,8 @@ import { config } from '../config.js';
 import type { AppServerClient } from './app-runner-client.js';
 import { watchLiveCodexModel } from './app-runner-live-model.js';
 import type { ActiveTurn, Args, TurnOutcome } from './app-runner-types.js';
+import { coordinatePlan, type PlanPass } from './plan-exec-run.js';
+import { planExecCommand } from './plan-exec-mode.js';
 import { asError, displayUserContent, makeTurn, userTextInput, writeLine } from './app-runner-protocol.js';
 import { readSessionModel, readSessionModelRuntime, writeSessionModelRuntime, type ModelSelection, type SessionModelRequest, type SessionModelRuntime } from './session-model-store.js';
 import { readSessionModelDisplay } from './session-model-display.js';
@@ -55,11 +57,20 @@ export interface SingleTurnContext {
 }
 
 /** 执行一次请求并返回排队或限流结果；工具和取消的边界保持在本轮内部。 */
-export async function runSingleTurn(context: SingleTurnContext, content: string, autoContinue: boolean, attempted = new Set<string>(), forcedModel?: string): Promise<TurnOutcome> {
+export async function runSingleTurn(context: SingleTurnContext, content: string, autoContinue: boolean, attempted = new Set<string>(),
+  forcedModel?: string, pass?: PlanPass): Promise<TurnOutcome> {
   const { args, adaptiveRouter, admission, ensureExecutor, currentHookTrustIssue, ensureThread, persistExecutor,
     emitMarker, sharedContextPrefix, flushSteers, queuePendingSteersAsNextTurns } = context;
   // 冻结启动参数。原生 Codex 在 turn/start 确认后另行监听本会话的热切换。
-  const requested = readSessionModel(config.session.dataDir, args.sessionId);
+  const requested = pass?.request ?? readSessionModel(config.session.dataDir, args.sessionId);
+  if (!pass && !autoContinue) {
+    const command = dualAccount() ? planExecCommand(content) : undefined;
+    if (requested?.planExec || command !== undefined) {
+      if (!dualAccount() || context.mixedEnabled || agentTeamOutputSchema(content)) throw new Error('当前会话不支持 Cx Ark 协同');
+      return coordinatePlan(context, command ?? content, requested,
+        (input, phase) => runSingleTurn(context, input, true, attempted, undefined, phase));
+    }
+  }
   try { await ensureExecutor(requested); } catch (error) {
     writeSessionModelRuntime(config.session.dataDir, { sessionId: args.sessionId, pid: process.pid,
       threadId: context.threadId, phase: 'failed', revision: requested?.revision,
@@ -70,6 +81,7 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
   const hookTrustIssue = await currentHookTrustIssue();
   if (hookTrustIssue) throw new Error(hookTrustIssue);
   const { client, activeExecutor, activeHookTrust, defaultThreadModel, defaultThreadEffort, defaultServiceTier } = context;
+  if (pass && activeExecutor !== 'agent-plan-codex') throw new Error('协同执行器不匹配');
   const planRoot = isAgentPlanRouteExecutor(activeExecutor) ? stableAgentPlanRoot() : undefined;
   const stablePlan = !!planRoot;
   const traex = activeExecutor === 'traex' ? adaptiveRouter : undefined;
@@ -103,6 +115,7 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
     protocol: 4, updatedAt: new Date().toISOString(),
     ...(context.mixedEnabled ? { mixed: { displayName: context.mixedModelName?.(activeExecutor, selectedModel) } } : {}),
     selection: selection.model && selection.effort ? { ...selection, executor: activeExecutor, hookTrust: activeHookTrust,
+      ...(pass ? { planExec: true } : {}),
       ...(requested?.routingMode ? { routingMode: requested.routingMode } : {}) } as ModelSelection : undefined,
     ...(activeExecutor === 'traex' ? { routing: { executor: 'traex' as const, state: 'requested' as const,
       effort: selection.effort ?? 'xhigh', loadPercent } } : {}),
@@ -191,7 +204,7 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
   try {
     writeLine();
     writeLine(autoContinue ? '[auto continue]' : '[user]');
-    writeLine(content);
+    if (!pass) writeLine(content);
     if (!autoContinue) {
       emitMarker('user', {
         kind: 'user',
@@ -281,12 +294,17 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
 
     const failed = !!(turn.turnFailed || turn.rateLimitError || turn.quotaExhaustedError || turn.authRotationError
       || turn.criticalHookFailure || (stablePlan && turn.providerError));
-    modelReceipt(failed ? 'failed' : 'completed', turn.turnId);
+    modelReceipt(failed ? 'failed' : pass ? 'running' : 'completed', turn.turnId);
     if (!failed && !turn.userInterrupted && !turn.modelSwitchPending) packet.confirm();
 
     const stallRecovery = !!turn.stallRecovery && !turn.userInterrupted && !turn.modelSwitchPending
       && !turn.criticalHookFailure && !turn.adaptiveNextModel && !turn.finalText.trim();
     const finalText = (turn.finalText || turn.allAgentText).trim();
+    if (pass) {
+      pass.stopped = failed || !!turn.userInterrupted || !!turn.modelSwitchPending || !!turn.providerError;
+      if (!pass.stopped) pass.report = turn.finalText.trim();
+      return { turnId: turn.turnId, startedAtMs: turn.startedAtMs };
+    }
     // 已执行的工具、助手输出或追问都不能随原请求重放。
     const unavailableModelReply = activeExecutor === 'codex-app' && !mixed && !handoff && !turn.adaptiveActivityAt
       && !turn.guidanceEpoch && !turn.userInterrupted && !turn.modelSwitchPending && !turn.criticalHookFailure

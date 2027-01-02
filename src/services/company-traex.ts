@@ -9,6 +9,7 @@ import { readByteCloudPlan, seatModelFor, type SeatModel } from './bytecloud-age
 import { fetchTraexCatalog, type TraexCatalogModel } from './traex-model-catalog.js';
 import type { AvailableSessionModel } from './session-model-selection.js';
 import type { ModelSelection } from './session-model-store.js';
+import { planExecKey, planExecLabel, planExecOption, planExecShort } from './plan-exec-mode.js';
 
 export const nativeModels = ['gpt-6.2-sol', 'gpt-6.3-astra'];
 const sol = 'gpt-6.2-sol';
@@ -89,7 +90,8 @@ export async function withCompanyChoices(models: AvailableSessionModel[], env: N
     fetchTraexCatalog(env.TRAEX_APP_SERVER_BIN, cwd, companyEnv(env)).then(companyChoices, () => [])]);
   const native = models.filter(m => nativeModels.includes(m.configName ?? m.model));
   const tx = sharedSeat ? traexPlanChoices(company, readByteCloudPlan(app, env, Date.now(), 'cached')?.models, ark) : company;
-  return [...ark.filter(m => visibleArkModel(m.model)), ...native.map(m => ({ ...m, executor: 'codex-app' as const, id: m.configName ?? m.model,
+  return [...ark.filter(m => visibleArkModel(m.model)), ...planExecOption(ark),
+    ...native.map(m => ({ ...m, executor: 'codex-app' as const, id: m.configName ?? m.model,
     displayName: shortModelName(m.configName ?? m.model, 'codex-app'),
     defaultReasoningEffort: m.supportedReasoningEfforts.some(e => e.reasoningEffort === 'xhigh') ? 'xhigh' : m.defaultReasoningEffort })), ...tx];
 }
@@ -144,6 +146,7 @@ export function nativeModelName(id: string) {
 
 /** 回调保留真实选项键，已确认的执行器优先于同名型号。 */
 export function shortModelName(id: string, executor?: string, separator = ' '): string {
+  if (id === planExecKey) return planExecLabel;
   const key = id.toLowerCase().replace(/^(?:traex|ark):/, '');
   const route = executor ?? (id.startsWith('ark:') ? 'agent-plan-codex'
     : id.startsWith('traex:') || (key !== sol && names.has(key)) ? 'traex' : 'codex-app');
@@ -172,6 +175,7 @@ export function accountFactor(selection: ModelSelection, models?: AvailableSessi
 
 /** 确认页和目录页不向没有速度档位的模型展示 Fast。 */
 export function selectionSummary(selection: ModelSelection) {
+  if (selection.planExec) return planExecLabel;
   const name = shortModelName(selection.model, selection.executor);
   const tier = selection.executor === 'traex' || selection.executor === 'agent-plan-codex' ? '' : ' · Fast ' + (selection.serviceTier === 'priority' ? 'ON' : 'OFF');
   return name + ' · ' + selection.effort + tier;
@@ -179,6 +183,7 @@ export function selectionSummary(selection: ModelSelection) {
 
 /** 状态行和回复页脚共用短名，保留同名型号的执行器区别。菜单值与真实请求使用原始 ID。 */
 export function compactAccountModel(selection: ModelSelection, footer = false, models?: AvailableSessionModel[]): string {
+  if (selection.planExec) return planExecShort;
   const ark = selection.executor === 'agent-plan-codex';
   const tx = selection.executor === 'traex';
   const levels: Record<string, string> = { xhigh: 'XH', high: 'H', medium: 'M', low: 'L', max: 'Max', ultra: 'U' };

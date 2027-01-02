@@ -21,6 +21,7 @@ export function readSessionStartPreferences(dir: string, appId: string): Session
 }
 /** Update only after explicit confirmation, scoped to this bot and durable across daemon restarts. */
 export function rememberSessionStartPreferences(dir: string, appId: string, selection: ModelSelection, workingDir: string): void {
+  if (selection.planExec) return;
   const path = filename(dir, appId);
   mkdirSync(join(dir, 'session-start-preferences'), { recursive: true, mode: 0o700 });
   const { model, effort, serviceTier, executor, hookTrust, routingMode } = selection;

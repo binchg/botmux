@@ -7,6 +7,8 @@ import { atomicWriteFileSync } from '../utils/atomic-write.js';
 import { isAgentPlanExecutor } from './agent-plan-provider.js';
 
 export interface ModelSelection {
+  /** 保留 DeepSeek Low 单模与协同执行两种不同的会话选择。 */
+  planExec?: true;
   executor?: ModelExecutor;
   hookTrust?: 'always' | 'review';
   model: string;
@@ -64,7 +66,9 @@ export function recordModelDispatch(dir: string, runtime: SessionModelRuntime, r
 }
 export function writeSessionModel(dir: string, sessionId: string, selection: ModelSelection): SessionModelRequest {
   const previous = readSessionModel(dir, sessionId);
-  if (previous && previous.model === selection.model && previous.effort === selection.effort && previous.serviceTier === selection.serviceTier && previous.executor === selection.executor && previous.hookTrust === selection.hookTrust && previous.routingMode === selection.routingMode && previous.explicitAutoFallback === selection.explicitAutoFallback) return previous;
+  if (previous && previous.planExec === selection.planExec && previous.model === selection.model && previous.effort === selection.effort
+    && previous.serviceTier === selection.serviceTier && previous.executor === selection.executor && previous.hookTrust === selection.hookTrust
+    && previous.routingMode === selection.routingMode && previous.explicitAutoFallback === selection.explicitAutoFallback) return previous;
   const value = { ...selection, sessionId, revision: randomUUID(), updatedAt: new Date().toISOString() };
   write(dir, sessionId, 'desired', value);
   return value;

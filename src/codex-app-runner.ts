@@ -10,6 +10,7 @@ import { runSingleTurn, type SingleTurnContext } from './services/app-runner-tur
 import { runTurn as continueTurn } from './services/app-runner-continuation.js';
 import { AppRunnerInput } from './services/app-runner-input.js';
 import { SessionModelInput } from './services/session-model-input.js';
+import { planExecCommand } from './services/plan-exec-mode.js';
 import { SessionModelTurnSwitch } from './services/session-model-turn-switch.js';
 import { listCodexAppModels } from './services/codex-app-threads.js';
 import { SharedBotContext } from './services/shared-bot-context.js';
@@ -400,6 +401,7 @@ const modelInput = new SessionModelInput({ dataDir: config.session.dataDir, sess
   defaults: () => ({ executor: activeExecutor, model: defaultThreadModel ?? '', effort: defaultThreadEffort ?? 'xhigh', serviceTier: defaultServiceTier }),
   models: executor => mixedPolicy ? Promise.resolve(mixedModels(mixedPolicy)) : executorModels(executor, args.cwd, args.codexBin, process.env, args.traexBin),
   deliver: (content, changed) => {
+    if (processing && dualAccount() && (planExecCommand(content) !== undefined || activeTurn?.modelRuntime?.selection?.planExec)) return enqueueNextTurn(content);
     // 跨账户只排入新消息，不打断旧任务，也不把旧请求拼给新账户。
     const target = dualAccount() && readSessionModel(config.session.dataDir, args.sessionId)?.executor;
     if (target && target !== activeExecutor) return enqueueNextTurn(content);

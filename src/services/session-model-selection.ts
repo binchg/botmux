@@ -3,6 +3,7 @@ import type { ModelSelection } from './session-model-store.js';
 import { isAgentPlanExecutor } from './agent-plan-provider.js';
 
 export interface AvailableSessionModel {
+  planExec?: true;
   model: string;
   executor?: ModelExecutor;
   displayName?: string;
@@ -34,6 +35,7 @@ export function validateModelSelection(input: unknown, models: AvailableSessionM
   let executor = body.executor === undefined ? previous?.executor : normalizeSessionExecutor(body.executor);
   const model = typeof body.model === 'string' ? body.model.trim() : previous?.model;
   const matches = (m: AvailableSessionModel) => (m.model === model || m.configName === model || m.id === model)
+    && (body.model === undefined ? !!m.planExec === !!previous?.planExec : !m.planExec || m.id === model)
     && (!body.executor || !m.executor || m.executor === executor)
     // 只允许显式的 Ark 键或执行器命中套餐，不能因菜单置顶改变旧卡、同名型号或单独调档的账户。
     && (!m.companyRoute || m.executor !== 'agent-plan-codex' || m.id === model
@@ -50,12 +52,15 @@ export function validateModelSelection(input: unknown, models: AvailableSessionM
   if (available.companyRoute && routingMode === 'adaptive') throw new Error('company_explicit_only');
   const changedPlanModel = (planExecutor || available.companyRoute || (changedExecutor && models.some(m => m.companyRoute)))
     && (changedExecutor || selectedModel !== previous?.model);
-  const effort = body.effort ?? (changedPlanModel ? available.defaultReasoningEffort : previous?.effort ?? available.defaultReasoningEffort);
+  const effort = body.effort ?? (changedPlanModel || !!available.planExec !== !!previous?.planExec
+    ? available.defaultReasoningEffort : previous?.effort ?? available.defaultReasoningEffort);
   if (typeof effort !== 'string' || !available.supportedReasoningEfforts.some(e => e.reasoningEffort === effort)) throw new Error('unsupported_reasoning_effort');
-  const serviceTier = body.serviceTier ?? (changedExecutor ? 'default' : previous?.serviceTier);
+  const serviceTier = body.serviceTier ?? (changedExecutor || available.planExec ? 'default' : previous?.serviceTier);
   if (serviceTier !== undefined && serviceTier !== 'default' && (typeof serviceTier !== 'string' || !available.serviceTiers?.some(t => t.id === serviceTier))) throw new Error('unsupported_service_tier');
   // 老版本自动写入的 adaptive 没有开关回执，不能当成用户主动授权。
   const explicitAutoFallback = planExecutor && routingMode === 'adaptive'
     && (explicitRouting && body.routingMode === 'adaptive' || previous?.explicitAutoFallback === true);
-  return { model: selectedModel, effort, ...(executor ? { executor } : {}), ...(serviceTier !== undefined ? { serviceTier } : {}), ...(hookTrust ? { hookTrust } : {}), ...(routingMode ? { routingMode: routingMode as 'fixed' | 'adaptive' } : {}), ...(explicitAutoFallback ? { explicitAutoFallback: true } : {}) };
+  return { model: selectedModel, effort, ...(available.planExec ? { planExec: true as const } : {}),
+    ...(executor ? { executor } : {}), ...(serviceTier !== undefined ? { serviceTier } : {}), ...(hookTrust ? { hookTrust } : {}),
+    ...(routingMode ? { routingMode: routingMode as 'fixed' | 'adaptive' } : {}), ...(explicitAutoFallback ? { explicitAutoFallback: true } : {}) };
 }

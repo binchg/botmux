@@ -9,6 +9,7 @@ import { readSessionCardCustomization } from './session-card-customization.js';
 import { getSession } from './session-store.js';
 import { sessionModelStatus } from './session-model-store.js';
 import { accountPrefix, dualAccount } from './company-traex.js';
+import { planner } from './plan-exec-mode.js';
 import { byteCloudPlanLines, readByteCloudPlan, seatModelFor } from './bytecloud-agent-plan.js';
 
 const REFRESH_MS = 60_000;
@@ -112,7 +113,9 @@ function quotaLabel(dir: string, id: string, locale: Locale, now: number): strin
       const plan = readByteCloudPlan(appId, env, now);
       const line = byteCloudPlanLines(plan, now, 'tx').headline;
       const label = line.replace(/^Tx/, accountPrefix(selected.executor));
-      const factor = seatModelFor(plan?.models, selected.model)?.factor;
+      const execution = seatModelFor(plan?.models, selected.model)?.factor;
+      const planning = selected.planExec && seatModelFor(plan?.models, planner.model)?.factor;
+      const factor = selected.planExec ? (planning && execution ? planning + ' / ' + execution : undefined) : execution;
       return factor ? label + ' · ' + factor : label;
     }
   }

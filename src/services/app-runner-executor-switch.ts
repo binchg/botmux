@@ -69,12 +69,14 @@ export async function switchAppExecutor(options: {
     const resumeId = changing ? planReturnThread(threadRoot, args.sessionId, target, args.cwd) : current.threadId;
     const started = await bounded(candidate.request(resumeId ? 'thread/resume' : 'thread/start', {
       ...(resumeId ? { threadId: resumeId } : {}), cwd: args.cwd, model, modelProvider: defaults.model_provider,
+      ...(requested?.planExec ? { allowProviderModelFallback: false } : {}),
       approvalPolicy: 'never', sandbox: 'danger-full-access',
       config: { shell_environment_policy: target === 'agent-plan-codex' || isAgentPlanRouteExecutor(target) && stableAgentPlanRoot() ? agentPlanShell : { inherit: 'all' }, bypass_hook_trust: hookTrust === 'always' },
       ...(split && target === 'agent-plan-codex' ? {} : { serviceTier: requested?.serviceTier ?? 'default' }),
       developerInstructions: runnerInstructions(options.instructions(), target), ephemeral: false,
     }), resumeId ? 'thread_resume' : 'thread_start');
     if (resumeId && started.thread?.id !== resumeId) throw new Error('executor_thread_mismatch');
+    if (requested?.planExec && (started.modelProvider !== 'ark-agent-plan' || started.model !== model)) throw new Error('executor_plan_mismatch');
     if (!started.thread?.id || (started.model && model && started.model !== model)) throw new Error('executor_model_mismatch');
     const threadId = String(started.thread.id);
     writeSessionExecutor(options.dataDir, { sessionId: args.sessionId, executor: target, threadId, handoff, hookTrust });

@@ -13,6 +13,7 @@ import { planTopicPolicy, renderPlanTopicCard, startPlanTopic } from './plan-top
 import { codexTopicCard, startCodexTopic } from './codex-topic-start.js';
 import { menuModels } from '../../services/codex-card-models.js';
 import { arkMenuNotice, refreshArkMenu } from '../../services/ark-menu-health.js';
+import { planExecKey } from '../../services/plan-exec-mode.js';
 import { sessionAnchorId } from '../../core/types.js';
 
 export async function handleNewSessionSetupAction(ctx: SessionCardContext): Promise<any> {
@@ -126,5 +127,5 @@ export async function handleNewSessionSetupAction(ctx: SessionCardContext): Prom
 }
 function previousSelection(value: import('../../services/session-model-store.js').ModelSelection) {
   const { model, effort, serviceTier, executor, hookTrust, routingMode } = value;
-  return { model, effort, serviceTier, executor, hookTrust, routingMode };
+  return { model: value.planExec ? planExecKey : model, effort, serviceTier, executor, hookTrust, routingMode };
 }

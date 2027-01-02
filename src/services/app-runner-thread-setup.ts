@@ -52,6 +52,7 @@ function confirmBinding(binding: StartupBinding, result: JsonObject, trust: 'alw
   if (name === wanted.model && effort === wanted.effort && tier === wanted.serviceTier) {
     binding.revision = wanted.revision;
     binding.selection.routingMode = wanted.routingMode;
+    if (wanted.planExec) binding.selection.planExec = true;
   }
 }
 
@@ -62,6 +63,7 @@ export async function openRunnerThread(options: ThreadOptions): Promise<string> 
   const shell = executor === 'agent-plan-codex' || isAgentPlanRouteExecutor(executor) && options.plan ? agentPlanShell : { inherit: 'all' };
   const params = {
     cwd: args.cwd, model: wanted?.model ?? options.model, modelProvider: options.modelProvider,
+    ...(wanted?.planExec ? { allowProviderModelFallback: false } : {}),
     approvalPolicy: 'never', sandbox: 'danger-full-access', developerInstructions: runnerInstructions(options.instructions, executor),
     persistExtendedHistory: true,
     ...(wanted && executor === 'codex-app' ? { serviceTier: wanted.serviceTier } : {}),
@@ -82,6 +84,7 @@ export async function openRunnerThread(options: ThreadOptions): Promise<string> 
   result ??= await request('thread/start', { ...params, serviceName: 'botmux', ephemeral: false, experimentalRawEvents: false });
   const id = result.thread?.id;
   if (typeof id !== 'string' || !id) throw new Error('app-server 未返回有效线程 ID');
+  if (wanted?.planExec && (result.modelProvider !== 'ark-agent-plan' || result.model !== wanted.model)) throw new Error('协同执行模型未确认');
   if (binding) confirmBinding(binding, result, hookTrust);
   const title = args.title?.trim() || (resumed ? '' : args.sessionId.slice(0, 8));
   if (title) {

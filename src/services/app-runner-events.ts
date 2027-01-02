@@ -61,6 +61,12 @@ export function handleAppNotification(msg: JsonObject, context: NotificationCont
   const params = msg.params ?? {};
   if (!activeTurn || params.threadId !== threadId) return;
   if (activeTurn.turnId && params.turnId && params.turnId !== activeTurn.turnId) return;
+  if (msg.method === 'model/rerouted' && activeTurn.modelRuntime?.selection?.planExec) {
+    activeTurn.criticalHookFailure = '协同执行模型被改写，本次任务已停止。';
+    const turnId = activeTurn.turnId ?? params.turnId;
+    if (turnId) void client.request('turn/interrupt', { threadId, turnId }).catch(() => {});
+    return;
+  }
   observeProgressCheckpoint(msg, context);
 
   if (msg.method === 'turn/started') {

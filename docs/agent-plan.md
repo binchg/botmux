@@ -86,6 +86,18 @@ AFP 使用官方 Ark CLI 的 `usage plan`。将方舟授权配置在独立目录
 
 如果只剩 Codex 和 TraeX，先看启动卡提示或模型列表 API 的 `arkIssue`。遇到 `update_required` 时，在主端运行 `ark-connector update check --json --no-input` 核对版本，按官方流程空闲升级后检查 `ark-connector proxy status` 和 `ark-connector models codex`。失败结果只缓存 5 秒，启动卡可点「刷新模型」立即重试，保留原选择和截止时间。已启动的话题用回复菜单重新选择。副端沿用主端最新同步的目录，无需另配席位。
 
+### Cx Ark 强弱协同
+
+跨文件任务可在模型菜单选择「Cx Ark · 强弱协同 · 6.2s High × DeepSeek 1214 Low」，当前话题后续请求都走协同。切换到单模型即可退出。只用一次时，在消息首行输入 `/plan-exec <需求>`，例如「/plan-exec 修复加法函数并补齐负数测试」。普通话题和新建话题的默认设置不变。简单修改可直接选单模型。
+
+组合键为 `ark:plan-exec`，定义见 `src/services/plan-exec-mode.ts`，编排入口为 `src/services/plan-exec-run.ts`。双入口菜单只在同一方舟席位支持两个指定档位时提供此项，按规划和执行的顺序分别显示倍率。固定档位，无 Fast。不切换到原生 Cx 或 Tx。
+
+已绑定的双端话题也支持单独发送「切换到强弱协同」。主端校验目录后保存组合，未绑定的话题使用菜单。
+
+1. GPT-6.2-Sol High 根据当前 Git 工作区的有限源码片段生成至多 1200 字的只读计划。
+2. DeepSeek-1214 Low 在执行线程改码并验证。清单和报告在内存中传递，无需在业务仓库创建临时文件。
+3. 原 Sol 线程无工具终审一次，输入为执行报告及当前仓库的 Git 差异，包含新增源码。差异最多 32 KiB，省略文件时说明审查范围。其它仓库的改动不在自动采集范围内。发现明确问题时最多将五条意见交回原执行线程修补一次，不循环复审。
+
 ## 员工个人席位
 
 为指定机器人设置 `ARK_AGENT_PLAN_BYTECLOUD_APP_ID`、本人席位 ID 的 SHA-256 `ARK_AGENT_PLAN_BYTECLOUD_SEAT_HASH`，以及私有的 `ARK_AGENT_PLAN_BYTECLOUD_ENDPOINTS_FILE`。接口文件提供 `origin`、`ownSeat`、`seatInfo`、`usage`、`catalog` 五个字段。面板用现有用户授权按分钟只读查询，每次确认本人席位与绑定匹配。受管接口地址、账号信息与令牌不进入源码或外发日志。官方 USD 月度窗口、席位与团队 Token/RPM/TPM 上限、模型倍率分别展示。缓存命中率采用线程输入中缓存读取的占比；回合速率仅在有同线程的输出增量时展示。账期预测为线性外推，至少有 24 小时且暂停使用旧快照推算。

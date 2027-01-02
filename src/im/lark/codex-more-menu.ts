@@ -10,10 +10,10 @@ import { sessionModelStatus } from '../../services/session-model-store.js';
 const plain = (content: string) => ({ tag: 'plain_text', content });
 
 /** 保持主副端菜单、字段顺序和 Fast 的可见条件一致。 */
-export function codexMenuOptions(en: boolean, fast: boolean) {
+export function codexMenuOptions(en: boolean, fast: boolean, fixed = false) {
   return [
     { text: plain(en ? 'Switch model' : '切换模型'), value: 'model' },
-    { text: plain(en ? 'Reasoning effort' : '推理强度'), value: 'effort' },
+    ...(fixed ? [] : [{ text: plain(en ? 'Reasoning effort' : '推理强度'), value: 'effort' }]),
     ...(fast ? [{ text: plain('Fast'), value: 'serviceTier' }] : []),
   ];
 }
@@ -46,7 +46,7 @@ export function codexMenuParts(session: Session | undefined, final: boolean, loc
     const dual = catalog.dual;
     const key = (m: AvailableSessionModel) => mixed ? m.id ?? m.configName ?? m.model : optionKey(m);
     const current = models.find(m => mixed || dual
-      ? m.model === selection?.model && (!m.executor || m.executor === (selection?.executor ?? 'codex-app'))
+      ? !!m.planExec === !!selection?.planExec && m.model === selection?.model && (!m.executor || m.executor === (selection?.executor ?? 'codex-app'))
       : key(m) === selection?.model);
     const en = locale === 'en';
     const base = { root_id: session.scope === 'chat' ? session.chatId : session.rootMessageId,
@@ -65,13 +65,13 @@ export function codexMenuParts(session: Session | undefined, final: boolean, loc
           : (en ? 'Effort ' : '推理 ') + value) })),
       ...callback({ ...base, action: 'session_model_set', field }),
     });
-    const menu = { tag: 'overflow', options: codexMenuOptions(en, !(dual && (selection?.executor === 'traex' || selection?.executor === 'agent-plan-codex'))),
+    const menu = { tag: 'overflow', options: codexMenuOptions(en, !(dual && (selection?.executor === 'traex' || selection?.executor === 'agent-plan-codex')), selection?.planExec),
       ...callback({ ...base, action: 'session_model_open' }) };
     function control(field: string) {
       if (field === 'model' && models.length) return select(field,
         mixed ? (en ? 'Plan model' : '套餐模型') : dual ? (en ? 'Model' : '模型') : (en ? 'Codex model' : 'Codex 模型'),
         [...new Set(models.map(key))], current ? key(current) : selection?.model);
-      if (!current) return;
+      if (!current || current.planExec) return;
       if (current.companyRoute && field === 'serviceTier') return;
       if (field === 'effort') return select(field, en ? 'Reasoning effort' : '推理强度',
         current.supportedReasoningEfforts.map(e => e.reasoningEffort), selection?.effort);

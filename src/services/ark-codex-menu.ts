@@ -7,6 +7,7 @@ import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { ArkProbeError, arkMenuNotice, cachedArkMenu, connectorFailure } from './ark-menu-health.js';
 import { planDisplayFactor } from './bytecloud-agent-plan.js';
+import { planner, worker } from './plan-exec-mode.js';
 import { agentPlanLaunch, agentPlanProcessEnv } from './agent-plan-provider.js';
 import type { AvailableSessionModel } from './session-model-selection.js';
 import type { ModelSelection } from './session-model-store.js';
@@ -94,6 +95,10 @@ export function checkArkChoice(choice: ModelSelection, env: NodeJS.ProcessEnv) {
 
 export async function verifyArkChoice(choice: ModelSelection, env = process.env) {
   checkArkChoice(choice, env);
+  if (choice.planExec) {
+    if (choice.executor !== worker.executor || choice.model !== worker.model || choice.effort !== worker.effort) throw new Error('协同模型配置无效');
+    await verifyArkChoice(planner, env);
+  }
   const row = (await arkMenu(env)).find(m => m.model === choice.model);
   if (!row?.supportedReasoningEfforts.some(e => e.reasoningEffort === choice.effort)) {
     throw new Error(arkMenuNotice(env.BOTMUX_LARK_APP_ID!) ?? 'Ark 席位、代理或档位不可用');

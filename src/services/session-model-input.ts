@@ -1,5 +1,6 @@
 import { isAgentPlanExecutor, stableAgentPlanRoot } from './agent-plan-provider.js';
 import { dualAccount, shortModelName } from './company-traex.js';
+import { planExecCommand } from './plan-exec-mode.js';
 import type { ModelExecutor } from './model-executor.js';
 import { normalizeModelAlias, parseSessionModelIntent } from './session-model-intent.js';
 import { validateModelSelection, type AvailableSessionModel } from './session-model-selection.js';
@@ -31,11 +32,13 @@ export class SessionModelInput {
       if (generation !== this.generation) return;
       const stablePlan = !!stableAgentPlanRoot();
       const dual = dualAccount();
+      if (dual && planExecCommand(content) !== undefined) { this.options.deliver(content, false); return; }
       const intent = parseSessionModelIntent(content, stablePlan, dual);
       if (!intent) { this.options.deliver(content, false); return; }
       const { dataDir, sessionId } = this.options;
       const before = readSessionModel(dataDir, sessionId);
       const previous = before ?? readSessionModelRuntime(dataDir, sessionId)?.selection ?? this.options.defaults();
+      if (dual && previous.planExec && !intent.model) throw new Error('强弱协同使用固定档位，请先切换到单模型。');
       const executor = intent.executor ?? previous.executor ?? this.options.defaults().executor ?? 'codex-app';
       const models = await this.options.models(executor);
       if (generation !== this.generation) return;
@@ -46,7 +49,8 @@ export class SessionModelInput {
           && normalizeModelAlias(name) === normalizeModelAlias(wanted)))
         ?? (intent.routingMode === 'adaptive' ? models.find(model => model.planRoute || isAgentPlanExecutor(model.executor)) : undefined);
       if (!selected) throw new Error(`当前执行器不支持模型 ${intent.model ?? previous.model}`);
-      const changedPlanModel = (stablePlan || dual) && intent.model && (selected.model !== previous.model || selected.executor !== previous.executor);
+      const changedPlanModel = (stablePlan || dual) && intent.model && (selected.model !== previous.model
+        || selected.executor !== previous.executor || !!selected.planExec !== !!previous.planExec);
       const effort = intent.effort ?? (!changedPlanModel && selected.supportedReasoningEfforts.some(level => level.reasoningEffort === previous.effort)
         ? previous.effort : selected.defaultReasoningEffort);
       const selection = validateModelSelection({ ...intent, model: selected.id ?? selected.configName ?? selected.model,
