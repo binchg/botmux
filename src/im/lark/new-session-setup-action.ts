@@ -12,6 +12,7 @@ import { commitRepoSelection } from './card-action-repo-selection.js';
 import { planTopicPolicy, renderPlanTopicCard, startPlanTopic } from './plan-topic-start.js';
 import { codexTopicCard, startCodexTopic } from './codex-topic-start.js';
 import { menuModels } from '../../services/codex-card-models.js';
+import { arkMenuNotice, refreshArkMenu } from '../../services/ark-menu-health.js';
 import { sessionAnchorId } from '../../core/types.js';
 
 export async function handleNewSessionSetupAction(ctx: SessionCardContext): Promise<any> {
@@ -65,12 +66,19 @@ export async function handleNewSessionSetupAction(ctx: SessionCardContext): Prom
       return receipt ? { toast: { type: 'success', content: '已确认套餐模型并启动会话' }, card: { type: 'raw', data: receipt } }
         : error('此创建卡片已过期');
     }
+    const refresh = actionType === 'new_session_model_set' && value.field === 'refresh' && !scoped;
+    if (refresh) refreshArkMenu(ds.larkAppId);
     const available = await newSessionModelCatalog(ds);
     const models = codex ? menuModels(available.models) : available.models;
     if (codex && (ds.session.pendingRepoSelection?.codexStart !== codex || Date.now() >= codex.deadline!
         || ds.repoCardMessageId !== cardMessageId)) return error('确认时间已结束，请在会话卡中调整下一轮模型');
     if (!stillActive() || !pendingNewSessionModelSetup(ds)) return error('此创建卡片已过期');
     const previous = readSessionModel(config.session.dataDir, id);
+    // 只重建当前确认卡，复用原选择和倒计时。不能重放首条消息或自动确认。
+    if (refresh) {
+      const card = codex ? codexTopicCard(ds, models) : JSON.parse(buildNewSessionModelCard(ds, rootId, models, true));
+      return { card: { type: 'raw', data: card } };
+    }
     if (actionType === 'new_session_customize') return { card: { type: 'raw', data: JSON.parse(buildNewSessionModelCard(ds, rootId, models, true)) } };
     if (actionType === 'new_session_quick_start') {
       if (!previous || typeof value.working_dir !== 'string') return error('请先选择模型和目录');
@@ -88,7 +96,7 @@ export async function handleNewSessionSetupAction(ctx: SessionCardContext): Prom
       if (scoped && value.field === 'effort' && typeof value.route_id === 'string') patch.model = value.route_id;
       if (value.field === 'model') {
         const target = models.find(m => (scoped ? m.id : optionKey(m)) === action.option);
-        if (!target) return error('该模型当前不可用');
+        if (!target) return error((action.option.startsWith('ark:') && arkMenuNotice(ds.larkAppId)) || '该模型当前不可用');
         if (!scoped && target.executor) patch.executor = target.executor;
         patch.effort = !target.companyRoute && (!target.executor || target.executor === previous?.executor)
           && target.supportedReasoningEfforts.some(e => e.reasoningEffort === previous?.effort) ? previous!.effort : target.defaultReasoningEffort;

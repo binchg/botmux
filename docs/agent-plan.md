@@ -80,6 +80,8 @@ AFP 使用官方 Ark CLI 的 `usage plan`。将方舟授权配置在独立目录
 3. 启动后回读模型列表，确认 `ark:` 前缀和最高档位。用隔离会话检查执行器为 `agent-plan-codex`，上游提供方为 `ark-agent-plan`。同一席位的 Ark 与 Tx 共用额度。估算费用只用于参考。
 4. 目录、代理或席位校验失败时暂停使用 Ark，不自动切换扣费来源。停用前先将相关会话切回可用入口，等当前任务结束，再移除私有菜单文件并定向重载。
 
+如果只剩 Codex 和 TraeX，先看启动卡提示或模型列表 API 的 `arkIssue`。遇到 `update_required` 时，在主端运行 `ark-connector update check --json --no-input` 核对版本，按官方流程空闲升级后检查 `ark-connector proxy status` 和 `ark-connector models codex`。失败结果只缓存 5 秒，启动卡可点「刷新模型」立即重试，保留原选择和截止时间。已启动的话题用回复菜单重新选择。副端沿用主端最新同步的目录，无需另配席位。
+
 ## 员工个人席位
 
 为指定机器人设置 `ARK_AGENT_PLAN_BYTECLOUD_APP_ID`、本人席位 ID 的 SHA-256 `ARK_AGENT_PLAN_BYTECLOUD_SEAT_HASH`，以及私有的 `ARK_AGENT_PLAN_BYTECLOUD_ENDPOINTS_FILE`。接口文件提供 `origin`、`ownSeat`、`seatInfo`、`usage`、`catalog` 五个字段。面板用现有用户授权按分钟只读查询，每次确认本人席位与绑定匹配。受管接口地址、账号信息与令牌不进入源码或外发日志。官方 USD 月度窗口、席位与团队 Token/RPM/TPM 上限、模型倍率分别展示。缓存命中率采用线程输入中缓存读取的占比；回合速率仅在有同线程的输出增量时展示。账期预测为线性外推，至少有 24 小时且暂停使用旧快照推算。

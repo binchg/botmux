@@ -10,6 +10,7 @@ import { readSessionCardCustomization } from '../../services/session-card-custom
 import { readSessionModel, readSessionModelRuntime, writeSessionModel, type ModelSelection } from '../../services/session-model-store.js';
 import { validateModelSelection, type AvailableSessionModel } from '../../services/session-model-selection.js';
 import { menuModels } from '../../services/codex-card-models.js';
+import { arkMenuNotice } from '../../services/ark-menu-health.js';
 import { optionKey, selectionSummary, shortModelName } from '../../services/company-traex.js';
 import { commitRepoSelection } from './card-action-repo-selection.js';
 import { updateMessage } from './client.js';
@@ -104,15 +105,18 @@ export function codexTopicCard(ds: DaemonSession, models: AvailableSessionModel[
   const tiers = model.serviceTiers?.some(t => t.id === 'priority') ? ['default', 'priority'] : ['default'];
   const title = setup.quick ? '新会话 · 快速启动' : dual ? '新话题 · 选择模型' : '新话题 · 选择 Codex 模型';
   const remaining = setup.deadline ? Math.max(0, Math.ceil((setup.deadline - Date.now()) / 1000)) : 30;
+  const issue = arkMenuNotice(ds.larkAppId);
   const hint = setup.quick ? 'Botmux 创建，直接使用默认配置' :
     `${remaining} 秒内可调整，超时按所选配置启动。初始值${setup.recent ? '沿用上次设置' : '使用机器人默认设置'}。`;
   return { config: { wide_screen_mode: true }, header: { template: 'blue', title: plain(title) }, elements: [
-    { tag: 'div', text: plain(hint) },
+    { tag: 'div', text: plain(issue ? hint + '\n' + issue : hint) },
     { tag: 'action', actions: [select('model', [...new Set(choices.map(optionKey))], optionKey(model))] },
     { tag: 'action', actions: [select('effort', model.supportedReasoningEfforts.map(e => e.reasoningEffort), choice.effort)] },
     ...(model.companyRoute ? [] : [{ tag: 'action', actions: [select('serviceTier', tiers, choice.serviceTier ?? 'default')] }]),
     { tag: 'action', actions: [{ tag: 'button', type: 'primary', text: plain('立即开始'),
-      value: { ...base, action: 'new_session_quick_start' } }] },
+      value: { ...base, action: 'new_session_quick_start' } },
+      ...(issue ? [{ tag: 'button', type: 'default', text: plain('刷新模型'),
+        value: { ...base, action: 'new_session_model_set', field: 'refresh' } }] : [])] },
   ] };
 }
 

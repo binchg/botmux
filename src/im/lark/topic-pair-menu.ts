@@ -77,10 +77,12 @@ export function expandedCard(id: string, s: ModelSelection, base?: string) {
   return JSON.stringify(card);
 }
 
-export function togglePairedMenu(id: string, s: ModelSelection, field?: string) {
+export function togglePairedMenu(id: string, s: ModelSelection, field?: string, latest?: Efforts) {
   const cached = cards.get(id);
   if (!cached || (field && (!['model', 'serviceTier', 'effort'].includes(field)
     || (field === 'serviceTier' && !hasFast(s))))) return;
+  // 旧回复也使用主端最近一次同步的目录，避免恢复后一直停留在故障时的六项快照。
+  if (latest) cached.efforts = latest;
   cached.field = field;
   cached.until = Date.now() + 60_000;
   return { type: 'raw', data: JSON.parse(expandedCard(id, s) ?? cached.base) };

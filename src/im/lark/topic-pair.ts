@@ -94,7 +94,7 @@ export class PairRuntime {
       if (!topic || (frame && sessionFor(this.store, topic)?.sessionId !== frame.session)) return;
       const content = frame?.content ?? answerContent(type === 'patch' ? 'interactive' : type, body, this.endpoint.owner);
       if (!content) return;
-      if (content.surface !== 'progress') content.efforts = pairedEfforts(app);
+      if (content.surface !== 'progress') content.efforts = pairedEfforts(app, this.store);
       this.store.enqueue({ side: 'host', anchor: root, origin: id, kind: 'answer', content });
     } catch { logger.warn('[topic-pair] 回复同步入队失败，保留原群投递结果'); }
   }
@@ -149,7 +149,7 @@ export class PairRuntime {
       const body = JSON.stringify({ text: status });
       const id = await this.deliver(job, 'text', body);
       this.store.enqueue({ kind: 'answer', side: 'host', origin: id, anchor: id,
-        content: { type: 'interactive', body: JSON.stringify([status]), efforts: pairedEfforts(app) } });
+        content: { type: 'interactive', body: JSON.stringify([status]), efforts: pairedEfforts(app, this.store) } });
       return;
     }
     const body = content.type === 'interactive' ? peerReplyCard(this.store, job)
@@ -213,8 +213,14 @@ export function startTopicPair(app: string, handlers: EventHandlers) {
   const side = app === pair.host.app ? 'host' : app === pair.peer.app ? 'peer' : undefined;
   if (!side) return;
   const current = runtime = new PairRuntime(new TopicPairStore(dir, pair), side, handlers);
-  if (side === 'host') observeTopicReplies((...args) => current.answer(...args),
-    (app, chat, root) => current.enabled() ? current.store.peerSource(app, chat, root) : undefined);
+  if (side === 'host') {
+    observeTopicReplies((...args) => current.answer(...args),
+      (app, chat, root) => current.enabled() ? current.store.peerSource(app, chat, root) : undefined);
+    try {
+      const menu = pairedEfforts(app, current.store);
+      if (menu) current.store.saveMenu(menu);
+    } catch { logger.warn('[topic-pair] 首次目录同步未完成，下次回复重试'); }
+  }
   setInterval(() => { void current.drain().catch(() => logger.warn('[topic-pair] 本轮队列不可用')); }, 900).unref();
 }
 
@@ -248,7 +254,7 @@ export async function handlePeerSelection(store: TopicPairStore, data: any) {
       if (card) return { card };
     }
   }
-  const kind = ['menu', 'model', 'effort', 'serviceTier', 'start'].includes(field) ? field : 'unknown';
+  const kind = ['menu', 'model', 'effort', 'serviceTier', 'start', 'refresh'].includes(field) ? field : 'unknown';
   logger.info(`[topic-pair] 选模回调 field=${kind} result=${result.toast.type}`);
   return result;
 }

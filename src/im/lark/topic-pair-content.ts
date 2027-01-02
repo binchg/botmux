@@ -107,6 +107,8 @@ export function answerContent(type: string, body: string, owner?: string): PairC
               && ['model', 'effort', 'serviceTier'].includes(field)) {
             actions.push({ tag: node.tag, initial_option: node.initial_option, placeholder: node.placeholder,
               options: node.options.map((o: any) => ({ text: { tag: 'plain_text', content: o.text.content }, value: o.value })), value: { field } });
+          } else if (node.tag === 'button' && node.value?.action === 'new_session_model_set' && field === 'refresh') {
+            actions.push({ tag: 'button', text: { tag: 'plain_text', content: '刷新模型' }, type: 'default', value: { field } });
           } else if (node.tag === 'button' && node.value?.action === 'new_session_quick_start') {
             actions.push({ tag: 'button', text: { tag: 'plain_text', content: '立即开始' }, type: 'primary', value: { field: 'start' } });
           }

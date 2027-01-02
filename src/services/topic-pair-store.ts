@@ -67,6 +67,12 @@ export class TopicPairStore {
     if (typeof raw === 'string') return JSON.parse(raw);
   }
 
+  /** 主端异步探测完成后也可更新快照，无需等下一条聊天消息。 */
+  saveMenu(efforts: NonNullable<PairContent['efforts']>) {
+    this.db.prepare('INSERT INTO model_menu VALUES(1,?) ON CONFLICT(id) DO UPDATE SET choices=excluded.choices WHERE choices<>excluded.choices')
+      .run(JSON.stringify(efforts));
+  }
+
   topic(side: Side, message: string): string | undefined {
     return this.db.prepare('SELECT topic FROM anchors WHERE side=? AND message=?').get(side, message)?.topic as string | undefined;
   }
@@ -93,10 +99,7 @@ export class TopicPairStore {
       const topic = this.topic(side, anchor) ?? (event.kind === 'user' ? digest(side + ':' + anchor) : undefined);
       if (!topic) { this.db.exec('ROLLBACK'); return; }
       this.bind(topic, side, this.root(topic, side) ?? anchor, origin);
-      if (side === 'host' && event.kind === 'answer' && event.content.efforts) {
-        this.db.prepare('INSERT INTO model_menu VALUES(1,?) ON CONFLICT(id) DO UPDATE SET choices=excluded.choices WHERE choices<>excluded.choices')
-          .run(JSON.stringify(event.content.efforts));
-      }
+      if (side === 'host' && event.kind === 'answer' && event.content.efforts) this.saveMenu(event.content.efforts);
       const surface = event.content.surface;
       const frame = event.kind === 'answer' && (surface === 'instant' || surface === 'setup' || surface === 'recall');
       if (frame) {

@@ -1,5 +1,7 @@
 /** 回归同名模型的三种执行器、冷启动菜单与档位隔离。单测不连接实际席位。 */
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { arkMenuIssue, arkMenuNotice, cachedArkMenu, connectorFailure, refreshArkMenu } from '../src/services/ark-menu-health.js';
+import { savePairedCard, togglePairedMenu } from '../src/im/lark/topic-pair-menu.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -74,5 +76,42 @@ it('副端重载后恢复主端菜单顺序、完整档位和当前选中项，�
     expect(controls[0]?.initial_option).toBe(arkKey(sol));
     expect(controls[0]?.options.map(o => o.value)).toEqual(models.map(optionKey));
     expect(controls[1]?.options.map(o => o.value)).toEqual(['high', 'xhigh', 'max']);
+    savePairedCard('old', JSON.stringify({ body: { elements: [{ field: 'menu' }] } }), { [sol]: ['max'] });
+    const reopened = togglePairedMenu('old', selected, 'model', store.menu());
+    expect(reopened?.data.body.elements[0].options.map((o: { value: string }) => o.value)).toEqual(models.map(optionKey));
   } finally { store.db.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+it('强制升级只传递固定原因，合并并发请求，短时重试后恢复完整目录', async () => {
+  vi.useFakeTimers();
+  try {
+    const failure = connectorFailure({ stdout: JSON.stringify({ error: { code: 'update_required', message: 'private' } }) });
+    const probe = vi.fn().mockRejectedValueOnce(failure).mockResolvedValue(ark);
+    const menu = () => cachedArkMenu('retry', 'binding', probe);
+    expect(await Promise.all([menu(), menu()])).toEqual([[], []]);
+    expect(arkMenuIssue('retry')).toBe('update_required');
+    expect(arkMenuNotice('retry')).toContain('更新');
+    expect(arkMenuNotice('retry')).not.toContain('private');
+    vi.advanceTimersByTime(4999);
+    expect(await menu()).toEqual([]);
+    expect(probe).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    expect(await menu()).toEqual(ark);
+    expect(arkMenuNotice('retry')).toBeUndefined();
+    expect(probe).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
+});
+
+it('手动刷新只重试当前失败绑定，旧探测不得覆盖新绑定', async () => {
+  const error = connectorFailure({ stdout: 'private' });
+  const old = cachedArkMenu('manual', 'old', async () => { throw error; });
+  expect(await cachedArkMenu('manual', 'new', async () => ark)).toEqual(ark);
+  await old;
+  expect(arkMenuIssue('manual')).toBeUndefined();
+  expect(await cachedArkMenu('other', 'b', async () => { throw error; })).toEqual([]);
+  expect(arkMenuIssue('other')).toBe('unavailable');
+  refreshArkMenu('other');
+  refreshArkMenu('manual');
+  expect(await cachedArkMenu('other', 'b', async () => ark)).toEqual(ark);
+  expect(await cachedArkMenu('manual', 'new', async () => [])).toEqual(ark);
 });

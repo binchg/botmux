@@ -7,6 +7,7 @@ import { config } from '../config.js';
 import { listCodexAppModels } from '../services/codex-app-threads.js';
 import { executorModels } from '../services/model-executor.js';
 import { dualAccount } from '../services/company-traex.js';
+import { arkMenuIssue } from '../services/ark-menu-health.js';
 import { mixedModels, readMixedPolicy, rankMixedRoutes, mixedRouteId, retainedPlanRoute } from '../services/mixed-model-policy.js';
 import { MixedModelRouter } from '../services/mixed-model-router.js';
 import { fetchTraexCatalog } from '../services/traex-model-catalog.js';
@@ -115,7 +116,9 @@ export function registerSessionModelApi(appId: string): void {
       const env = sessionRoutingEnv(modelApiAppId, live?.initConfig?.env);
       const mixed = readMixedPolicy(env);
       const models = mixed ? mixedModels(mixed) : await executorModels(executor, session.workingDir, modelBin(env, live?.initConfig?.cliPathOverride), env);
-      jsonRes(res, 200, { ok: true, executor, mixed: !!mixed, models: models.map(m => ({ model: mixed ? m.id : (m.companyRoute ? m.id : undefined) ?? m.configName ?? m.model,
+      const arkIssue = dualAccount(env) ? arkMenuIssue(modelApiAppId) : undefined;
+      jsonRes(res, 200, { ok: true, executor, mixed: !!mixed, ...(arkIssue ? { arkIssue } : {}),
+        models: models.map(m => ({ model: mixed ? m.id : (m.companyRoute ? m.id : undefined) ?? m.configName ?? m.model,
         executor: m.executor ?? executor, displayName: m.displayName,
         efforts: m.supportedReasoningEfforts.map(e => e.reasoningEffort), defaultEffort: m.defaultReasoningEffort,
         serviceTiers: ['default', ...(m.serviceTiers?.map(t => t.id).filter(t => t !== 'default') ?? [])] })) });

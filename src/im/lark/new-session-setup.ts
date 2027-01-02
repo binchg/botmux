@@ -16,6 +16,7 @@ import { mixedModels } from '../../services/mixed-model-policy.js';
 import { planTopicPolicy, preparePlanTopic, renderPlanTopicCard } from './plan-topic-start.js';
 import { accountOption, optionKey, selectionSummary, withCompanyChoices } from '../../services/company-traex.js';
 import { codexTopicCard, prepareCodexTopic } from './codex-topic-start.js';
+import { arkMenuNotice } from '../../services/ark-menu-health.js';
 
 export function requiresNewSessionModelSetup(ds: DaemonSession): boolean {
   return !!getBot(ds.larkAppId).config.requireWorkingDirSelection
@@ -82,12 +83,16 @@ export function buildNewSessionModelCard(ds: DaemonSession, rootId: string, mode
     value: { ...base, action: 'new_session_model_set', field },
   }] });
   const previousDir = lastSessionSetupDirectory(ds);
+  const issue = arkMenuNotice(ds.larkAppId);
   const elements: any[] = [
     { tag: 'div', text: { tag: 'plain_text', content: selection
       ? `${accountOption(models, selected ? optionKey(selected) : selection.model)} · ${selection.effort}${selected?.companyRoute ? '' : ' · Fast ' + (selection.serviceTier === 'priority' ? 'ON' : 'OFF')}${previousDir ? `\n📁 ${previousDir}` : ''}`
       : (en ? 'Choose settings for this session' : '请选择本次会话配置') } },
     { tag: 'div', text: { tag: 'plain_text', content: en ? 'Confirm to start, or customize. Your confirmed settings will be remembered for next time.' : '确认即可开始，也可自定义。实际确认的配置会记作下次默认。' } },
   ];
+  if (issue) elements.push({ tag: 'div', text: { tag: 'plain_text', content: issue } },
+    { tag: 'action', actions: [{ tag: 'button', text: { tag: 'plain_text', content: '刷新模型' },
+      value: { ...base, action: 'new_session_model_set', field: 'refresh' } }] });
   if (selection && previousDir) elements.push({ tag: 'action', actions: [{ tag: 'button', type: 'primary', text: { tag: 'plain_text', content: en ? 'Confirm and start' : '确认配置并开始' }, value: { ...base, action: 'new_session_quick_start', working_dir: previousDir } }] });
   if (!expanded && previousDir) {
     elements.push({ tag: 'action', actions: [{ tag: 'button', type: previousDir ? 'default' : 'primary', text: { tag: 'plain_text', content: en ? 'Customize model and directory' : '自定义模型与目录' }, value: { ...base, action: 'new_session_customize' } }] });

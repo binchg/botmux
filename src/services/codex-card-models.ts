@@ -1,6 +1,7 @@
 /** 按机器人的原生 Codex 或方舟套餐入口共享卡片模型目录，首卡不等待 app-server。 */
 import { getBot } from '../bot-registry.js';
 import { dualAccount, withCompanyChoices } from './company-traex.js';
+import { arkMenuIssue } from './ark-menu-health.js';
 import { config } from '../config.js';
 import type { Session } from '../types.js';
 import { readSessionCardCustomization } from './session-card-customization.js';
@@ -10,6 +11,7 @@ import type { ModelSelection } from './session-model-store.js';
 
 interface Catalog {
   dual?: boolean;
+  arkIssue?: ReturnType<typeof arkMenuIssue>;
   models: AvailableSessionModel[];
   defaults?: ModelSelection;
   mode: 'codex' | 'mixed';
@@ -74,6 +76,7 @@ export function cardModelCatalog(appId: string): Catalog | undefined {
   const key = JSON.stringify([appId, source.bin, source.env?.TRAEX_COMPANY_MENU_APP_ID]);
   const entry: Catalog = catalogs.get(key) ?? { mode: 'codex', dual: dualAccount(source.env), models: [], expires: 0 };
   catalogs.set(key, entry);
+  if (entry.dual && entry.arkIssue !== arkMenuIssue(appId)) entry.expires = 0;
   if (!entry.pending && Date.now() >= entry.expires) {
     // 禁用菜单的机器人无需加载 CLI 注册表，也不应在卡片模块初始化时拉起探测。
     entry.pending = import('./codex-app-threads.js').then(api =>
@@ -82,7 +85,8 @@ export function cardModelCatalog(appId: string): Catalog | undefined {
       const active = entry.models.find(m => !m.companyRoute && (m.configName ?? m.model) === defaults.model);
       entry.defaults = active && { model: defaults.model!, effort: defaults.model_reasoning_effort ?? active.defaultReasoningEffort,
         serviceTier: defaults.service_tier ?? 'default', executor: 'codex-app' };
-      entry.expires = Date.now() + 5 * 60_000;
+      entry.arkIssue = entry.dual ? arkMenuIssue(appId) : undefined;
+      entry.expires = Date.now() + (entry.arkIssue ? 5_000 : 5 * 60_000);
     }).catch(() => { entry.expires = Date.now() + 60_000; })
       .finally(() => { entry.pending = undefined; });
   }

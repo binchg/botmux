@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { config } from '../src/config.js';
+import { ArkProbeError, cachedArkMenu } from '../src/services/ark-menu-health.js';
 import { buildNewSessionSetupCard, pendingNewSessionModelSetup } from '../src/im/lark/new-session-setup.js';
 import { handleNewSessionSetupAction } from '../src/im/lark/new-session-setup-action.js';
 import { readSessionModel, rememberSuccessfulRoute, writeSessionModel, writeSessionModelRuntime } from '../src/services/session-model-store.js';
@@ -65,6 +66,24 @@ describe('原生 Codex 话题确认', () => {
       { action: { option }, value: { session_id: d.session.sessionId, field: 'model' } }));
     return { d, card, choice, click };
   }
+  it('目录异常时可原位刷新，保持本人选择和原截止时间，旧卡不能触发重试', async () => {
+    await cachedArkMenu('nene', 'test', async () => { throw new ArkProbeError('update_required'); });
+    const { d, card } = await pending();
+    expect(JSON.stringify(card)).toContain('需更新 Ark Connector');
+    const value = card.elements.flatMap((e: any) => e.actions ?? []).find((a: any) => a.value.field === 'refresh').value;
+    const before = readSessionModel(dir, d.session.sessionId);
+    const deadline = d.session.pendingRepoSelection.codexStart.deadline;
+    await vi.advanceTimersByTimeAsync(1000);
+    const refresh = () => handleNewSessionSetupAction(context(d, 'new_session_model_set', { value }));
+    const response = await refresh();
+    expect(response.card.data.header.title).toEqual(card.header.title);
+    expect(JSON.stringify(response.card.data)).not.toContain('刷新模型');
+    expect(readSessionModel(dir, d.session.sessionId)).toEqual(before);
+    expect(d.session.pendingRepoSelection.codexStart.deadline).toBe(deadline);
+    expect(commitRepoSelection).not.toHaveBeenCalled();
+    d.repoCardMessageId = 'different-card';
+    expect((await refresh()).toast.type).toBe('error');
+  });
   it('发卡后等待 30 秒，追加消息不续时，使用本人上次模型和速度', async () => {
     const { d, card, choice } = await pending();
     expect(JSON.stringify(card)).toContain('30 秒');

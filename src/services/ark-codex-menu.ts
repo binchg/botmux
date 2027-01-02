@@ -5,6 +5,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
+import { ArkProbeError, arkMenuNotice, cachedArkMenu, connectorFailure } from './ark-menu-health.js';
 import { agentPlanLaunch, agentPlanProcessEnv } from './agent-plan-provider.js';
 import type { AvailableSessionModel } from './session-model-selection.js';
 import type { ModelSelection } from './session-model-store.js';
@@ -59,8 +60,10 @@ async function inspect(args: string[]) {
   const env = { ...agentPlanProcessEnv(process.env), XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
     DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS };
   const { stdout } = await promisify(execFile)('/usr/bin/ark-connector', [...args, '--json', '--no-input'],
-    { timeout: 4500, env, maxBuffer: 1024 * 1024 });
-  return JSON.parse(stdout).data;
+    { timeout: 4500, env, maxBuffer: 1024 * 1024 }).catch(error => { throw connectorFailure(error); });
+  const result = JSON.parse(stdout);
+  if (result.ok === false) throw connectorFailure({ stdout });
+  return result.data;
 }
 
 /** 限时并行核验席位、代理及目录。失败时不回显工具输出，也不切换扣费来源。 */
@@ -68,21 +71,16 @@ async function probe(b: Binding) {
   const [plan, proxy, rows] = await Promise.all([inspect(['plan', 'get']), inspect(['proxy', 'status']), inspect(['models', 'codex'])]);
   if (!plan.granted || plan.status !== 'Running' || !plan.seatId
     || createHash('sha256').update(String(plan.seatId)).digest('hex') !== b.seatHash
-    || proxy.endpoint !== b.endpoint || [proxy.proxyState, proxy.authorizationState, proxy.keysState, proxy.healthState].some(s => s !== 'ready')) return [];
+    || proxy.endpoint !== b.endpoint || [proxy.proxyState, proxy.authorizationState, proxy.keysState, proxy.healthState].some(s => s !== 'ready')) {
+    throw new ArkProbeError('seat');
+  }
   return arkChoices(rows, b.models);
 }
 
-const cache = new Map<string, { expires: number; pending: Promise<AvailableSessionModel[]> }>();
 export async function arkMenu(env: NodeJS.ProcessEnv) {
   const b = binding(env);
   if (!b) return [];
-  const key = JSON.stringify(b);
-  const entry = cache.get(key);
-  if (entry && Date.now() < entry.expires) return entry.pending;
-  const pending = probe(b).catch(() => [] as AvailableSessionModel[]);
-  cache.set(key, { expires: Date.now() + 45_000, pending });
-  if (!(await pending).length) cache.delete(key);
-  return pending;
+  return cachedArkMenu(b.appId, JSON.stringify(b), () => probe(b));
 }
 
 export function checkArkChoice(choice: ModelSelection, env: NodeJS.ProcessEnv) {
@@ -93,7 +91,9 @@ export function checkArkChoice(choice: ModelSelection, env: NodeJS.ProcessEnv) {
 export async function verifyArkChoice(choice: ModelSelection, env = process.env) {
   checkArkChoice(choice, env);
   const row = (await arkMenu(env)).find(m => m.model === choice.model);
-  if (!row?.supportedReasoningEfforts.some(e => e.reasoningEffort === choice.effort)) throw new Error('Ark 席位、代理或档位不可用');
+  if (!row?.supportedReasoningEfforts.some(e => e.reasoningEffort === choice.effort)) {
+    throw new Error(arkMenuNotice(env.BOTMUX_LARK_APP_ID!) ?? 'Ark 席位、代理或档位不可用');
+  }
 }
 
 export function arkMenuLaunch(env: NodeJS.ProcessEnv) {

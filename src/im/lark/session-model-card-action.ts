@@ -12,6 +12,7 @@ import { buildSessionModelCard } from './session-model-card.js';
 import { localeForBot } from '../../i18n/index.js';
 import { executorModels } from '../../services/model-executor.js';
 import { dualAccount, optionKey } from '../../services/company-traex.js';
+import { arkMenuNotice } from '../../services/ark-menu-health.js';
 import { mixedModels, readMixedPolicy } from '../../services/mixed-model-policy.js';
 import { handleAgentPlanModelAction } from './session-agent-plan-action.js';
 import { requestSessionModelCardRefresh } from '../../services/session-model-card-refresh.js';
@@ -68,7 +69,7 @@ export async function handleSessionModelAction(context: SessionCardContext): Pro
       if (inline && !mixed && !dual) patch.executor = 'codex-app';
       if (value.field === 'model') {
         const target = models.find(m => (mixed ? m.id : optionKey(m)) === option);
-        if (!target) return error('该模型当前不可用');
+        if (!target) return error((option.startsWith('ark:') && arkMenuNotice(ds.larkAppId)) || '该模型当前不可用');
         if (dual && target.executor) patch.executor = target.executor;
         patch.effort = !target.companyRoute && (!dual || latest?.executor === target.executor)
           && target.supportedReasoningEfforts.some(e => e.reasoningEffort === latest?.effort) ? latest!.effort : target.defaultReasoningEffort;

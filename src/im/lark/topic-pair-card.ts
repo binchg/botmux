@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { getBot } from '../../bot-registry.js';
 import { config } from '../../config.js';
 import { cardModelCatalog } from '../../services/codex-card-models.js';
+import { arkMenuNotice, refreshArkMenu } from '../../services/ark-menu-health.js';
 import { compactAccountModel, optionKey, selectionSummary } from '../../services/company-traex.js';
 import { readReplySessions } from '../../services/session-handoff-store.js';
 import { sessionModelStatus, writeSessionModel, type ModelSelection } from '../../services/session-model-store.js';
@@ -28,10 +29,20 @@ const text = (content: string) => ({ tag: 'plain_text', content });
 export { pairedControls } from './topic-pair-menu.js';
 
 /** 选项只采用主端实际目录。副端没有主端的模型客户端，也不应启动第二个进程探测。 */
-export function pairedEfforts(app: string) {
-  const models = cardModelCatalog(app)?.models;
-  if (!models?.length) return;
-  return Object.fromEntries(models.map(m => [optionKey(m), m.supportedReasoningEfforts.map(e => e.reasoningEffort)]));
+export function pairedEfforts(app: string, store: TopicPairStore) {
+  const catalog = cardModelCatalog(app);
+  if (!catalog) return;
+  const snapshot = () => catalog.models.length ? Object.fromEntries(catalog.models.map(m =>
+    [optionKey(m), m.supportedReasoningEfforts.map(e => e.reasoningEffort)])) : undefined;
+  // 首卡和故障恢复可能早于目录探测完成。不中断投递，也不把旧列表重新写回副端。
+  if (catalog.pending) {
+    void catalog.pending.then(() => {
+      const choices = snapshot();
+      if (choices) store.saveMenu(choices);
+    }).catch(() => { /* 配对关闭或数据库占用时保留上次快照，后续回复再同步。 */ });
+    return;
+  }
+  return snapshot();
 }
 
 export function peerReplyCard(store: TopicPairStore, job: Pending) {
@@ -87,17 +98,19 @@ export function pairCardAction(store: TopicPairStore, data: any) {
   const { peer } = store.pair;
   const sender = data.operator?.open_id, anchor = data.context?.open_message_id ?? data.open_message_id;
   const chat = data.context?.open_chat_id ?? data.open_chat_id;
-  const { field, current, pending } = data.action.value, value = field === 'start' ? '' : data.action.option;
+  const { field, current, pending } = data.action.value;
+  const button = field === 'start' || field === 'refresh';
+  const value = button ? '' : data.action.option;
   if (!sender || !peer.users.includes(sender) || !canTalk(peer.app, peer.chat, sender)
     || chat && peer.chat !== chat || !anchor || !store.topic('peer', anchor)
-    || !['model', 'effort', 'serviceTier', 'start', 'menu'].includes(field) || typeof value !== 'string'
-    || ((field === 'start' || pending !== undefined) && (typeof pending !== 'string' || !/^[a-f0-9]{64}$/.test(pending)))
+    || !['model', 'effort', 'serviceTier', 'start', 'refresh', 'menu'].includes(field) || typeof value !== 'string'
+    || ((button || pending !== undefined) && (typeof pending !== 'string' || !/^[a-f0-9]{64}$/.test(pending)))
     || value.length > 80 || typeof current !== 'string' || current.length > 80) {
     return { toast: { type: 'error', content: '话题或权限已失效' } };
   }
   const selection = activePairSelection(store, store.topic('peer', anchor)!);
   if (field === 'menu') {
-    const card = selection && togglePairedMenu(anchor, selection, value);
+    const card = selection && togglePairedMenu(anchor, selection, value, store.menu());
     return card ? { card, toast: { type: 'info', content: '请选择' } }
       : { toast: { type: 'error', content: '此菜单已失效，请使用最新回复。' } };
   }
@@ -121,6 +134,18 @@ export async function applyPairedChoice(store: TopicPairStore, job: Pick<Pending
   const waiting = () => ds?.session.sessionId === id && ds.pendingRepo && !ds.worker && !ds.session.pendingRepoSelection?.modelConfirmed
     && !!ds.repoCardMessageId && (ds.session.pendingRepoSelection?.codexStart?.deadline ?? 0) > Date.now();
   if (pending && (pending !== digest(id) || !waiting())) return '启动卡已过期，请使用最新回复。';
+  if (field === 'refresh') {
+    if (!pending || !ds || !waiting()) throw new Error('pair_stale_refresh');
+    const cardId = ds.repoCardMessageId!, setup = ds.session.pendingRepoSelection?.codexStart;
+    refreshArkMenu(host.app);
+    const { newSessionModelCatalog } = await import('./new-session-setup.js');
+    const { codexTopicCard } = await import('./codex-topic-start.js');
+    const { models } = await newSessionModelCatalog(ds);
+    if (!waiting() || ds.repoCardMessageId !== cardId || setup !== ds.session.pendingRepoSelection?.codexStart
+        || sessionFor(store, job.topic)?.sessionId !== id) return '启动卡已过期，请使用最新回复。';
+    await updateMessage(host.app, cardId, JSON.stringify(codexTopicCard(ds, models)));
+    return;
+  }
   if (field === 'start') {
     if (!pending || !ds || !active) throw new Error('pair_stale_start');
     const { startCodexTopic } = await import('./codex-topic-start.js');
@@ -138,6 +163,7 @@ export async function applyPairedChoice(store: TopicPairStore, job: Pick<Pending
   const old = state.desired ?? state.runtime?.selection;
   if (!old || !['model', 'effort', 'serviceTier'].includes(field)) throw new Error('pair_bad_choice');
   const next = models.find(m => optionKey(m) === (field === 'model' ? value : current));
+  if (!next && field === 'model' && typeof value === 'string' && value.startsWith('ark:') && arkMenuNotice(host.app)) return arkMenuNotice(host.app);
   if (!next || (field !== 'model' && selectedKey(old) !== current)
     || (field === 'serviceTier' && next.companyRoute)) throw new Error('pair_stale_choice');
   const patch = field === 'model' ? { model: value, executor: next.executor,
