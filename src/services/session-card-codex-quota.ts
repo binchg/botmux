@@ -8,7 +8,7 @@ import { readOriginalCodexQuota } from './codex-original-daemon.js';
 import { readSessionCardCustomization } from './session-card-customization.js';
 import { getSession } from './session-store.js';
 import { sessionModelStatus } from './session-model-store.js';
-import { dualAccount } from './company-traex.js';
+import { accountPrefix, dualAccount } from './company-traex.js';
 import { byteCloudPlanLines, readByteCloudPlan, seatModelFor } from './bytecloud-agent-plan.js';
 
 const REFRESH_MS = 60_000;
@@ -111,7 +111,7 @@ function quotaLabel(dir: string, id: string, locale: Locale, now: number): strin
     if (selected?.executor === 'traex' || selected?.executor === 'agent-plan-codex') {
       const plan = readByteCloudPlan(appId, env, now);
       const line = byteCloudPlanLines(plan, now, 'tx').headline;
-      const label = selected.executor === 'agent-plan-codex' ? line.replace(/^Tx/, 'Ark') : line;
+      const label = line.replace(/^Tx/, accountPrefix(selected.executor));
       const factor = seatModelFor(plan?.models, selected.model)?.factor;
       return factor ? label + ' · ' + factor : label;
     }

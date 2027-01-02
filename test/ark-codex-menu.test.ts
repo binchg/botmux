@@ -5,7 +5,7 @@ import { savePairedCard, togglePairedMenu } from '../src/im/lark/topic-pair-menu
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { arkChoices, arkKey, arkMenu, arkMenuLaunch } from '../src/services/ark-codex-menu.js';
+import { arkChoices, arkKey, arkMenu, arkMenuLaunch, visibleArkModel } from '../src/services/ark-codex-menu.js';
 import { accountOption, compactAccountModel, optionKey, selectionSummary, traexPlanChoices } from '../src/services/company-traex.js';
 import { validateModelSelection, type AvailableSessionModel } from '../src/services/session-model-selection.js';
 import { parseSessionModelIntent } from '../src/services/session-model-intent.js';
@@ -29,13 +29,14 @@ it('菜单和回复倍率按执行器及实际型号展示，同名 Codex 无倍
     { ...rows[2], displayFactor: '1x~2x' }], [sol, ds, lite]);
   const tx = traexPlanChoices(models.slice(ark.length), { [sol]: { factor: '8×' } }, live);
   const menu = [...live, ...tx];
-  expect(accountOption(menu, sol)).toBe('Codex 6.2 Sol');
-  expect(accountOption(menu, arkKey(sol))).toBe('Ark 6.2s 7×');
-  expect(accountOption(menu, 'traex:' + sol)).toBe('TraeX 6.2 Sol 8×');
+  expect(accountOption(menu, sol)).toBe('Cx 6.2s');
+  expect(accountOption(menu, arkKey(sol))).toBe('Cx Ark 6.2s 7×');
+  expect(accountOption(menu, 'traex:' + sol)).toBe('Tx Ark 6.2s 8×');
   expect(accountOption(menu, ds)).toContain('0.6×');
   expect(accountOption(menu, arkKey(lite))).not.toContain('×');
-  expect(compactAccountModel(selected, true, menu)).toBe('Ark 6.2s Max 7×');
-  expect(compactAccountModel({ ...selected, executor: 'traex' }, true, menu)).toBe('Tx 6.2s Max 8×');
+  expect(compactAccountModel(selected, true, menu)).toBe('Cx Ark 6.2s Max 7×');
+  expect(compactAccountModel({ ...selected, executor: 'traex' }, true, menu)).toBe('Tx Ark 6.2s Max 8×');
+  expect(compactAccountModel({ ...selected, executor: 'traex', model: 'GPT-6.2-Sol' }, true, menu)).toBe('Tx Ark 6.2s Max 8×');
   expect(compactAccountModel({ ...selected, executor: 'codex-app' }, true, menu)).not.toContain('7×');
   expect(validateModelSelection({ model: arkKey(sol) }, menu)).toEqual(selected);
   expect(traexPlanChoices(tx.slice(0, 1), undefined, live)[0].planFactor).toBeUndefined();
@@ -60,8 +61,31 @@ it('同名 Sol 和 DeepSeek 独立选择和调档，不能隐式转至另一个�
   expect(() => validateModelSelection({ effort: 'xhigh' }, models.slice(ark.length), selected)).toThrow();
   expect(() => validateModelSelection({ serviceTier: 'priority' }, models, selected)).toThrow();
   expect(() => validateModelSelection({ routingMode: 'adaptive' }, models, selected)).toThrow();
-  expect(compactAccountModel(selected)).toBe('Ark · 6.2s Max');
-  expect(selectionSummary(selected)).toBe('Ark 6.2s · max');
+  expect(compactAccountModel(selected)).toBe('Cx Ark · 6.2s Max');
+  expect(selectionSummary(selected)).toBe('Cx Ark 6.2s · max');
+});
+
+it('精简选项不影响原始目录和历史会话校验', () => {
+  const extra = ['ark-code-latest', 'doubao-seed-2.2-turbo', 'doubao-seed-evolving', 'coze-2.2-turbo', lite];
+  const keep = [sol, ds, 'gpt-6.2-astra', 'glm-5.4', 'kimi-k3.1-pro', 'gpt-6.1-sol', 'gpt-6-astra'];
+  const ids = [...extra, ...keep];
+  const source = arkChoices(ids.map(id => ({ ...rows[0], id })), ids);
+  expect(source).toHaveLength(12);
+  expect(source.map(m => m.model).filter(visibleArkModel).sort()).toEqual(keep.sort());
+});
+
+it('新前缀可按同名型号精确切换，不把套餐模型误选成原生 Codex', () => {
+  for (const [prefix, executor, key] of [['Cx Ark', 'agent-plan-codex', arkKey(sol)], ['Cx', 'codex-app', sol],
+    ['Tx Ark', 'traex', 'traex:' + sol]]) {
+    const text = '切换到 ' + prefix + ' 6.2s XH';
+    expect(parseSessionModelIntent(text, false, true)).toMatchObject({ executor, model: sol, effort: 'xhigh' });
+    expect(pairedCommand({ type: 'text', body: JSON.stringify({ text }) })?.value).toBe(key);
+  }
+  expect(parseSessionModelIntent('切换到 tx ark GLM', false, true)?.model).toBe('glm-5.4-ap');
+  expect(parseSessionModelIntent('切换到 cx ark GLM', false, true)?.model).toBe('glm-5.4');
+  for (const text of ['切换到 Cx Ark 6.2s Fast', '切换到 Tx Ark 6.2s Fast', '切换到 Cx GLM', 'Cx Ark 和 Tx Ark 区别']) {
+    expect(parseSessionModelIntent(text, false, true)).toBeUndefined();
+  }
 });
 
 it('只拦截明确的 Ark 命令，双端短名一致，保留原有 Kimi 指令', () => {

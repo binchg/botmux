@@ -3,7 +3,7 @@ import type { Locale } from '../../i18n/index.js';
 import type { Session } from '../../types.js';
 import { config } from '../../config.js';
 import { cardModelCatalog, codexMenuSession } from '../../services/codex-card-models.js';
-import { accountOption, optionKey, shortModelName } from '../../services/company-traex.js';
+import { accountOption, nativeModelName, optionKey } from '../../services/company-traex.js';
 import type { AvailableSessionModel } from '../../services/session-model-selection.js';
 import { sessionModelStatus } from '../../services/session-model-store.js';
 
@@ -53,7 +53,7 @@ export function codexMenuParts(session: Session | undefined, final: boolean, loc
       session_id: session.sessionId, cli_id: 'codex-app', surface: final ? 'codex_final' : 'codex_instant' };
     const callback = (value: object) => final ? { behaviors: [{ type: 'callback', value }] } : { value };
     const modelLabel = (value: string) => {
-      if (!mixed) return dual ? accountOption(models, value) : shortModelName(value);
+      if (!mixed) return dual ? accountOption(models, value) : nativeModelName(value);
       const found = models.find(m => key(m) === value);
       return found?.displayName ?? found?.model ?? value;
     };

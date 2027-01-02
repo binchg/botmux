@@ -48,6 +48,9 @@ it('移除实际出站回复的模型引用首行，正文、内部引用与普�
   const compact = JSON.parse(customizeSessionCard(tx, prefs)).body.elements;
   expect(compact[0].content).toBe('进度正文');
   expect(compact.at(-1).content).toContain('Tx 6.2s XH');
+  const next = JSON.parse(customizeSessionCard(tx.replaceAll('Tx ', 'Tx Ark '), prefs)).body.elements;
+  expect(next[0].content).toBe('进度正文');
+  expect(next.at(-1).content).toContain('Tx Ark 6.2s XH');
   expect(customizeSessionCard(card, {})).toBe(card);
 });
 

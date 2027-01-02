@@ -1,6 +1,6 @@
 /** 双端的纯选模指令。只处理整条命令，带任务、引用和疑问的内容继续走正常会话。 */
 import { arkCommand, arkKey } from '../../services/ark-codex-menu.js';
-import { parseSessionModelIntent } from '../../services/session-model-intent.js';
+import { normalizeAccountCommand, parseSessionModelIntent } from '../../services/session-model-intent.js';
 import { digest, type PairContent, type TopicPairStore } from '../../services/topic-pair-store.js';
 import { activePairSelection, applyPairedChoice, sessionFor } from './topic-pair-card.js';
 import { selectedKey } from './topic-pair-menu.js';
@@ -14,7 +14,7 @@ export function pairedCommand(content: PairContent) {
   const speed = /^(?:开[启]?|关闭|打开)\s*fast$|^fast\s+(?:on|off)$/iu.test(line);
   if (!match && !speed) return;
   if (speed) return { field: 'serviceTier', value: /off|关闭/iu.test(line) ? 'default' : 'priority' };
-  const target = match![1].trim().replace(/^treax/iu, 'traex');
+  const target = normalizeAccountCommand(match![1].trim().replace(/^treax/iu, 'traex'));
   const ark = arkCommand(target);
   if (ark) return { field: 'model', value: arkKey(ark.model), effort: ark.effort, serviceTier: ark.serviceTier };
   // 不能让宽松的模型意图识别消耗包含后续任务的消息。

@@ -190,7 +190,7 @@ it('镜像副本不含通用审批入口，仅 Codex 显示 Fast，四个 TraeX 
   expect(answerContent('interactive', '{"config":{},"elements":[]}')).toBeUndefined();
   const native = JSON.stringify(pairedControls({ executor: 'codex-app', model: 'gpt-6.2-sol', effort: 'xhigh' }));
   expect(native).toContain('Fast ON');
-  expect(native).toContain('TraeX 6.2 Sol');
+  expect(native).toContain('Tx Ark 6.2s');
   for (const model of ['deepseek-v4.1-flash-1214', 'kimi-k3.1-pro-ap', 'glm-5.4-ap', 'gpt-6.2-sol']) {
     const controls = JSON.stringify(pairedControls({ executor: 'traex', model, effort: 'max' }));
     expect(controls).not.toContain('Fast ON');

@@ -17,6 +17,12 @@ export function normalizeModelAlias(value: string): string {
   return normalized;
 }
 
+/** 只规范明确的入口短名。先匹配完整套餐名，避免把 Cx Ark 解析成原生 Cx。 */
+export function normalizeAccountCommand(target: string) {
+  return target.replace(/^cx\s+ark\b/iu, 'ark').replace(/^tx\s+ark\b/iu, 'traex')
+    .replace(/^cx\b/iu, 'codex').replace(/^(codex|traex)\s+6\.2s\b/iu, '$1 6.2 Sol');
+}
+
 /** 提取当前用户明确发出的命令，不能从附带的历史或机器人提示中提权。 */
 export function parseSessionModelIntent(content: string, stablePlan = false, dual = false): SessionModelIntent | undefined {
   const user = /<user_message>\s*([\s\S]*?)\s*<\/user_message>/u.exec(content)?.[1] ?? content;
@@ -28,7 +34,7 @@ export function parseSessionModelIntent(content: string, stablePlan = false, dua
     if (!value) { example = false; continue; }
     if (example || /^>/u.test(value)) continue;
     // 只有显式的跨账户指令才使用另一份套餐，不能从普通模型讨论推断授权。
-    if (dual && /^(?:请)?(?:切回|切换到|切到|使用|用)\s*(?:个人\s*)?Codex[。！!]?$/iu.test(value)) {
+    if (dual && /^(?:请)?(?:切回|切换到|切到|使用|用)\s*(?:个人\s*)?(?:Codex|Cx)[。！!]?$/iu.test(value)) {
       return { executor: 'codex-app', model: 'gpt-6.3-astra', effort: 'xhigh', serviceTier: 'default', routingMode: 'fixed' };
     }
     if (/^(?:请\s*)?(?:(?:本|当前|这个)会话\s*)?(?:开启|打开|启用)\s*(?:fast|priority)[。！!]?$/iu.test(value)) {
@@ -46,7 +52,8 @@ export function parseSessionModelIntent(content: string, stablePlan = false, dua
     const bare = /^(?:模型\s*[:：]\s*|gpt\s*[-_]?\s*\d)/iu.test(value);
     if (!command && !bare) continue;
     const body = command ? value.slice(command[0].length) : value.replace(/^模型\s*[:：]\s*/u, '');
-    const clause = body.split(/[，,。；;]/u)[0];
+    const raw = body.split(/[，,。；;]/u)[0];
+    const clause = dual ? normalizeAccountCommand(raw) : raw;
     if (/[?？]|哪个|区别|是否|怎么样|会不会|能不能|对比|比较|吗/u.test(clause)) continue;
     if (dual) {
       if (/^(ark|方舟)/iu.test(clause)) {
@@ -57,6 +64,7 @@ export function parseSessionModelIntent(content: string, stablePlan = false, dua
       const named = /^(?:(codex|traex|treax)\s*)?(?:gpt-?)?(6\.2[\s-]*sol|6\.3[\s-]*(?:astra|a))(?:\s+(xh|xhigh|max|high|low|medium))?(?:\s+(?:fast(?:\s+(on|off))?))?[!！.]?$/iu.exec(clause.trim());
       if (named) {
         const traex = /^(traex|treax)$/i.test(named[1] ?? '');
+        if (traex && (!named[2].startsWith('6.2') || /fast/i.test(clause))) continue;
         const effort = named[3]?.toLowerCase();
         return { executor: traex ? 'traex' : 'codex-app', model: named[2].startsWith('6.2') ? 'gpt-6.2-sol' : 'gpt-6.3-astra',
           routingMode: 'fixed', effort: effort === 'xh' ? 'xhigh' : effort ?? (traex ? 'max' : 'xhigh'),
@@ -75,6 +83,7 @@ export function parseSessionModelIntent(content: string, stablePlan = false, dua
       if (!match) continue;
       return { model: 'deepseek-v4.1-flash-1214', executor: 'traex', effort: match[1]?.toLowerCase() ?? 'max', routingMode: 'fixed' };
     }
+    if (dual && /^(?:cx|tx)\b/iu.test(raw)) continue;
     const flash = stablePlan && !dual && /\b(?:deepseek(?:[\s_-]*(?:v4\.1[\s_-]*)?flash(?:[\s_-]*1214)?)?|flash)\b/iu.test(clause);
     const model = flash ? 'deepseek-v4.1-flash-1214'
       : /\b(?:gpt\s*[-_]?\s*\d+(?:\.\d+)?(?:[\s_-]*(?:sol|terra|astra|luna))?(?:[-_][a-z][a-z0-9_.-]*)*|deepseek[\s_-]*(?:v\d+(?:\.\d+)?[\s_-]*)?pro)\b/iu.exec(body)?.[0];

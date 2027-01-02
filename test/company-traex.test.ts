@@ -30,7 +30,7 @@ it('目录不符、缺少 max 或探测失败时不冒充企业型号', async ()
   expect(companyChoices([{ ...rows[0], efforts: ['high'] }, { ...rows[0], internalQuotaApplies: true },
     { ...rows[1], internalQuotaApplies: undefined }, { ...rows[2], model: 'unknown' }])).toEqual([]);
   const catalog = await withCompanyChoices([choices[3]], { ...env, TRAEX_APP_SERVER_BIN: '/missing/company-cli' });
-  expect(catalog).toEqual([{ ...choices[3], id: choices[3].model }]);
+  expect(catalog).toEqual([{ ...choices[3], id: choices[3].model, displayName: 'Cx 6.3a' }]);
   expect(() => validateModelSelection({ model: ids[0] }, catalog, personal)).toThrow('unsupported_model');
 });
 

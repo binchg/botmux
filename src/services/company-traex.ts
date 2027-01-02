@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { getBot, loadBotConfigs } from '../bot-registry.js';
 import { agentPlanProcessEnv, executorLabel } from './agent-plan-provider.js';
-import { arkMenu, arkName, checkArkChoice } from './ark-codex-menu.js';
+import { arkMenu, arkName, checkArkChoice, visibleArkModel } from './ark-codex-menu.js';
 import { readByteCloudPlan, seatModelFor, type SeatModel } from './bytecloud-agent-plan.js';
 import { fetchTraexCatalog, type TraexCatalogModel } from './traex-model-catalog.js';
 import type { AvailableSessionModel } from './session-model-selection.js';
@@ -14,7 +14,7 @@ export const nativeModels = ['gpt-6.2-sol', 'gpt-6.3-astra'];
 const sol = 'gpt-6.2-sol';
 const names = new Map([
   ['deepseek-v4.1-flash-1214', 'DeepSeek V4.1 Flash'],
-  [sol, 'TraeX 6.2 Sol'],
+  [sol, '6.2s'],
   ['kimi-k3.1-pro-ap', 'Kimi K3.1 Pro'],
   ['glm-5.4-ap', 'GLM 5.4'],
 ]);
@@ -64,7 +64,7 @@ export function companyChoices(rows: TraexCatalogModel[]): AvailableSessionModel
     const model = row.configName ?? row.model;
     if (!names.has(model) || row.internalQuotaApplies !== false || !row.efforts.includes('max')) return [];
     return [{ model, ...(model === sol ? { id: 'traex:' + sol } : {}), executor: 'traex' as const, companyRoute: true,
-      displayName: names.get(model), defaultReasoningEffort: 'max',
+      displayName: shortModelName(model, 'traex'), defaultReasoningEffort: 'max',
       supportedReasoningEfforts: row.efforts.filter(e => e === 'max' || (model === sol && e === 'xhigh'))
         .map(reasoningEffort => ({ reasoningEffort })), serviceTiers: [{ id: 'default' }] }];
   });
@@ -89,7 +89,8 @@ export async function withCompanyChoices(models: AvailableSessionModel[], env: N
     fetchTraexCatalog(env.TRAEX_APP_SERVER_BIN, cwd, companyEnv(env)).then(companyChoices, () => [])]);
   const native = models.filter(m => nativeModels.includes(m.configName ?? m.model));
   const tx = sharedSeat ? traexPlanChoices(company, readByteCloudPlan(app, env, Date.now(), 'cached')?.models, ark) : company;
-  return [...ark, ...native.map(m => ({ ...m, executor: 'codex-app' as const, id: m.configName ?? m.model,
+  return [...ark.filter(m => visibleArkModel(m.model)), ...native.map(m => ({ ...m, executor: 'codex-app' as const, id: m.configName ?? m.model,
+    displayName: shortModelName(m.configName ?? m.model, 'codex-app'),
     defaultReasoningEffort: m.supportedReasoningEfforts.some(e => e.reasoningEffort === 'xhigh') ? 'xhigh' : m.defaultReasoningEffort })), ...tx];
 }
 
@@ -131,13 +132,24 @@ export function turnRouteHint(executor: ModelSelection['executor'], model?: stri
   return `<botmux_runtime>本轮 ${fields.join(' ')}。app-server 仅为协议，额度需单独核实。</botmux_runtime>\n`;
 }
 
-/** 手机选项只展示可辨认的型号，回调和计费仍使用原始模型 ID 与执行器。 */
-export function shortModelName(id: string, executor?: string): string {
-  if (executor === 'agent-plan-codex' || id.startsWith('ark:')) return 'Ark ' + (arkName(id) ?? id);
-  const key = id.toLowerCase().replace(/^traex:/, '');
-  if (key === sol && (executor === 'traex' || id.startsWith('traex:'))) return names.get(sol)!;
-  return (key === sol ? undefined : names.get(key)) ?? id.replace(/^gpt-/, 'Codex ').replace(/-(astra|sol)$/, (_, variant: string) =>
+/** 只有在双入口中才用执行器和套餐组合区分同名型号。 */
+export function accountPrefix(executor?: string) {
+  return executor === 'agent-plan-codex' ? 'Cx Ark' : executor === 'traex' ? 'Tx Ark' : 'Cx';
+}
+
+export function nativeModelName(id: string) {
+  return id.replace(/^gpt-/, 'Codex ').replace(/-(astra|sol)$/, (_, variant: string) =>
     ' ' + variant[0].toUpperCase() + variant.slice(1));
+}
+
+/** 回调保留真实选项键，已确认的执行器优先于同名型号。 */
+export function shortModelName(id: string, executor?: string, separator = ' '): string {
+  const key = id.toLowerCase().replace(/^(?:traex|ark):/, '');
+  const route = executor ?? (id.startsWith('ark:') ? 'agent-plan-codex'
+    : id.startsWith('traex:') || (key !== sol && names.has(key)) ? 'traex' : 'codex-app');
+  const model = route === 'agent-plan-codex' ? arkName(key)
+    : key === 'gpt-6.3-astra' ? '6.3a' : names.get(key) ?? names.get(key + '-ap');
+  return accountPrefix(route) + separator + (model ?? key.replace(/[^\w.-]/g, ''));
 }
 
 /** 同名 Sol 用界面专属键区分，写入运行器时仍用上游原始型号。 */
@@ -154,7 +166,8 @@ export function accountOption(models: AvailableSessionModel[], key: string) {
 /** 必须按真实执行器和原始型号匹配，避免同名 Codex 显示套餐倍率。 */
 export function accountFactor(selection: ModelSelection, models?: AvailableSessionModel[]) {
   if (selection.executor !== 'traex' && selection.executor !== 'agent-plan-codex') return;
-  return models?.find(row => row.companyRoute && row.executor === selection.executor && row.model === selection.model)?.planFactor;
+  return models?.find(row => row.companyRoute && row.executor === selection.executor
+    && row.model.toLowerCase() === selection.model.toLowerCase())?.planFactor;
 }
 
 /** 确认页和目录页不向没有速度档位的模型展示 Fast。 */
@@ -168,14 +181,11 @@ export function selectionSummary(selection: ModelSelection) {
 export function compactAccountModel(selection: ModelSelection, footer = false, models?: AvailableSessionModel[]): string {
   const ark = selection.executor === 'agent-plan-codex';
   const tx = selection.executor === 'traex';
-  const id = selection.model.toLowerCase().replace(/-ap$/, '');
-  const model = ark ? arkName(id) ?? id.replace(/[^\w.-]/g, '') : id === sol ? '6.2s' : id === 'gpt-6.3-astra' ? '6.3a'
-    : names.get(id) ?? names.get(id + '-ap') ?? id.replace(/[^\w.-]/g, '');
   const levels: Record<string, string> = { xhigh: 'XH', high: 'H', medium: 'M', low: 'L', max: 'Max', ultra: 'U' };
   const level = levels[selection.effort] ?? selection.effort.replace(/[^a-z]/gi, '');
   const fast = selection.serviceTier === 'priority' ? '√' : selection.serviceTier === 'default' ? '×' : '?';
-  const prefix = ark ? 'Ark' : tx ? 'Tx' : 'Cx';
+  const name = shortModelName(selection.model, selection.executor ?? 'codex-app', footer ? ' ' : ' · ');
   const factor = footer && accountFactor(selection, models);
-  return prefix + (footer ? ' ' : ' · ') + model + (level ? ' ' + level : '') + (tx || ark ? '' : ' F' + fast)
+  return name + (level ? ' ' + level : '') + (tx || ark ? '' : ' F' + fast)
     + (factor ? ' ' + factor : '');
 }

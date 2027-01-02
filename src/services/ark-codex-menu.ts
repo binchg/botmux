@@ -21,6 +21,8 @@ const names = new Map([
 const levels = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 export const arkName = (id: string) => names.get(id.replace(/^ark:/, ''));
 export const arkKey = (id: string) => 'ark:' + id;
+/** 精简双入口的选项，保留历史模型识别和已运行会话的席位校验。 */
+export const visibleArkModel = (id: string) => !/^(?:doubao-|coze-|ark-code-)/i.test(id);
 export const arkHome = (app: string) => join(homedir(), '.botmux', 'providers', app, 'ark-codex');
 
 interface Binding { appId: string; root: string; bin: string; endpoint: string; seatHash: string; models: string[] }
@@ -50,7 +52,7 @@ export function arkChoices(rows: Row[], allowed: string[]): AvailableSessionMode
     if (!allowed.includes(model) || !Array.isArray(row?.reasoningLevels)) return [];
     const efforts = levels.filter(e => row.reasoningLevels.includes(e));
     if (!efforts.length) return [];
-    return [{ model, id: arkKey(model), displayName: 'Ark ' + label, executor: 'agent-plan-codex' as const, companyRoute: true,
+    return [{ model, id: arkKey(model), displayName: 'Cx Ark ' + label, executor: 'agent-plan-codex' as const, companyRoute: true,
       planFactor: planDisplayFactor(row.displayFactor),
       supportedReasoningEfforts: efforts.map(reasoningEffort => ({ reasoningEffort })),
       defaultReasoningEffort: efforts[efforts.length - 1], serviceTiers: [{ id: 'default' }] }];
