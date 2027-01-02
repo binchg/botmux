@@ -43,6 +43,7 @@ beforeEach(() => {
   git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', '测试基线');
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.resetAllMocks();
   config.session.dataDir = originalDir;
   rmSync(dir, { recursive: true, force: true });
@@ -109,7 +110,11 @@ it('只审本次差异，已提交、工作区及新增源码可见，过滤凭�
 function fixture(verdict: string) {
   const ask = vi.fn().mockResolvedValueOnce('计划'.repeat(700)).mockResolvedValueOnce(verdict);
   const close = vi.fn().mockResolvedValue(true);
-  vi.mocked(openSol).mockResolvedValue({ thread: 'strong', ask, close });
+  let onSolProgress: ((text: string) => void) | undefined;
+  vi.mocked(openSol).mockImplementation(async (_args, _signal, onProgress) => {
+    onSolProgress = onProgress;
+    return { thread: 'strong', ask, close };
+  });
   const emitMarker = vi.fn(), requestAbort = new AbortController();
   const ctx = { args: { sessionId: id, cwd }, threadId: 'weak', emitMarker, requestAbort } as unknown as SingleTurnContext;
   const run = vi.fn(async (_prompt: string, pass: PlanPass) => {
@@ -118,7 +123,7 @@ function fixture(verdict: string) {
     return { startedAtMs: 1, turnId: 'exec' };
   });
   const finals = () => emitMarker.mock.calls.filter(([name]) => name === 'final').map(([, data]) => data.content);
-  return { ctx, ask, close, run, finals, requestAbort };
+  return { ctx, ask, close, run, finals, requestAbort, solProgress: (text: string) => onSolProgress?.(text) };
 }
 it('单次协同复用同一个 Sol，通过后只给一个最终回复且不改原有选择', async () => {
   const original = writeSessionModel(dir, id, { ...planner, executor: 'codex-app' });
@@ -146,6 +151,68 @@ it('拒绝时限定五项意见，只交还原执行线程一次，不循环复�
   expect(f.run.mock.calls[1][1].request).toBe(original);
   expect(f.ask).toHaveBeenCalledTimes(2);
   expect(f.finals()).toEqual([expect.stringContaining('未再次')]);
+});
+it('两个模型各自输出公开进展，过滤不安全内容且不改变最终结论', async () => {
+  const f = fixture('');
+  f.ask.mockReset().mockImplementationOnce(async () => {
+    f.solProgress('正在只读检查入口。');
+    f.solProgress('包含 `code` 和 token=secret 的进展');
+    return '计划';
+  }).mockResolvedValueOnce('<PLAN_EXECUTE_DONE/>\n通过');
+  const original = writeSessionModel(dir, id, combo);
+  await coordinatePlan(f.ctx, '修复', original, f.run);
+  const progress = f.ctx.emitMarker.mock.calls.filter(([kind]) => kind === 'progress').map(([, data]) => data.content as string);
+  expect(progress).toContain('Cx Ark · Sol High · 正在只读检查入口。');
+  expect(progress.some(content => content.includes('code'))).toBe(false);
+  expect(progress.some(content => content.includes('token=secret'))).toBe(false);
+  expect(progress.some(content => content.includes('1/3 · Sol High 只读规划'))).toBe(true);
+  expect(progress.some(content => content.includes('Sol High 只读规划完成，交给 DeepSeek 1214 Low 执行'))).toBe(true);
+  expect(progress.some(content => content.includes('2/3 · DeepSeek 1214 Low 执行与验证'))).toBe(true);
+  expect(progress.some(content => content.includes('Sol High 终审通过'))).toBe(true);
+  expect(f.run.mock.calls[0][0]).toContain('用 commentary');
+  expect(f.finals()).toEqual(['已通过两项测试\n\nSol 终审通过。']);
+});
+it('Sol 与 DeepSeek 的公开进展都先于最终结论送达', async () => {
+  const f = fixture('');
+  f.ask.mockReset().mockImplementationOnce(async () => {
+    f.solProgress('正在只读检查入口。');
+    return '计划';
+  }).mockResolvedValueOnce('<PLAN_EXECUTE_DONE/>\n通过');
+  f.run.mockImplementationOnce(async (_prompt, pass) => {
+    pass.onProgress?.();
+    f.ctx.emitMarker('progress', { content: 'Cx Ark · DeepSeek 1214 Low · 正在修改 math.ts。',
+      turnId: 'exec', startedAtMs: 1, updatedAtMs: Date.now(), complete: true });
+    write('math.ts', 'a + b\n');
+    pass.report = '已通过两项测试';
+    return { startedAtMs: 1, turnId: 'exec' };
+  });
+  await coordinatePlan(f.ctx, '修复', writeSessionModel(dir, id, combo), f.run);
+  const calls = f.ctx.emitMarker.mock.calls;
+  const solAt = calls.findIndex(([kind, data]) => kind === 'progress' && String(data.content).includes('Sol High · 正在只读检查入口'));
+  const workerAt = calls.findIndex(([kind, data]) => kind === 'progress' && String(data.content).includes('DeepSeek 1214 Low · 正在修改 math.ts'));
+  const finalAt = calls.findIndex(([kind]) => kind === 'final');
+  expect(solAt).toBeGreaterThan(-1);
+  expect(workerAt).toBeGreaterThan(-1);
+  expect(finalAt).toBeGreaterThan(solAt);
+  expect(finalAt).toBeGreaterThan(workerAt);
+  expect(f.finals()).toEqual(['已通过两项测试\n\nSol 终审通过。']);
+});
+it('模型长时间静默时每 30 秒发送已确认状态，不编造步骤', async () => {
+  vi.useFakeTimers();
+  const f = fixture('');
+  let releasePlan: (value: string) => void = () => {};
+  const planGate = new Promise<string>(resolve => { releasePlan = resolve; });
+  f.ask.mockReset().mockReturnValueOnce(planGate).mockResolvedValueOnce('<PLAN_EXECUTE_DONE/>\n通过');
+  const pending = coordinatePlan(f.ctx, '修复', writeSessionModel(dir, id, combo), f.run);
+  await vi.advanceTimersByTimeAsync(30_000);
+  const beats = () => f.ctx.emitMarker.mock.calls.filter(([kind, data]) => kind === 'progress'
+    && String(data.content).includes('只读规划中'));
+  expect(beats().map(([, data]) => data.content)).toContain('Cx Ark · Sol High · 只读规划中，已运行约 1 分钟。');
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(beats()).toHaveLength(2);
+  releasePlan('计划');
+  await pending;
+  expect(f.finals()).toEqual(['已通过两项测试\n\nSol 终审通过。']);
 });
 it.each(['取消', '切换', '换线程', '断线'])('%s 后不重复执行或伪报通过', async cause => {
   const f = fixture('');

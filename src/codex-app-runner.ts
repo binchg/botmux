@@ -10,7 +10,8 @@ import { runSingleTurn, type SingleTurnContext } from './services/app-runner-tur
 import { runTurn as continueTurn } from './services/app-runner-continuation.js';
 import { AppRunnerInput } from './services/app-runner-input.js';
 import { SessionModelInput } from './services/session-model-input.js';
-import { planExecCommand } from './services/plan-exec-mode.js';
+import { planExecCommand, workerLabel } from './services/plan-exec-mode.js';
+import { planProgressLine } from './services/plan-exec-progress.js';
 import { SessionModelTurnSwitch } from './services/session-model-turn-switch.js';
 import { listCodexAppModels } from './services/codex-app-threads.js';
 import { SharedBotContext } from './services/shared-bot-context.js';
@@ -126,9 +127,13 @@ let requestReconfigured = false;
 function emitCompletedAssistantMessage(turn: ActiveTurn, itemId: string, content: string): void {
   const text = content.trim();
   if (!text || turn.emittedProgressItemIds.has(itemId) || isAgentTeamMachineOutput(text)) return;
+  const planExec = !!turn.modelRuntime?.selection?.planExec;
+  const publicText = planExec ? planProgressLine(workerLabel, text) : text;
+  if (!publicText) return;
   turn.emittedProgressItemIds.add(itemId);
+  if (planExec) turn.planProgressNotify?.();
   emitMarker('progress', {
-    content: text,
+    content: publicText,
     turnId: turn.turnId,
     startedAtMs: turn.startedAtMs,
     updatedAtMs: Date.now(),
@@ -284,7 +289,7 @@ const turnContext: SingleTurnContext = {
 };
 async function runTurn(content: string): Promise<void> {
   await reloadCodexAuthIfChanged(true);
-  return continueTurn(content, { args, emitMarker,
+  return continueTurn(content, { args, emitMarker, get signal() { return requestAbort?.signal; },
     recoverAuthClient,
     recoverUpdatedClient: async () => {
       if (isAgentPlanExecutor(activeExecutor)) return false;

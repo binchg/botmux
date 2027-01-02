@@ -88,6 +88,24 @@ export function nativeSessionCardQuota(dir: string, appId: string, threadId: str
   return quotaStatus(snapshot, locale, now);
 }
 
+/** 当前活动轮的套餐倍率；移到即时卡第一行紧挨模型，不再混在额度行。 */
+export function sessionCardCodexFactor(dir: string, id: string, now = Date.now()): string | undefined {
+  const session = getSession(id), appId = session?.larkAppId;
+  if (!appId) return;
+  try {
+    const bot = getBot(appId);
+    const env = { ...process.env, ...bot.config.env, BOTMUX_LARK_APP_ID: appId };
+    if (!dualAccount(env)) return;
+    const { runtime, desired } = sessionModelStatus(dir, id);
+    const selected = runtime?.phase === 'running' ? runtime.selection : desired ?? runtime?.selection;
+    if (selected?.executor !== 'traex' && selected?.executor !== 'agent-plan-codex') return;
+    const plan = readByteCloudPlan(appId, env, now, 'cached');
+    const execution = seatModelFor(plan?.models, selected.model)?.factor;
+    const planning = selected.planExec && seatModelFor(plan?.models, planner.model)?.factor;
+    return selected.planExec ? (planning && execution ? planning + ' / ' + execution : undefined) : execution;
+  } catch { return; }
+}
+
 /** 只有启用该能力的 Codex App 机器人和所属操作者会话才能显示机器人订阅额度。 */
 function quotaLabel(dir: string, id: string, locale: Locale, now: number): string | undefined {
   const session = getSession(id);
@@ -113,10 +131,7 @@ function quotaLabel(dir: string, id: string, locale: Locale, now: number): strin
       const plan = readByteCloudPlan(appId, env, now);
       const line = byteCloudPlanLines(plan, now, 'tx').headline;
       const label = line.replace(/^Tx/, accountPrefix(selected.executor));
-      const execution = seatModelFor(plan?.models, selected.model)?.factor;
-      const planning = selected.planExec && seatModelFor(plan?.models, planner.model)?.factor;
-      const factor = selected.planExec ? (planning && execution ? planning + ' / ' + execution : undefined) : execution;
-      return factor ? label + ' · ' + factor : label;
+      return label;
     }
   }
   const snapshot = botQuota(appId, now);

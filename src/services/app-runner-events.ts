@@ -8,7 +8,7 @@ import { writeSessionModelRuntime } from './session-model-store.js';
 import { normalizeCodexAppTimestampMs } from './codex-app-activity.js';
 import { codexAppHookFailure } from './codex-app-hook-health.js';
 import { isTraexDailyQuotaExhausted } from './traex-adaptive-model.js';
-import { isCodexAppRetryLimit429 } from './codex-app-auto-continue.js';
+import { isCodexAppOutputLimit, isCodexAppRetryLimit429 } from './codex-app-auto-continue.js';
 import { isCodexRefreshTokenRotation } from './codex-app-auth-recovery.js';
 import { observeProgressCheckpoint } from './app-runner-progress-checkpoint.js';
 
@@ -87,8 +87,10 @@ export function handleAppNotification(msg: JsonObject, context: NotificationCont
   if (msg.method === 'item/started' && /commandExecution|fileChange|ToolCall/.test(params.item?.type ?? '')) {
     (activeTurn.toolItems ??= new Set()).add(String(params.item.id));
   }
-  if (msg.method === 'item/completed') activeTurn.toolItems?.delete(String(params.item?.id));
-  if (msg.method === 'item/completed') activeTurn.modelSwitchCheck?.();
+  if (msg.method === 'item/completed') {
+    activeTurn.toolItems?.delete(String(params.item?.id));
+    activeTurn.modelSwitchCheck?.();
+  }
 
   if (msg.method === 'hook/started' || msg.method === 'hook/completed') {
     activeTurn.adaptiveCheck?.();
@@ -187,6 +189,8 @@ export function handleAppNotification(msg: JsonObject, context: NotificationCont
   if (msg.method === 'turn/completed') {
     const turn = params.turn;
     if (turn?.id && activeTurn.turnId && turn.id !== activeTurn.turnId) return;
+    // 重复或并发到达的终态事件只确认一次，不得覆盖已完成的分类结果。
+    if (activeTurn.finished) return;
     activeTurn.finished = true;
     // 正常完成可能先于排队中断返回；完成、关键 Hook 失败和用户停止都禁止自动续跑。
     if (turn?.status !== 'interrupted' || activeTurn.criticalHookFailure || activeTurn.userInterrupted) {
@@ -208,6 +212,8 @@ export function handleAppNotification(msg: JsonObject, context: NotificationCont
       activeTurn.quotaExhaustedError = errorMessage;
     } else if (isCodexAppRetryLimit429(errorMessage)) {
       activeTurn.rateLimitError = errorMessage;
+    } else if (isCodexAppOutputLimit(errorMessage)) {
+      activeTurn.outputLimitError = errorMessage;
     } else if (activeExecutor === 'codex-app' && isCodexRefreshTokenRotation(errorMessage)
       && !activeTurn.firstTokenAtMs
       && !activeTurn.toolItems?.size

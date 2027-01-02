@@ -128,6 +128,14 @@ describe('codex-app runner steering', () => {
     expect(source).toContain("writeLine(autoContinue ? '[auto continue]' : '[user]')");
   });
 
+  it('automatically continues bounded max_output_tokens failures in the same thread', () => {
+    expect(source).toContain('isCodexAppOutputLimit(errorMessage)');
+    expect(source).toContain('CODEX_APP_OUTPUT_LIMIT_MAX_CONTINUES');
+    expect(source).toContain('codexAppOutputLimitDelayMs(outputLimitCount)');
+    expect(source).toContain('codexAppOutputLimitPrompt(args.locale)');
+    expect(source).toContain('turn.outputLimitError');
+  });
+
   it('reloads a stale Codex auth owner only for a zero-side-effect refresh-token rotation', () => {
     expect(source).toContain('isCodexRefreshTokenRotation(errorMessage)');
     expect(source).toContain('!activeTurn.firstTokenAtMs');

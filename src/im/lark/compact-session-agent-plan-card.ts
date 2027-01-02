@@ -45,7 +45,9 @@ export function buildCompactAgentPlanCard(id: string, view: SessionAgentPlanView
   const desired = state.desired && state.desired.revision !== state.runtime?.revision ? state.desired : undefined;
   const pending = desired && (!current || desired.model !== current.model || desired.effort !== current.effort
     || (desired.serviceTier ?? 'default') !== (current.serviceTier ?? 'default')) ? `${modelName(desired)} 待生效` : undefined;
-  const model = current ? modelName(current) : pending ? undefined : '模型待回执';
+  const currentFactor = current ? seatModelFor(view.factors, current.model)?.factor : undefined;
+  const model = current ? [modelName(current), currentFactor].filter(Boolean).join(' · ')
+    : pending ? undefined : '模型待回执';
   const mode = view.adaptive ? '自动降级开' : undefined;
   const count = view.rows.reduce((sum, row) => sum + (row.botQueued ?? 0), 0);
   const created = 'createdAt' in view && view.createdAt ? Date.parse(view.createdAt) : NaN;

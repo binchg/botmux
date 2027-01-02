@@ -5,10 +5,12 @@ import { matchReferencePrice, referenceCost, type PricedTokens, type PriceSnapsh
 
 interface CostCursor {
   offset: number; size: number; mtime: number; inode: number; anchor?: string;
-  model: string; last?: PricedTokens; buckets: Map<string, PricedTokens>;
+  model: string; last?: PricedTokens; buckets: Map<string, PricedTokens>; hours: Map<string, PricedTokens>;
   incomplete: boolean;
 }
-export interface ThreadCost { totalUsd: number; monthUsd: number; tokens: number; usage: PricedTokens; pricedTokens: number; approximate: string[]; incomplete: boolean }
+export interface ThreadCost { totalUsd: number; monthUsd: number; tokens: number; usage: PricedTokens; pricedTokens: number; approximate: string[]; incomplete: boolean;
+  /** 北京时间小时桶，键为 `<hourIndex>|<model>`；用于实时、小时、天和区间汇总。 */
+  hourly: ReadonlyMap<string, PricedTokens> }
 const files = new Map<string, CostCursor>();
 const keys = ['input', 'output', 'cached', 'created'] as const;
 const zero = (): PricedTokens => ({ input: 0, output: 0, cached: 0, created: 0 });
@@ -40,6 +42,11 @@ function fold(cursor: CostCursor, row: any): void {
   const value = cursor.buckets.get(key) ?? zero();
   for (const name of keys) value[name] += delta[name];
   cursor.buckets.set(key, value);
+  const hour = Number.isFinite(at) ? Math.floor((at + 8 * 3600000) / 3600000) : -1;
+  const hourKey = `${hour}|${cursor.model || 'unknown'}`;
+  const hourly = cursor.hours.get(hourKey) ?? zero();
+  for (const name of keys) hourly[name] += delta[name];
+  cursor.hours.set(hourKey, hourly);
 }
 
 /** 首次有界内存扫描，之后仅解析追加完整行；截断或原地改写重建本线程快照。 */
@@ -50,7 +57,7 @@ export function readThreadReferenceCost(path: string, snapshot?: PriceSnapshot, 
     const changed = cursor && (cursor.size !== stat.size || cursor.mtime !== stat.mtimeMs);
     if (!cursor || cursor.inode !== stat.ino || stat.size < cursor.size
       || (changed && cursor.anchor !== jsonlFrontierAnchor(path, cursor.offset))) {
-      cursor = { offset: 0, size: -1, mtime: -1, inode: stat.ino, model: '', buckets: new Map(), incomplete: false };
+      cursor = { offset: 0, size: -1, mtime: -1, inode: stat.ino, model: '', buckets: new Map(), hours: new Map(), incomplete: false };
       if (files.size >= 128) files.delete(files.keys().next().value!);
       files.set(path, cursor);
     }
@@ -64,7 +71,7 @@ export function readThreadReferenceCost(path: string, snapshot?: PriceSnapshot, 
       cursor.anchor = jsonlFrontierAnchor(path, cursor.offset);
     }
     const month = new Date(now + 8 * 3600000).toISOString().slice(0, 7);
-    const total: ThreadCost = { totalUsd: 0, monthUsd: 0, tokens: 0, usage: zero(), pricedTokens: 0, approximate: [], incomplete: cursor.incomplete };
+    const total: ThreadCost = { totalUsd: 0, monthUsd: 0, tokens: 0, usage: zero(), pricedTokens: 0, approximate: [], incomplete: cursor.incomplete, hourly: cursor.hours };
     for (const [key, usage] of cursor.buckets) {
       const [period, model] = JSON.parse(key);
       total.tokens += usage.input + usage.output;

@@ -2,17 +2,33 @@ import { config } from '../config.js';
 import type { Args, TurnOutcome } from './app-runner-types.js';
 import { writeLine } from './app-runner-protocol.js';
 import { beginSessionModelReplyEpoch } from './session-model-reply-budget.js';
-import { CODEX_APP_RATE_LIMIT_MAX_CONTINUES, codexAppAutoContinueDelayMs, codexAppAutoContinuePrompt } from './codex-app-auto-continue.js';
+import {
+  CODEX_APP_OUTPUT_LIMIT_MAX_CONTINUES, CODEX_APP_RATE_LIMIT_MAX_CONTINUES,
+  codexAppAutoContinueDelayMs, codexAppAutoContinuePrompt,
+  codexAppOutputLimitDelayMs, codexAppOutputLimitPrompt,
+} from './codex-app-auto-continue.js';
 import { codexAuthRecoveryFailed, codexAuthRecoveryNotice } from './codex-app-auth-recovery.js';
 import { deepseekStallRecoveryPrompt, readDeepSeekStallPolicy } from './deepseek-stall-watchdog.js';
 
 /** 一个用户请求的有限续跑；已尝试模型集合跨所有续轮保留。 */
 export interface RunContext {
   args: Args;
+  /** 用户取消或切换模型会中止本次请求；退避等待期间也必须尽快停止自动续跑。 */
+  signal?: AbortSignal;
   emitMarker: (kind: string, payload: unknown) => void;
   runSingleTurn: (content: string, autoContinue: boolean, attempted: Set<string>, forcedModel?: string) => Promise<TurnOutcome>;
   recoverAuthClient: () => Promise<void>;
   recoverUpdatedClient: () => Promise<boolean>;
+}
+
+/** 等待退避时间；收到取消或模型切换信号时立即返回 false，不再发起续轮。 */
+function waitOrAbort(delayMs: number, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return Promise.resolve(false);
+  return new Promise(resolve => {
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', abort); resolve(true); }, delayMs);
+    const abort = () => { clearTimeout(timer); resolve(false); };
+    signal?.addEventListener('abort', abort, { once: true });
+  });
 }
 
 export async function runTurn(content: string, context: RunContext): Promise<void> {
@@ -24,13 +40,14 @@ export async function runTurn(content: string, context: RunContext): Promise<voi
   let checkedClientVersion = false;
   let silentRetry = false;
   let stallRecoveryCount = 0;
+  let outputLimitCount = 0;
   const stallPolicy = readDeepSeekStallPolicy();
   const attempted = new Set<string>();
   let forcedModel: string | undefined;
 
   while (true) {
     const outcome = await runSingleTurn(nextContent,
-      autoContinueCount > 0 || stallRecoveryCount > 0 || !!forcedModel || silentRetry, attempted, forcedModel);
+      autoContinueCount > 0 || stallRecoveryCount > 0 || outputLimitCount > 0 || !!forcedModel || silentRetry, attempted, forcedModel);
     silentRetry = false;
     if (outcome.unavailableModelReply) {
       if (!checkedClientVersion && await context.recoverUpdatedClient()) {
@@ -118,6 +135,38 @@ export async function runTurn(content: string, context: RunContext): Promise<voi
       nextContent = deepseekStallRecoveryPrompt(args.locale);
       continue;
     }
+    if (outcome.outputLimitError) {
+      if (outputLimitCount >= CODEX_APP_OUTPUT_LIMIT_MAX_CONTINUES) {
+        const message = args.locale === 'zh'
+          ? `单轮输出达到上限，自动继续已达上限（${CODEX_APP_OUTPUT_LIMIT_MAX_CONTINUES} 次），已停止自动续跑并保留当前进度。`
+          : `Single-turn output limit auto-continue reached its limit (${CODEX_APP_OUTPUT_LIMIT_MAX_CONTINUES} attempts); stopped and kept current progress.`;
+        writeLine(`[codex-app] ${message}`);
+        const completedAtMs = Date.now();
+        emitMarker('final', {
+          turnId: outcome.turnId ?? `codex-app-output-limit-${completedAtMs}`,
+          content: message,
+          startedAtMs: outcome.startedAtMs,
+          completedAtMs,
+        });
+        return;
+      }
+      outputLimitCount += 1;
+      const delayMs = codexAppOutputLimitDelayMs(outputLimitCount);
+      const delaySeconds = Math.ceil(delayMs / 1_000);
+      const notice = args.locale === 'zh'
+        ? `单轮输出达到上限，${delaySeconds} 秒后自动继续（${outputLimitCount}/${CODEX_APP_OUTPUT_LIMIT_MAX_CONTINUES}）。`
+        : `Single-turn output limit reached; auto-continuing in ${delaySeconds}s (${outputLimitCount}/${CODEX_APP_OUTPUT_LIMIT_MAX_CONTINUES}).`;
+      writeLine(`[codex-app] ${notice}`);
+      emitMarker('progress', {
+        content: notice,
+        turnId: outcome.turnId,
+        startedAtMs: outcome.startedAtMs,
+        updatedAtMs: Date.now(),
+      });
+      if (!await waitOrAbort(delayMs, context.signal)) return;
+      nextContent = codexAppOutputLimitPrompt(args.locale);
+      continue;
+    }
     if (!outcome.rateLimitError) return;
 
     if (autoContinueCount >= CODEX_APP_RATE_LIMIT_MAX_CONTINUES) {
@@ -148,7 +197,7 @@ export async function runTurn(content: string, context: RunContext): Promise<voi
       startedAtMs: outcome.startedAtMs,
       updatedAtMs: Date.now(),
     });
-    await new Promise(resolve => setTimeout(resolve, delayMs));
+    if (!await waitOrAbort(delayMs, context.signal)) return;
     nextContent = codexAppAutoContinuePrompt(args.locale);
   }
 }

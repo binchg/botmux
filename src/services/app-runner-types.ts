@@ -43,6 +43,8 @@ export interface ActiveTurn {
   firstTokenAtMs?: number;
   outputTokens?: number;
   rateLimitError?: string;
+  /** 单轮输出达到 max_output_tokens，由续跑循环沿原线程有限恢复。 */
+  outputLimitError?: string;
   quotaExhaustedError?: string;
   /** refresh token 已被同机其它 app-server 轮换，且本轮尚无任何模型或工具副作用。 */
   authRotationError?: string;
@@ -65,6 +67,8 @@ export interface ActiveTurn {
   modelSwitchCheck?: () => void;
   /** DeepSeek 长时间无进展，已请求中断并由续跑循环有限恢复。 */
   stallRecovery?: boolean;
+  /** 强弱协同任一模型发出公开进展时，通知协调层重置静默兜底计时。 */
+  planProgressNotify?: () => void;
 }
 
 export interface TurnOutcome {
@@ -72,6 +76,7 @@ export interface TurnOutcome {
   turnId?: string;
   startedAtMs: number;
   rateLimitError?: string;
+  outputLimitError?: string;
   authRotationError?: string;
   unavailableModelReply?: string;
   /** DeepSeek 长时间无进展已中断，需要续跑循环有限恢复。 */

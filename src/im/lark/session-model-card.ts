@@ -7,6 +7,7 @@ import { modelSwitchPhase, sessionModelCardStatus } from '../../services/session
 import { sessionCardStatistics } from '../../services/session-card-statistics.js';
 import { sessionCardTaskLocation } from '../../services/session-card-task-context.js';
 import { sessionCardCodexQuota } from '../../services/session-card-codex-quota.js';
+import { sessionCardCodexFactor } from '../../services/session-card-codex-quota.js';
 import { sessionAgentPlanCardElements } from './session-agent-plan-card.js';
 import { getBot } from '../../bot-registry.js';
 import { stableAgentPlanRoot, executorLabel } from '../../services/agent-plan-provider.js';
@@ -15,6 +16,14 @@ import { accountOption, compactAccountModel, dualCardEnv } from '../../services/
 
 const text = (content: string) => ({ tag: 'div', text: { tag: 'lark_md', content } });
 const safe = (value?: string) => value?.replace(/[^\w.:-]/g, '') || '未知';
+
+/** 倍率紧跟模型或档位，放在状态说明之前。 */
+function withFactor(label: string, factor?: string): string {
+  if (!factor) return label;
+  const markers = [' · 已就绪', ' · 候选，待请求', ' · 请求已接受', ' · 运行中', ' · 排队', ' · 已完成', ' · 已停止', ' · 上次', ' · 待回执'];
+  const marker = markers.find(item => label.includes(item));
+  return marker ? label.replace(marker, ` · ${factor}${marker}`) : `${label} · ${factor}`;
+}
 
 export function compactCodexModel(value: { executor?: string; model?: string; effort?: string; serviceTier?: string }): string {
   const model = safe(value.model).replace(/^gpt-/i, '');
@@ -60,15 +69,17 @@ export function sessionModelCardElements(sessionId: string, cliId?: string, loca
     const dual = !!dualCardEnv(session?.larkAppId);
     const label = (value: NonNullable<typeof current>) => dual ? compactAccountModel(value)
       : `${executorLabel(value.executor)} · ${compactCodexModel(value)}`;
-    const status = sessionModelCardStatus(config.session.dataDir, sessionId, state, snapshotKey)
+    const quota = snapshotKey ? sessionCardCodexQuota(config.session.dataDir, sessionId, locale ?? 'zh', snapshotKey) : undefined;
+    const factor = sessionCardCodexFactor(config.session.dataDir, sessionId);
+    const rawStatus = sessionModelCardStatus(config.session.dataDir, sessionId, state, snapshotKey)
       ?? (current ? `${state.runnerAlive ? '' : (en ? 'last ' : '上次 ')}${label(current)}`
         : (en ? 'awaiting receipt' : '待回执'));
+    const status = withFactor(rawStatus, factor);
     const change = modelSwitchPhase(state);
     const phase = change === 'applying' ? (en ? ' applying' : ' 切换中')
       : change === 'waiting' ? (en ? ' waiting for safe switch' : ' 等待安全接续') : (en ? ' next' : ' 待生效');
     const pending = state.desired && state.desired.revision !== state.runtime?.revision
       ? ` → ${label(state.desired)}${phase}` : '';
-    const quota = snapshotKey ? sessionCardCodexQuota(config.session.dataDir, sessionId, locale ?? 'zh', snapshotKey) : undefined;
     const lines = sessionCardStatistics(config.session.dataDir, sessionId, state, locale, snapshotKey);
     const summary = codexSessionCardRows(workingDir, status + pending, lines, quota, locale, compact);
     return [...(settings ? summary : instantCodexMenu(summary, session, locale)), ...plan];

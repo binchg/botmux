@@ -130,6 +130,7 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
   };
   const outputSchema = agentTeamOutputSchema(content);
   const turn = makeTurn(!!outputSchema);
+  if (pass?.onProgress) turn.planProgressNotify = pass.onProgress;
   const budgetGuard = planRoot && selectedModel && !outputSchema ? startAppRunnerPlanGuard({ root: planRoot,
     sessionId: args.sessionId, threadId: tid, model: selectedModel, executor: activeExecutor, turn, client, emit: emitMarker }) : undefined;
   turn.modelRuntime = selectedRuntime;
@@ -292,7 +293,7 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
       turn.adaptiveNextModel = next ?? 'reselect';
     }
 
-    const failed = !!(turn.turnFailed || turn.rateLimitError || turn.quotaExhaustedError || turn.authRotationError
+    const failed = !!(turn.turnFailed || turn.rateLimitError || turn.outputLimitError || turn.quotaExhaustedError || turn.authRotationError
       || turn.criticalHookFailure || (stablePlan && turn.providerError));
     modelReceipt(failed ? 'failed' : pass ? 'running' : 'completed', turn.turnId);
     if (!failed && !turn.userInterrupted && !turn.modelSwitchPending) packet.confirm();
@@ -310,7 +311,7 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
       && !turn.guidanceEpoch && !turn.userInterrupted && !turn.modelSwitchPending && !turn.criticalHookFailure
       && isModelNotFound(turn.providerError) ? finalText : undefined;
     const completedAtMs = Date.now();
-    if (!turn.rateLimitError && !turn.authRotationError && !turn.adaptiveNextModel && !turn.modelSwitchPending
+    if (!turn.rateLimitError && !turn.outputLimitError && !turn.authRotationError && !turn.adaptiveNextModel && !turn.modelSwitchPending
       && !unavailableModelReply && !stallRecovery && finalText) {
       emitMarker('final', {
         turnId: turn.turnId ?? `codex-app-${completedAtMs}`,
@@ -324,6 +325,7 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
       turnId: turn.turnId,
       startedAtMs: turn.startedAtMs,
       rateLimitError: turn.modelSwitchPending ? undefined : turn.rateLimitError,
+      outputLimitError: turn.userInterrupted || turn.modelSwitchPending ? undefined : turn.outputLimitError,
       authRotationError: turn.modelSwitchPending ? undefined : turn.authRotationError,
       unavailableModelReply,
       adaptiveNextModel: turn.userInterrupted || turn.modelSwitchPending ? undefined : turn.adaptiveNextModel,

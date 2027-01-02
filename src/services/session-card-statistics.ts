@@ -10,6 +10,8 @@ import { readSessionCardCustomization } from './session-card-customization.js';
 import { dualCardEnv } from './company-traex.js';
 import { readThreadReferenceCost } from './agent-plan-cost.js';
 import { pricesFor } from './session-agent-plan.js';
+import { readByteCloudPlan } from './bytecloud-agent-plan.js';
+import { modelUsageLines, readModelUsageOverview } from './model-usage-overview.js';
 
 type State = ReturnType<typeof sessionModelStatus>;
 interface Snapshot { lines: string[]; signature: string; nextAt: number; thread: string }
@@ -19,10 +21,7 @@ const keyFor = (dir: string, id: string, locale: string | undefined, card: strin
 const threadKey = (state: State) => [state.runtime?.selection?.executor, state.runtime?.threadId].join(':');
 
 /** 只估算当前 Tx 线程，用量按原始回执分型号计价，不混入订阅和另一执行器的历史。 */
-function estimate(dir: string, appId: string | undefined, path: string, now: number) {
-  const env = dualCardEnv(appId);
-  if (!env) return;
-  const prices = pricesFor(`${dir}:${appId}`, { ...process.env, ...env }, now);
+function estimate(prices: ReturnType<typeof pricesFor>, path: string, now: number) {
   if (!prices) return '费用待估';
   const cost = readThreadReferenceCost(path, prices, now);
   if (!cost?.pricedTokens) return '费用待估';
@@ -34,19 +33,26 @@ function estimate(dir: string, appId: string | undefined, path: string, now: num
 /** 使用实际执行器与原生线程查找日志；允许首次未落盘的路径在下一窗口重新解析。 */
 function measure(dir: string, id: string, state: State, locale: string | undefined, now: number): Snapshot {
   const session = getSession(id);
-  const ark = state.runtime?.selection?.executor === 'agent-plan-codex' && dualCardEnv(session?.larkAppId);
+  const env = dualCardEnv(session?.larkAppId);
+  const ark = state.runtime?.selection?.executor === 'agent-plan-codex' && env;
   const path = ark && state.runtime?.threadId && findCodexRolloutBySessionId(state.runtime.threadId, join(arkHome(ark.BOTMUX_LARK_APP_ID), 'sessions'));
   const resolved = ark ? (path ? { path } : undefined) : resolveSessionTranscriptPath({ cliId: state.runtime?.selection?.executor === 'traex' ? 'traex' : 'codex',
     sessionId: id, cliSessionId: state.runtime?.threadId ?? session?.cliSessionId, cwd: session?.workingDir, fresh: true });
   const stats = resolved ? readCodexSessionStatistics(resolved.path, now, state.runnerAlive && state.runtime?.phase === 'running') : undefined;
   const lines = codexStatisticsText(stats, session?.createdAt, now, locale === 'en').split('\n');
-  const cost = stats && resolved && (ark || state.runtime?.selection?.executor === 'traex') && state.runtime?.threadId
-    ? estimate(dir, session?.larkAppId, resolved.path, now) : undefined;
-  if (cost) lines[lines.length - 1] = cost + ' ' + lines[lines.length - 1];
+  const prices = env ? pricesFor(`${dir}:${session?.larkAppId}`, { ...process.env, ...env }, now) : undefined;
+  const cost = stats && resolved && env && (ark || state.runtime?.selection?.executor === 'traex') && state.runtime?.threadId
+    ? estimate(prices, resolved.path, now) : undefined;
+  const plan = env && session?.larkAppId ? readByteCloudPlan(session.larkAppId, { ...process.env, ...env }, now, 'cached') : undefined;
+  const overview = env && session?.larkAppId
+    ? readModelUsageOverview(dir, id, session.larkAppId, plan?.models, prices, now) : undefined;
+  if (overview?.models.length) {
+    lines.splice(1, lines.length - 1, ...modelUsageLines(overview));
+  } else if (cost) lines[lines.length - 1] = cost + ' ' + lines[lines.length - 1];
   return { lines, thread: threadKey(state),
-    signature: stats ? JSON.stringify([resolved?.path, cost, stats.runningMs, stats.tools, stats.inputTokens, stats.outputTokens,
-      stats.cachedTokens, stats.contextTokens, stats.contextWindowTokens]) : '',
-    nextAt: now + (stats && cost !== '费用待估' ? 60_000 : 15_000) };
+    signature: stats || overview ? JSON.stringify([resolved?.path, cost, stats?.runningMs, stats?.tools, stats?.inputTokens, stats?.outputTokens,
+      stats?.cachedTokens, stats?.contextTokens, stats?.contextWindowTokens, overview?.models.map(row => [row.model, row.sessions, row.total, row.current, row.totalUsd, row.currentUsd, row.actual, row.tools])]) : '',
+    nextAt: now + (overview || (stats && cost !== '费用待估') ? 60_000 : 15_000) };
 }
 
 /** 同一卡在窗口内复用统计，保留三行布局；空统计不会永久冻结。 */
