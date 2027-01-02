@@ -129,7 +129,7 @@ describe('协同 worker 执行进展', () => {
       commandActions: [{ type: 'search', query: 'foo', path: '/repo/src/a.ts' }] });
     expect(emitMarker).toHaveBeenCalledTimes(1);
     expect(emitMarker.mock.calls[0][0]).toBe('progress');
-    expect(emitMarker.mock.calls[0][1].content).toBe('Cx Ark · DeepSeek 1214 Low · 搜索代码：foo · a.ts');
+    expect(emitMarker.mock.calls[0][1].content).toBe('Cx DS L · 搜索代码：foo · a.ts');
     expect(emitMarker.mock.calls[0][1].content).not.toContain('secret');
     started({ id: 'thought', type: 'reasoning' });
     expect(emitMarker).toHaveBeenCalledTimes(1);

@@ -48,7 +48,7 @@ export async function coordinatePlan(ctx: SingleTurnContext, task: string, origi
     heartbeat = setInterval(() => {
       if (ended || signal?.aborted || Date.now() - lastProgressAt < PROGRESS_HEARTBEAT_MS) return;
       const minutes = Math.max(1, Math.round((Date.now() - start) / 60_000));
-      publishProgress(`Cx Ark · ${stageModel} · ${stageAction}尚无新进展，等待模型返回（约 ${minutes} 分钟）。`);
+      publishProgress(`Cx ${stageModel} · ${stageAction}尚无新进展，等待模型返回（约 ${minutes} 分钟）。`);
     }, PROGRESS_HEARTBEAT_MS);
     heartbeat.unref?.();
   };

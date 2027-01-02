@@ -14,5 +14,5 @@ export function planProgressText(raw: unknown): string | undefined {
 /** 两个模型共用同一格式，方便用户区分当前是哪一路进展。 */
 export function planProgressLine(label: string, raw: unknown): string | undefined {
   const text = planProgressText(raw);
-  return text ? `Cx Ark · ${label} · ${text}` : undefined;
+  return text ? `Cx ${label} · ${text}` : undefined;
 }

@@ -69,7 +69,7 @@ it('同型号同档位进出组合都独立生效，首卡和配对菜单保留�
   const card = JSON.stringify(codexTopicCard({ session, larkAppId: 'cli_test' } as any, models));
   expect(card).toContain('"initial_option":"ark:plan-exec"');
   expect(card).toContain(planExecLabel + ' 7× / 0.6×');
-  expect(planExecLabel).toBe('Cx Ark · 6.2s H × DS1214 L');
+  expect(planExecLabel).toBe('Cx Ark · 6.2s H × DS L');
   expect(selectionSummary(combo)).toBe(planExecLabel);
   expect(compactAccountModel(combo)).toBe(planExecLabel);
   expect(compactAccountModel(combo, true, models)).toBe(planExecLabel);
@@ -162,13 +162,13 @@ it('两个模型各自输出公开进展，过滤不安全内容且不改变最�
   const original = writeSessionModel(dir, id, combo);
   await coordinatePlan(f.ctx, '修复', original, f.run);
   const progress = f.ctx.emitMarker.mock.calls.filter(([kind]) => kind === 'progress').map(([, data]) => data.content as string);
-  expect(progress).toContain('Cx Ark · Sol High · 正在只读检查入口。');
+  expect(progress).toContain('Cx Sol H · 正在只读检查入口。');
   expect(progress.some(content => content.includes('code'))).toBe(false);
   expect(progress.some(content => content.includes('token=secret'))).toBe(false);
-  expect(progress.some(content => content.includes('1/3 · Sol High 只读规划'))).toBe(true);
-  expect(progress.some(content => content.includes('Sol High 只读规划完成，交给 DeepSeek 1214 Low 执行'))).toBe(true);
-  expect(progress.some(content => content.includes('2/3 · DeepSeek 1214 Low 执行与验证'))).toBe(true);
-  expect(progress.some(content => content.includes('Sol High 终审通过'))).toBe(true);
+  expect(progress.some(content => content.includes('1/3 · Sol H 只读规划'))).toBe(true);
+  expect(progress.some(content => content.includes('Sol H 只读规划完成，交给 DS L 执行'))).toBe(true);
+  expect(progress.some(content => content.includes('2/3 · DS L 执行与验证'))).toBe(true);
+  expect(progress.some(content => content.includes('Sol H 终审通过'))).toBe(true);
   expect(f.run.mock.calls[0][0]).toContain('用 commentary');
   expect(f.finals()).toEqual(['已通过两项测试\n\nSol 终审通过。']);
 });
@@ -180,7 +180,7 @@ it('Sol 与 DeepSeek 的公开进展都先于最终结论送达', async () => {
   }).mockResolvedValueOnce('<PLAN_EXECUTE_DONE/>\n通过');
   f.run.mockImplementationOnce(async (_prompt, pass) => {
     pass.onProgress?.();
-    f.ctx.emitMarker('progress', { content: 'Cx Ark · DeepSeek 1214 Low · 正在修改 math.ts。',
+    f.ctx.emitMarker('progress', { content: 'Cx DS L · 正在修改 math.ts。',
       turnId: 'exec', startedAtMs: 1, updatedAtMs: Date.now(), complete: true });
     write('math.ts', 'a + b\n');
     pass.report = '已通过两项测试';
@@ -188,8 +188,8 @@ it('Sol 与 DeepSeek 的公开进展都先于最终结论送达', async () => {
   });
   await coordinatePlan(f.ctx, '修复', writeSessionModel(dir, id, combo), f.run);
   const calls = f.ctx.emitMarker.mock.calls;
-  const solAt = calls.findIndex(([kind, data]) => kind === 'progress' && String(data.content).includes('Sol High · 正在只读检查入口'));
-  const workerAt = calls.findIndex(([kind, data]) => kind === 'progress' && String(data.content).includes('DeepSeek 1214 Low · 正在修改 math.ts'));
+  const solAt = calls.findIndex(([kind, data]) => kind === 'progress' && String(data.content).includes('Cx Sol H · 正在只读检查入口'));
+  const workerAt = calls.findIndex(([kind, data]) => kind === 'progress' && String(data.content).includes('Cx DS L · 正在修改 math.ts'));
   const finalAt = calls.findIndex(([kind]) => kind === 'final');
   expect(solAt).toBeGreaterThan(-1);
   expect(workerAt).toBeGreaterThan(-1);
@@ -207,7 +207,7 @@ it('模型长时间静默时每 30 秒发送已确认状态，不编造步骤', 
   await vi.advanceTimersByTimeAsync(30_000);
   const beats = () => f.ctx.emitMarker.mock.calls.filter(([kind, data]) => kind === 'progress'
     && String(data.content).includes('只读规划尚无新进展'));
-  expect(beats().map(([, data]) => data.content)).toContain('Cx Ark · Sol High · 只读规划尚无新进展，等待模型返回（约 1 分钟）。');
+  expect(beats().map(([, data]) => data.content)).toContain('Cx Sol H · 只读规划尚无新进展，等待模型返回（约 1 分钟）。');
   await vi.advanceTimersByTimeAsync(30_000);
   expect(beats()).toHaveLength(2);
   releasePlan('计划');
