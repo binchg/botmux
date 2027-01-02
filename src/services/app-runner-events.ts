@@ -30,6 +30,11 @@ export function createAssistantProgressEmitter(emitMarker: NotificationContext['
       updatedAtMs: Date.now(),
       complete: true,
     });
+    // 只有通过过滤和去重、已交给进度通道的内容才供终审核对。保留第一条和最近三条。
+    if (turn.planProgress && turn.modelRuntime?.selection?.planExec) {
+      turn.planProgress.push(message.slice(0, 480));
+      if (turn.planProgress.length > 4) turn.planProgress.splice(1, 1);
+    }
   };
 }
 

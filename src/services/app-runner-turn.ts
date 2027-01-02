@@ -132,7 +132,7 @@ export async function runSingleTurn(context: SingleTurnContext, content: string,
   };
   const outputSchema = agentTeamOutputSchema(content);
   const turn = makeTurn(!!outputSchema);
-  if (pass) { turn.planCwd = args.cwd; turn.planPaths = pass.paths; }
+  if (pass) { turn.planCwd = args.cwd; turn.planPaths = pass.paths; turn.planProgress = pass.progress; }
   const budgetGuard = planRoot && selectedModel && !outputSchema ? startAppRunnerPlanGuard({ root: planRoot,
     sessionId: args.sessionId, threadId: tid, model: selectedModel, executor: activeExecutor, turn, client, emit: emitMarker }) : undefined;
   turn.modelRuntime = selectedRuntime;

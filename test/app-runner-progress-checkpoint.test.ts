@@ -276,6 +276,7 @@ it.each([false, true])('单模型与协同使用相同正文和去重策略，�
   const emitMarker = vi.fn(), onMessage = createAssistantProgressEmitter(emitMarker);
   const turn = makeTurn();
   turn.modelRuntime = { selection: { planExec } } as any;
+  turn.planProgress = [];
   const text = '已定位 `app.ts` 的回归，复测通过。';
   onMessage(turn, 'item', text);
   onMessage(turn, 'item', text);
@@ -284,4 +285,5 @@ it.each([false, true])('单模型与协同使用相同正文和去重策略，�
   onMessage(turn, 'late', text);
   expect(emitMarker).toHaveBeenCalledOnce();
   expect(emitMarker).toHaveBeenCalledWith('progress', expect.objectContaining({ content: text, complete: true }));
+  expect(turn.planProgress).toEqual(planExec ? [text] : []);
 });

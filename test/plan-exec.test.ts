@@ -151,6 +151,20 @@ it('拒绝时限定五项意见，只交还原执行线程一次，不循环复�
   expect(f.ask).toHaveBeenCalledTimes(2);
   expect(f.finals()).toEqual([expect.stringContaining('未再次')]);
 });
+it('公开阶段进展独立进入终审，只读修正保持最后两行且不重复进展', async () => {
+  const f = fixture('请修正加法');
+  f.run.mockImplementation(async (_prompt, pass) => {
+    pass.usedTools = pass.onlyReads = true;
+    if (!pass.progress.length) pass.progress.push('已核对第一批。');
+    pass.report = '核对完成\n结果为 42';
+    return { startedAtMs: 1, turnId: 'exec' };
+  });
+  await coordinatePlan(f.ctx, '先报进度，最终只回复两行', writeSessionModel(dir, id, combo), f.run);
+  const [progress, report] = f.ask.mock.calls[1][0].split('<report>');
+  expect(progress).toContain('已核对第一批。');
+  expect(report).not.toContain('已核对第一批。');
+  expect(f.finals()).toEqual(['核对完成\n结果为 42']);
+});
 it('无工具问答的执行报告只有进度时由终审补齐答案，不能用规划冒充已交付', async () => {
   const f = fixture('<PLAN_EXECUTE_ANSWER/>\n42');
   f.run.mockImplementationOnce(async (_prompt, pass) => {

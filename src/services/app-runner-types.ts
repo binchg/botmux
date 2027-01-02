@@ -68,6 +68,8 @@ export interface ActiveTurn {
   planCwd?: string;
   planPaths?: Set<string>;
   confirmedReads?: Set<string>;
+  /** 仅当前协同请求内共享的公开阶段消息摘录。 */
+  planProgress?: string[];
   modelSwitchPending?: boolean;
   modelSwitchInFlight?: boolean;
   modelSwitchRequested?: boolean;
